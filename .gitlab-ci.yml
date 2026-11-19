@@ -1,0 +1,103 @@
+# Pipeline BigSIRS: jalan di setiap merge request dan setiap push ke main.
+# Butuh Docker runner. Job backend wajib hijau sebelum merge.
+#
+# Job frontend lint dan test masih boleh gagal (allow_failure) karena kode lama
+# belum bersih: 220 error ESLint dan 37 test gagal per 2026-11-19. Hapus
+# allow_failure begitu angkanya nol, supaya kesalahan baru ikut memblokir merge.
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+stages: [check]
+
+default:
+  interruptible: true
+
+# ---------------------------------------------------------------- backend
+.backend:
+  stage: check
+  # bookworm: klien mariadb-nya masih bisa memuat dump ke MySQL 5.7 tanpa memaksa TLS
+  image: php:8.3-cli-bookworm
+  variables:
+    COMPOSER_ALLOW_SUPERUSER: "1"
+    COMPOSER_CACHE_DIR: $CI_PROJECT_DIR/.cache/composer
+  cache:
+    key:
+      files: [backend/composer.lock]
+    paths: [.cache/composer]
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git unzip libzip-dev default-mysql-client > /dev/null
+    - docker-php-ext-install -j"$(nproc)" pdo_mysql zip > /dev/null
+    - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer --quiet
+    - cd backend
+    - composer install --no-interaction --no-progress --prefer-dist
+    - cp .env.example .env
+    - php artisan key:generate --no-interaction
+
+backend:lint:
+  extends: .backend
+  script:
+    - composer audit
+    - vendor/bin/pint --test
+    - vendor/bin/phpstan analyse --memory-limit=1G --no-progress
+
+backend:test:
+  extends: .backend
+  script:
+    - php artisan test
+
+# Test yang sama di MySQL 5.7.44 seperti produksi: enum, tanggal nol, dan mode strict.
+backend:test-mysql:
+  extends: .backend
+  services:
+    - name: mysql:5.7.44
+      alias: mysql
+      command:
+        - --character-set-server=utf8mb4
+        - --collation-server=utf8mb4_unicode_ci
+        - --sql-mode=ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION
+  variables:
+    MYSQL_ROOT_PASSWORD: secret
+    MYSQL_DATABASE: big_simrs_test
+    DB_CONNECTION: mysql
+    DB_HOST: mysql
+    DB_PORT: "3306"
+    DB_DATABASE: big_simrs_test
+    DB_USERNAME: root
+    DB_PASSWORD: secret
+  script:
+    - for i in $(seq 1 30); do mysqladmin ping -h mysql -uroot -psecret --silent && break; sleep 2; done
+    - php artisan test
+
+# ---------------------------------------------------------------- frontend
+.frontend:
+  stage: check
+  image: node:22-bookworm-slim
+  cache:
+    key:
+      files: [frontend/package-lock.json]
+    paths: [.cache/npm]
+  before_script:
+    - cd frontend
+    - npm ci --cache "$CI_PROJECT_DIR/.cache/npm" --prefer-offline --no-audit --no-fund
+
+frontend:build:
+  extends: .frontend
+  script:
+    - npm run build
+
+frontend:lint:
+  extends: .frontend
+  allow_failure: true
+  script:
+    - npx oxlint .
+    - npx eslint .
+
+frontend:test:
+  extends: .frontend
+  allow_failure: true
+  script:
+    - npx vitest run

@@ -1,0 +1,8 @@
+# Image hanya butuh docker/entrypoint.sh; kode di-mount saat jalan.
+vendor
+node_modules
+storage
+bootstrap/cache
+.env
+.env.*
+.phpunit.cache

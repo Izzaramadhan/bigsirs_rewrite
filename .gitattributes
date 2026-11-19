@@ -1,0 +1,2 @@
+# Skrip shell dipakai di dalam container Linux: selalu LF walau di-checkout di Windows.
+*.sh text eol=lf
