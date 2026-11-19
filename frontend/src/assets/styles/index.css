@@ -1,0 +1,27 @@
+/*
+ * Entry CSS aplikasi.
+ *
+ * Urutan layer menjamin utility Tailwind SELALU menang atas CSS global lama,
+ * tanpa perlu !important.
+ */
+@layer theme, base, legacy, components, utilities;
+
+@import 'tailwindcss/theme.css' layer(theme);
+/*
+ * Preflight (reset bawaan Tailwind) sengaja BELUM diimpor: reset-nya akan
+ * mengubah tampilan ratusan komponen lama. Aktifkan setelah migrasi selesai.
+ *
+ * source(none) + daftar @source di bawah = Tailwind HANYA membuat utility
+ * dari modul yang sudah dimigrasi, sehingga kelas lama seperti `.badge`,
+ * `.hidden`, `.table` di file lama tidak tertimpa utility Tailwind.
+ */
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+
+@import './tokens.css';
+@import '../main.css' layer(legacy);
+@import './legacy-aliases.css' layer(legacy);
+
+/* ── Modul yang sudah dimigrasi (tambahkan path baru di sini + eslint.config.js) ── */
+@source '../../components/ui';
+@source '../../components/master-data/beds';
+@source '../../views/master-data/bed/BedView.vue';

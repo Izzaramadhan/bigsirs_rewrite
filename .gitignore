@@ -1,0 +1,29 @@
+# Konfigurasi lokal dan rahasia (template .env.example tetap ikut)
+.env
+.env.*
+!.env.example
+
+# Dependensi dan hasil build (backend/ dan frontend/ juga punya .gitignore sendiri)
+node_modules/
+vendor/
+dist/
+coverage/
+
+# File asisten AI: tidak boleh masuk repo
+.agents/
+.ai/
+.codex/
+.cursor/
+.gemini/
+.junie/
+.windsurf/
+.mcp.json
+AGENTS.md
+GEMINI.md
+boost.json
+.github/copilot-instructions.md
+
+# Editor dan sistem operasi
+.idea/
+.DS_Store
+Thumbs.db
