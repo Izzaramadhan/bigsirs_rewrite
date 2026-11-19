@@ -1,0 +1,80 @@
+# BigSIRS untuk development: satu perintah menyalakan database, backend, dan frontend.
+#
+#   docker compose up -d        # pertama kali butuh beberapa menit (build image, composer, npm)
+#   docker compose logs -f      # lihat log semua service
+#   docker compose down         # matikan (data database tetap tersimpan di volume)
+#
+# Frontend http://localhost:5173, API http://localhost:8000/api/v1, MySQL di localhost:3307.
+# Port bisa diganti lewat environment atau file .env di folder ini:
+#   FRONTEND_PORT, BACKEND_PORT, DB_FORWARD_PORT.
+#
+# Hanya database (backend dan frontend dijalankan di host): docker compose up -d mysql
+
+services:
+  mysql:
+    # Versi yang sama dengan produksi. Jangan diganti ke MySQL 8.
+    image: mysql:5.7.44
+    platform: linux/amd64
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: secret
+      MYSQL_DATABASE: big_simrs
+      TZ: Asia/Jakarta
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --sql-mode=ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION
+    ports:
+      - "${DB_FORWARD_PORT:-3307}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -psecret --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - ./backend:/var/www/html
+      - backend-vendor:/var/www/html/vendor
+    # Mengalahkan isi backend/.env, supaya .env yang sama tetap bisa dipakai di luar Docker.
+    # DB_CONNECTION dan DB_DATABASE sengaja tidak diisi di sini: kalau diisi, nilainya
+    # mengalahkan SQLite di phpunit.xml dan `php artisan test` akan mengosongkan big_simrs.
+    environment:
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USERNAME: root
+      DB_PASSWORD: secret
+      APP_URL: http://localhost:${BACKEND_PORT:-8000}
+      CORS_ALLOWED_ORIGINS: http://localhost:${FRONTEND_PORT:-5173},http://127.0.0.1:${FRONTEND_PORT:-5173}
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${FRONTEND_PORT:-5173}:5173"
+    volumes:
+      - ./frontend:/app
+      - frontend-node-modules:/app/node_modules
+    environment:
+      # Dipanggil dari browser di laptop, jadi alamatnya alamat host, bukan nama service.
+      VITE_API_BASE_URL: http://localhost:${BACKEND_PORT:-8000}/api/v1
+      CHOKIDAR_USEPOLLING: "true"
+    depends_on:
+      - backend
+
+volumes:
+  mysql-data:
+  backend-vendor:
+  frontend-node-modules:

@@ -6,14 +6,17 @@ milik Laravel yang dibuat lewat migration.
 
 ## Menjalankan di lokal
 
-Prasyarat: PHP 8.3+, Composer, Docker Desktop, dan `mysql` client di PATH
+Cara paling mudah: `docker compose up -d` dari root repo menyalakan MySQL, backend, dan
+frontend sekaligus (lihat README di root).
+
+Tanpa Docker untuk backend: PHP 8.3+, Composer, dan `mysql` client di PATH
 (dipakai Laravel untuk memuat skema awal; di Laragon ada di `C:\laragon\bin\mysql\...\bin`).
 
 ```bash
+docker compose up -d mysql    # dari root repo: MySQL 5.7.44 di port 3307
 composer install
 cp .env.example .env
 php artisan key:generate
-docker compose up -d          # MySQL 5.7.44 di port 3307
 php artisan migrate           # memuat skema SIMRS + tabel Laravel
 php artisan serve
 ```
