@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { computed, ref, onMounted } from 'vue';
 import { usePolyclinics } from '@/composables/usePolyclinics';
 import PolyclinicTable from '@/components/master-data/polyclinics/PolyclinicTable.vue';
 import PolyclinicFilters from '@/components/master-data/polyclinics/PolyclinicFilters.vue';
@@ -28,6 +28,9 @@ const {
   setPage,
   setSort
 } = usePolyclinics();
+
+const hasFilters = computed(() => Boolean(filters.search) || filters.is_active !== null);
+const showEmptyState = computed(() => !loading.value && !error.value && items.value.length === 0);
 
 const formModalOpen = ref(false);
 const deleteDialogOpen = ref(false);
@@ -66,7 +69,15 @@ const openDeleteDialog = (item) => {
 };
 
 const handleFilter = ({ key, value }) => {
+  if (filters[key] === value) return;
   filters[key] = value;
+  pagination.current_page = 1;
+  fetchPolyclinics();
+};
+
+const resetFilters = () => {
+  filters.search = '';
+  filters.is_active = null;
   pagination.current_page = 1;
   fetchPolyclinics();
 };
@@ -185,7 +196,7 @@ onMounted(() => {
         { label: 'Poliklinik', active: true }
       ]"
     >
-      <template #actions>
+      <template v-if="!showEmptyState || hasFilters" #actions>
         <button type="button" class="btn-primary" @click="openAddModal">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="12" y1="5" x2="12" y2="19"></line>
@@ -212,12 +223,17 @@ onMounted(() => {
       />
       
       <template v-else>
-        <MasterDataEmptyState 
-          v-if="!loading && items.length === 0" 
-          :is-search="!!filters.search || filters.is_active !== null"
+        <MasterDataEmptyState
+          v-if="showEmptyState"
+          class="polyclinic-empty"
+          :is-search="hasFilters"
+          title="Belum ada poliklinik"
+          message="Tambahkan poliklinik pertama untuk mengisi daftar ini."
+          search-message="Tidak ada poliklinik yang cocok. Ubah kata kunci atau atur ulang filter."
         >
-          <template #action v-if="!filters.search && filters.is_active === null">
-            <button class="btn-primary" @click="openAddModal">Tambah Poliklinik</button>
+          <template #action>
+            <button v-if="hasFilters" type="button" class="btn-outline" @click="resetFilters">Atur Ulang Filter</button>
+            <button v-else type="button" class="btn-primary" @click="openAddModal">Tambah Poliklinik</button>
           </template>
         </MasterDataEmptyState>
         
@@ -266,5 +282,7 @@ onMounted(() => {
 </template>
 
 <style scoped>
-
+.polyclinic-empty {
+  padding: clamp(2rem, 4vw, 3.5rem) 1rem;
+}
 </style>

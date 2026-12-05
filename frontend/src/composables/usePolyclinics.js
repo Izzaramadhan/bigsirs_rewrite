@@ -21,6 +21,7 @@ export function usePolyclinics() {
   const loading = ref(false);
   const submitting = ref(false);
   const error = ref(null);
+  let latestListRequest = 0;
 
   const serviceTypes = ref([]);
 
@@ -34,6 +35,7 @@ export function usePolyclinics() {
   };
 
   const fetchPolyclinics = async () => {
+    const requestId = ++latestListRequest;
     loading.value = true;
     error.value = null;
 
@@ -49,6 +51,7 @@ export function usePolyclinics() {
       if (filters.is_active !== null) params.is_active = filters.is_active;
 
       const response = await polyclinicService.getPolyclinics(params);
+      if (requestId !== latestListRequest) return;
 
       items.value = response.data.data;
 
@@ -59,9 +62,11 @@ export function usePolyclinics() {
         pagination.total = response.data.meta.total;
       }
     } catch (err) {
-      error.value = err.response?.data?.message || 'Data Poliklinik gagal dimuat.';
+      if (requestId === latestListRequest) {
+        error.value = err.response?.data?.message || 'Daftar poliklinik gagal dimuat.';
+      }
     } finally {
-      loading.value = false;
+      if (requestId === latestListRequest) loading.value = false;
     }
   };
 
@@ -99,11 +104,14 @@ export function usePolyclinics() {
   };
 
   const archivePolyclinic = async (id) => {
+    submitting.value = true;
     try {
       await polyclinicService.archivePolyclinic(id);
       return { success: true };
     } catch (err) {
       return { success: false, error: err };
+    } finally {
+      submitting.value = false;
     }
   };
 
@@ -121,6 +129,7 @@ export function usePolyclinics() {
       sort.column = column;
       sort.direction = 'asc';
     }
+    pagination.current_page = 1;
     fetchPolyclinics();
   };
 

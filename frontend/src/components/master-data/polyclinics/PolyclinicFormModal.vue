@@ -29,6 +29,20 @@ const form = reactive({
 
 const warehouses = ref([]);
 const loadingWarehouses = ref(false);
+const warehouseError = ref(false);
+
+const loadWarehouses = async () => {
+  loadingWarehouses.value = true;
+  warehouseError.value = false;
+  try {
+    warehouses.value = await lookupService.getWarehouses();
+  } catch {
+    warehouses.value = [];
+    warehouseError.value = true;
+  } finally {
+    loadingWarehouses.value = false;
+  }
+};
 
 const populateForm = (data) => {
   form.code = data.code || '';
@@ -72,15 +86,7 @@ watch(() => props.isOpen, async (isOpen) => {
     resetForm();
   }
 
-  // Load warehouses
-  loadingWarehouses.value = true;
-  try {
-    warehouses.value = await lookupService.getWarehouses();
-  } catch (err) {
-    console.error('Failed to load warehouses', err);
-  } finally {
-    loadingWarehouses.value = false;
-  }
+  await loadWarehouses();
 }, { immediate: true });
 
 const handleSubmit = () => {
@@ -128,7 +134,7 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
                 class="form-control"
                 :class="{ 'is-invalid': fieldError('code') }"
                 placeholder="Contoh: OP001"
-                maxlength="30"
+                maxlength="11"
                 @input="form.code = form.code.toUpperCase()"
                 required
               >
@@ -145,7 +151,7 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
                 class="form-control"
                 :class="{ 'is-invalid': fieldError('name') }"
                 placeholder="Nama lengkap poliklinik"
-                maxlength="150"
+                maxlength="50"
                 required
               >
               <div v-if="fieldError('name')" class="invalid-feedback">{{ fieldError('name') }}</div>
@@ -179,7 +185,7 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
                 :class="{ 'is-invalid': fieldError('description') }"
                 placeholder="Keterangan singkat poliklinik (opsional)"
                 rows="3"
-                maxlength="255"
+                maxlength="100"
               ></textarea>
               <div v-if="fieldError('description')" class="invalid-feedback">{{ fieldError('description') }}</div>
             </div>
@@ -211,13 +217,18 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
                 :class="{ 'is-invalid': fieldError('warehouse_id') }"
                 :disabled="loadingWarehouses"
               >
-                <option value="">Pilih Gudang Default</option>
+                <option value="">Tanpa gudang default</option>
                 <option v-for="wh in warehouses" :key="wh.id" :value="wh.id">
                   {{ wh.code ? `${wh.code} — ${wh.name}` : wh.name }}
                 </option>
               </select>
               <div v-if="loadingWarehouses" class="text-xs text-muted mt-1">Memuat daftar gudang...</div>
               <div v-else-if="fieldError('warehouse_id')" class="invalid-feedback">{{ fieldError('warehouse_id') }}</div>
+              <div v-else-if="warehouseError" class="text-xs text-muted mt-1">
+                Daftar gudang gagal dimuat.
+                <button type="button" class="warehouse-retry" @click="loadWarehouses">Coba lagi</button>
+              </div>
+              <div v-else-if="warehouses.length === 0" class="text-xs text-muted mt-1">Belum ada gudang aktif.</div>
             </div>
 
             <!-- Kode BPJS -->
@@ -230,7 +241,7 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
                 class="form-control"
                 :class="{ 'is-invalid': fieldError('bpjs_code') }"
                 placeholder="Masukkan kode BPJS"
-                maxlength="50"
+                maxlength="255"
               >
               <div
                 v-if="fieldError('bpjs_code')"
@@ -250,6 +261,7 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
                 class="form-control"
                 :class="{ 'is-invalid': fieldError('quota') }"
                 min="0"
+                max="2147483647"
                 placeholder="0"
               >
               <div v-if="fieldError('quota')" class="invalid-feedback">{{ fieldError('quota') }}</div>
@@ -265,6 +277,7 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
                 class="form-control"
                 :class="{ 'is-invalid': fieldError('jkn_quota') }"
                 min="0"
+                max="2147483647"
                 placeholder="0"
               >
               <div v-if="fieldError('jkn_quota')" class="invalid-feedback">{{ fieldError('jkn_quota') }}</div>
@@ -275,7 +288,14 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
 </template>
 
 <style scoped>
-
+.warehouse-retry {
+  border: 0;
+  background: none;
+  color: var(--color-primary);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
 
 .alert-error {
   background: #fef2f2;

@@ -4,6 +4,8 @@
 -- Jangan diedit manual. Tabel baru dibuat lewat migration di database/migrations.
 -- Tabel SIMRS yang sudah dipindah ke migration (struktur sama persis, dikeluarkan dari file ini):
 --   tbl_user, tbl_user_group, tbl_user_privileges, tbl_user_modul, tbl_user_access_privileges
+--   ref_poliklinik, ref_gudang
+--   ref_provinsi, ref_kabupaten, ref_kecamatan (termasuk FK kecamatan dan view ref_wilayah)
 
 -- MySQL dump 10.13  Distrib 5.7.44, for Linux (x86_64)
 --
@@ -2234,28 +2236,6 @@ CREATE TABLE `ref_grup_rad` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
--- Table structure for table `ref_gudang`
---
-
-DROP TABLE IF EXISTS `ref_gudang`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_gudang` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `kode` text,
-  `nama` varchar(50) DEFAULT NULL,
-  `deskripsi` varchar(50) DEFAULT NULL,
-  `type` int(11) DEFAULT NULL,
-  `status` enum('0','1') NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime DEFAULT NULL,
-  `deleted_at` datetime DEFAULT NULL,
-  `id_user` int(11) DEFAULT NULL,
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=10 DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
 -- Table structure for table `ref_hambatan_belajar`
 --
 
@@ -2579,28 +2559,6 @@ CREATE TABLE `ref_jenis_tarif_komponen` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
--- Table structure for table `ref_kabupaten`
---
-
-DROP TABLE IF EXISTS `ref_kabupaten`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_kabupaten` (
-  `id` char(4) COLLATE utf8_unicode_ci NOT NULL,
-  `id_provinsi` char(2) COLLATE utf8_unicode_ci NOT NULL,
-  `nama` varchar(255) COLLATE utf8_unicode_ci NOT NULL,
-  `kode_kabupaten` varchar(50) COLLATE utf8_unicode_ci NOT NULL,
-  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL,
-  `deleted_at` datetime NOT NULL,
-  `id_user` int(11) NOT NULL,
-  `status` int(11) NOT NULL DEFAULT '1',
-  PRIMARY KEY (`id`),
-  KEY `regencies_province_id_index` (`id_provinsi`) USING BTREE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
 -- Table structure for table `ref_kamar`
 --
 
@@ -2796,29 +2754,6 @@ CREATE TABLE `ref_kebutuhan_perencanaan_pulang` (
   `deleted_at` datetime NOT NULL,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB AUTO_INCREMENT=12 DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Table structure for table `ref_kecamatan`
---
-
-DROP TABLE IF EXISTS `ref_kecamatan`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_kecamatan` (
-  `id` char(7) COLLATE utf8_unicode_ci NOT NULL,
-  `id_kabupaten` char(4) COLLATE utf8_unicode_ci NOT NULL,
-  `nama` varchar(255) COLLATE utf8_unicode_ci NOT NULL,
-  `kode_kecamatan` varchar(50) COLLATE utf8_unicode_ci NOT NULL,
-  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL,
-  `deleted_at` datetime NOT NULL,
-  `id_user` int(11) NOT NULL,
-  `status` int(11) DEFAULT '1',
-  PRIMARY KEY (`id`),
-  KEY `districts_id_index` (`id_kabupaten`) USING BTREE,
-  CONSTRAINT `ref_kecamatan_ibfk_1` FOREIGN KEY (`id_kabupaten`) REFERENCES `ref_kabupaten` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -3313,43 +3248,6 @@ CREATE TABLE `ref_pendidikan` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
--- Table structure for table `ref_poliklinik`
---
-
-DROP TABLE IF EXISTS `ref_poliklinik`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_poliklinik` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `kode` varchar(11) DEFAULT NULL,
-  `parent_id` varchar(11) DEFAULT NULL,
-  `id_gudang` int(11) DEFAULT NULL,
-  `nama` varchar(50) NOT NULL,
-  `jenis` enum('rawat-jalan','rawat-inap','igd','layanan-penunjang','farmasi','billing','operasi','icu','ponek') DEFAULT 'rawat-jalan',
-  `deskripsi` varchar(100) DEFAULT NULL,
-  `tampil` enum('0','1') NOT NULL DEFAULT '1',
-  `status_gudang` enum('0','1') DEFAULT '0',
-  `status` enum('0','1') NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime DEFAULT NULL,
-  `deleted_at` datetime DEFAULT NULL,
-  `id_user` int(11) DEFAULT NULL,
-  `kode_bpjs` varchar(255) DEFAULT NULL,
-  `fhir_resource_id` varchar(255) DEFAULT NULL,
-  `kuota` int(11) DEFAULT '0',
-  `kuota_jkn` int(11) DEFAULT '0',
-  `ihs_id_location` varchar(255) DEFAULT NULL,
-  `ihs_id_organization` varchar(255) DEFAULT NULL,
-  `tampil_online` int(11) DEFAULT '0',
-  `tampil_antrian` int(11) DEFAULT '0',
-  `kode_antrian` varchar(1) DEFAULT NULL,
-  `suara_antrian` text,
-  PRIMARY KEY (`id`),
-  KEY `id_user` (`id_user`) USING BTREE
-) ENGINE=InnoDB AUTO_INCREMENT=154 DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
 -- Table structure for table `ref_procedure`
 --
 
@@ -3372,26 +3270,6 @@ CREATE TABLE `ref_procedure` (
   KEY `code_icd9` (`code`) USING BTREE,
   KEY `id_user` (`id`) USING BTREE
 ) ENGINE=InnoDB AUTO_INCREMENT=3879 DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Table structure for table `ref_provinsi`
---
-
-DROP TABLE IF EXISTS `ref_provinsi`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_provinsi` (
-  `id` char(2) COLLATE utf8_unicode_ci NOT NULL,
-  `nama` varchar(255) COLLATE utf8_unicode_ci NOT NULL,
-  `kode_provinsi` varchar(50) COLLATE utf8_unicode_ci NOT NULL,
-  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL,
-  `deleted_at` datetime NOT NULL,
-  `status` int(11) NOT NULL DEFAULT '1',
-  `id_user` int(11) NOT NULL,
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -3898,26 +3776,6 @@ CREATE TABLE `ref_vaksinasi` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB AUTO_INCREMENT=5 DEFAULT CHARSET=utf8;
 /*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Temporary table structure for view `ref_wilayah`
---
-
-DROP TABLE IF EXISTS `ref_wilayah`;
-/*!50001 DROP VIEW IF EXISTS `ref_wilayah`*/;
-SET @saved_cs_client     = @@character_set_client;
-SET character_set_client = utf8;
-/*!50001 CREATE VIEW `ref_wilayah` AS SELECT 
- 1 AS `kelurahan_kecamatan`,
- 1 AS `kelurahan`,
- 1 AS `kecamatan`,
- 1 AS `kabupaten`,
- 1 AS `provinsi`,
- 1 AS `id_kelurahan`,
- 1 AS `id_kecamatan`,
- 1 AS `id_kabupaten`,
- 1 AS `id_provinsi`*/;
-SET character_set_client = @saved_cs_client;
 
 --
 -- Table structure for table `refppk`
@@ -9074,22 +8932,6 @@ CREATE TABLE `trx_vital_sign` (
 --
 
 
---
--- Final view structure for view `ref_wilayah`
---
-
-/*!50001 DROP VIEW IF EXISTS `ref_wilayah`*/;
-/*!50001 SET @saved_cs_client          = @@character_set_client */;
-/*!50001 SET @saved_cs_results         = @@character_set_results */;
-/*!50001 SET @saved_col_connection     = @@collation_connection */;
-/*!50001 SET character_set_client      = utf8 */;
-/*!50001 SET character_set_results     = utf8 */;
-/*!50001 SET collation_connection      = utf8_general_ci */;
-/*!50001 CREATE ALGORITHM=UNDEFINED */
-/*!50001 VIEW `ref_wilayah` AS select concat_ws(' ',`a`.`nama`,`b`.`nama`) AS `kelurahan_kecamatan`,`a`.`nama` AS `kelurahan`,`b`.`nama` AS `kecamatan`,`c`.`nama` AS `kabupaten`,`d`.`nama` AS `provinsi`,`a`.`id` AS `id_kelurahan`,`b`.`id` AS `id_kecamatan`,`c`.`id` AS `id_kabupaten`,`d`.`id` AS `id_provinsi` from (((`ref_kelurahan` `a` join `ref_kecamatan` `b` on((`b`.`id` = `a`.`id_kecamatan`))) join `ref_kabupaten` `c` on((`c`.`id` = `b`.`id_kabupaten`))) join `ref_provinsi` `d` on((`d`.`id` = `c`.`id_provinsi`))) where (`a`.`status` = '1') */;
-/*!50001 SET character_set_client      = @saved_cs_client */;
-/*!50001 SET character_set_results     = @saved_cs_results */;
-/*!50001 SET collation_connection      = @saved_col_connection */;
 /*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;
 
 /*!40101 SET SQL_MODE=@OLD_SQL_MODE */;

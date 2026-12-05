@@ -5,13 +5,14 @@ namespace Database\Seeders;
 use Illuminate\Database\Seeder;
 
 /**
- * Data SIMRS berasal dari backup database rumah sakit, bukan dari seeder.
- * Seeder hanya dipakai untuk tabel milik aplikasi ini bila nanti dibutuhkan.
+ * Backup menyediakan data SIMRS. Lingkungan lokal juga dapat memakai akun demo.
  */
 class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        //
+        if (app()->isLocal()) {
+            $this->call(DevelopmentSeeder::class);
+        }
     }
 }

@@ -192,7 +192,21 @@ describe('Master Data Polyclinic Frontend', () => {
 
     it('displays empty state when no data', async () => {
       const wrapper = await mountView(mockEmptyResponse)
-      expect(wrapper.text()).toContain('Belum ada data')
+      expect(wrapper.text()).toContain('Belum ada poliklinik')
+      expect(wrapper.findAll('button').filter(button => button.text() === 'Tambah Poliklinik')).toHaveLength(1)
+    })
+
+    it('clears the status filter when no clinics match', async () => {
+      const wrapper = await mountView()
+      polyclinicService.getPolyclinics.mockResolvedValueOnce(mockEmptyResponse)
+      await wrapper.get('select.filter-select').setValue('false')
+      await flushPromises()
+      expect(wrapper.text()).toContain('Tidak ada poliklinik yang cocok')
+
+      await wrapper.findAll('button').find(button => button.text() === 'Atur Ulang Filter').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('select.filter-select').element.value).toBe('')
+      expect(wrapper.text()).toContain('POLI-01')
     })
 
     it('handles debounced search', async () => {

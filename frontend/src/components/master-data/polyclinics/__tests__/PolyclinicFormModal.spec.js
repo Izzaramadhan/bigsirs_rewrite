@@ -89,7 +89,7 @@ describe('PolyclinicFormModal', () => {
     expect(input.exists()).toBe(true)
     expect(input.attributes('required')).toBeUndefined()
     expect(input.attributes('placeholder')).toBe('Masukkan kode BPJS')
-    expect(input.attributes('maxlength')).toBe('50')
+    expect(input.attributes('maxlength')).toBe('255')
     expect(label.classes()).not.toContain('required')
   })
 

@@ -22,9 +22,9 @@ php artisan serve
 ```
 
 `php artisan migrate` pertama di database kosong memuat `database/schema/mysql-schema.sql`
-(275 tabel SIMRS, view `ref_wilayah`, trigger `INSERTJASPELTDK`), lalu menjalankan migration
-di `database/migrations`: tabel SIMRS yang sudah dipindah ke migration (`tbl_user*`, strukturnya
-sama persis dengan aslinya) serta token, cache, job, dan log login. Untuk data, restore backup
+(273 tabel SIMRS, view `ref_wilayah`, trigger `INSERTJASPELTDK`), lalu menjalankan migration
+di `database/migrations`: tabel SIMRS yang sudah dipindah (`tbl_user*`, `ref_poliklinik`,
+dan `ref_gudang`) serta token, cache, job, dan log login. Untuk data, restore backup
 database rumah sakit ke database yang sama.
 
 ## Aturan skema

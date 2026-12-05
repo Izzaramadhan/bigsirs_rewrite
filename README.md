@@ -46,8 +46,22 @@ Port bisa diganti kalau bentrok, lewat file `.env` di root repo (lihat `docker-c
 
 ### Mengisi data
 
-Database baru hanya berisi struktur, belum ada user untuk login. Restore backup SIMRS ke
-database `big_simrs`:
+Untuk mencoba login dan membuka Master Data Poliklinik atau Kabupaten di database lokal,
+jalankan seeder pengembangan:
+
+```bash
+docker compose exec backend php artisan db:seed
+```
+
+Akun demo memakai username `admin` dan password `admin123`. Seeder juga dapat
+menambahkan izin Poliklinik ke grup `Pengembangan Lokal` milik akun demo yang sudah ada.
+Jika tabel `ref_poliklinik` kosong, seeder juga menambahkan empat poliklinik demo.
+Seeder memberi akses Kabupaten/Kota ke grup demo dan menambahkan contoh provinsi serta
+kabupaten/kota jika kedua tabel wilayah masih kosong.
+Kecamatan juga tersedia untuk akun demo. Contoh kecamatan memakai kabupaten/kota demo
+yang aktif dan dibuat jika tabel kecamatan kosong.
+
+Untuk memakai data SIMRS yang sudah tersedia, restore backup ke database `big_simrs`:
 
 ```bash
 docker compose exec -T mysql mysql -uroot -psecret big_simrs < backup-simrs.sql

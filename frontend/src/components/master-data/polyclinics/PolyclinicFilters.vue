@@ -16,13 +16,14 @@ const props = defineProps({
 const emit = defineEmits(['filter', 'refresh']);
 
 const localSearch = ref(props.filters.search);
-let searchTimeout = null;
 
-watch(localSearch, (newVal) => {
-  if (searchTimeout) clearTimeout(searchTimeout);
-  searchTimeout = setTimeout(() => {
-    emit('filter', { key: 'search', value: newVal });
+watch(localSearch, (value, _oldValue, onCleanup) => {
+  const search = value.trim();
+  if (search === props.filters.search) return;
+  const timeout = setTimeout(() => {
+    emit('filter', { key: 'search', value: search });
   }, 400);
+  onCleanup(() => clearTimeout(timeout));
 });
 
 watch(() => props.filters.search, (newVal) => {
