@@ -11,18 +11,21 @@ export function useDoctors() {
   });
   const filters = reactive({
     search: '',
-    specialization_id: null,
+    specialization_id: '',
+    is_active: ''
   });
   const sort = reactive({
-    column: 'created_at',
-    direction: 'desc'
+    column: 'name',
+    direction: 'asc'
   });
 
   const loading = ref(false);
   const submitting = ref(false);
   const error = ref(null);
+  let latestRequest = 0;
 
   const fetchDoctors = async () => {
+    const requestId = ++latestRequest;
     loading.value = true;
     error.value = null;
 
@@ -30,16 +33,18 @@ export function useDoctors() {
       const params = {
         page: pagination.current_page,
         per_page: pagination.per_page,
-        sort_by: sort.column,
-        sort_desc: sort.direction === 'desc' ? 1 : 0
+        sort: sort.column,
+        direction: sort.direction
       };
 
       if (filters.search) params.search = filters.search;
       if (filters.specialization_id) params.specialization_id = filters.specialization_id;
+      if (filters.is_active !== '' && filters.is_active !== null) params.is_active = filters.is_active;
 
       const response = await doctorService.getDoctors(params);
+      if (requestId !== latestRequest) return;
 
-      items.value = response.data;
+      items.value = response.data || [];
 
       if (response.meta) {
         pagination.current_page = response.meta.current_page;
@@ -48,9 +53,13 @@ export function useDoctors() {
         pagination.total = response.meta.total;
       }
     } catch (err) {
-      error.value = err.response?.data?.message || 'Data Dokter gagal dimuat.';
+      if (requestId === latestRequest) {
+        error.value = err.response?.data?.message || 'Data Dokter gagal dimuat.';
+      }
     } finally {
-      loading.value = false;
+      if (requestId === latestRequest) {
+        loading.value = false;
+      }
     }
   };
 
@@ -78,7 +87,14 @@ export function useDoctors() {
     }
   };
 
-
+  const toggleStatus = async (id, isActive) => {
+    try {
+      const response = await doctorService.updateStatus(id, isActive);
+      return { success: true, data: response.data || response };
+    } catch (err) {
+      return { success: false, error: err };
+    }
+  };
 
   const deleteDoctor = async (id) => {
     try {
@@ -117,6 +133,7 @@ export function useDoctors() {
     fetchDoctors,
     createDoctor,
     updateDoctor,
+    toggleStatus,
     deleteDoctor,
     setPage,
     setSort

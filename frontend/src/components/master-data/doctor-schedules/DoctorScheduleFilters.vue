@@ -1,6 +1,7 @@
 <script setup>
-import { ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import MasterDataSearchInput from '@/components/master-data/shared/MasterDataSearchInput.vue';
+import lookupService from '@/services/lookup.service';
 
 const props = defineProps({
   filters: {
@@ -13,10 +14,26 @@ const props = defineProps({
   }
 });
 
-const emit = defineEmits(['filter', 'refresh']);
+const emit = defineEmits(['filter', 'reset', 'refresh']);
 
 const localSearch = ref(props.filters.search);
+const polyclinics = ref([]);
+const doctors = ref([]);
 let searchTimeout = null;
+
+const dayOptions = [
+  { value: 1, label: 'Senin' },
+  { value: 2, label: 'Selasa' },
+  { value: 3, label: 'Rabu' },
+  { value: 4, label: 'Kamis' },
+  { value: 5, label: 'Jumat' },
+  { value: 6, label: 'Sabtu' },
+  { value: 7, label: 'Minggu' }
+];
+
+const hasActiveFilters = computed(() => Boolean(
+  props.filters.search || props.filters.polyclinic_id || props.filters.doctor_id || props.filters.day_of_week
+));
 
 watch(localSearch, (newVal) => {
   if (searchTimeout) clearTimeout(searchTimeout);
@@ -30,6 +47,20 @@ watch(() => props.filters.search, (newVal) => {
     localSearch.value = newVal;
   }
 });
+
+onMounted(async () => {
+  try {
+    const [polyRes, docRes] = await Promise.all([
+      lookupService.getPolyclinics({ is_active: 1 }),
+      lookupService.getDoctors({ per_page: 100, is_active: 1 })
+    ]);
+    polyclinics.value = Array.isArray(polyRes) ? polyRes : (polyRes?.data ?? []);
+    doctors.value = Array.isArray(docRes?.data) ? docRes.data : (Array.isArray(docRes) ? docRes : []);
+  } catch {
+    polyclinics.value = [];
+    doctors.value = [];
+  }
+});
 </script>
 
 <template>
@@ -39,7 +70,54 @@ watch(() => props.filters.search, (newVal) => {
       placeholder="Cari dokter atau poliklinik..." 
     />
     <div class="filter-controls">
+      <select
+        class="filter-select"
+        aria-label="Filter poliklinik"
+        :value="filters.polyclinic_id ?? ''"
+        :disabled="loading"
+        @change="emit('filter', { key: 'polyclinic_id', value: $event.target.value ? Number($event.target.value) : null })"
+      >
+        <option value="">Semua Poliklinik</option>
+        <option v-for="poly in polyclinics" :key="poly.id" :value="poly.id">
+          {{ poly.name }}
+        </option>
+      </select>
 
+      <select
+        class="filter-select"
+        aria-label="Filter dokter"
+        :value="filters.doctor_id ?? ''"
+        :disabled="loading"
+        @change="emit('filter', { key: 'doctor_id', value: $event.target.value ? Number($event.target.value) : null })"
+      >
+        <option value="">Semua Dokter</option>
+        <option v-for="doc in doctors" :key="doc.id" :value="doc.id">
+          {{ doc.name }}
+        </option>
+      </select>
+
+      <select
+        class="filter-select"
+        aria-label="Filter hari praktik"
+        :value="filters.day_of_week ?? ''"
+        :disabled="loading"
+        @change="emit('filter', { key: 'day_of_week', value: $event.target.value ? Number($event.target.value) : null })"
+      >
+        <option value="">Semua Hari</option>
+        <option v-for="day in dayOptions" :key="day.value" :value="day.value">
+          {{ day.label }}
+        </option>
+      </select>
+
+      <button
+        v-if="hasActiveFilters"
+        type="button"
+        class="btn-reset"
+        :disabled="loading"
+        @click="emit('reset')"
+      >
+        Atur Ulang Filter
+      </button>
       
       <button 
         type="button" 
@@ -103,6 +181,22 @@ watch(() => props.filters.search, (newVal) => {
 }
 
 .btn-icon:hover:not(:disabled) {
+  background: var(--color-page-bg, #f8fafc);
+  color: var(--color-text-navy, #1e293b);
+}
+
+.btn-reset {
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--color-border-soft, #cbd5e1);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--color-text-secondary, #64748b);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.btn-reset:hover:not(:disabled) {
   background: var(--color-page-bg, #f8fafc);
   color: var(--color-text-navy, #1e293b);
 }

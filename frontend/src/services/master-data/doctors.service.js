@@ -11,27 +11,30 @@ class DoctorService {
     if (method) {
       formData.append('_method', method);
     }
-    
+
     if (data.employee_id) formData.append('employee_id', data.employee_id);
     if (data.signature) formData.append('signature', data.signature);
-    if (data.remove_signature) formData.append('remove_signature', data.remove_signature ? '1' : '0');
+    if (data.remove_signature !== undefined) {
+      formData.append('remove_signature', data.remove_signature ? '1' : '0');
+    }
 
     if (data.person) {
       for (const [key, value] of Object.entries(data.person)) {
-        if (value !== null && value !== undefined) {
-          formData.append(`person[${key}]`, value);
+        if (value !== undefined) {
+          formData.append(`person[${key}]`, value === null ? '' : String(value));
         }
       }
     }
 
     if (data.professional) {
       for (const [key, value] of Object.entries(data.professional)) {
-        if (value !== null && value !== undefined) {
-          formData.append(`professional[${key}]`, value === true ? '1' : (value === false ? '0' : value));
+        if (value !== undefined) {
+          const serialized = value === true ? '1' : (value === false ? '0' : (value === null ? '' : String(value)));
+          formData.append(`professional[${key}]`, serialized);
         }
       }
     }
-    
+
     return formData;
   }
 

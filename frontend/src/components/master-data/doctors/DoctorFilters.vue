@@ -1,5 +1,6 @@
 <script setup>
-import { ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import LookupService from '@/services/lookup.service';
 
 const props = defineProps({
   filters: {
@@ -12,18 +13,41 @@ const props = defineProps({
   }
 });
 
-const emit = defineEmits(['filter', 'refresh']);
+const emit = defineEmits(['filter', 'reset', 'refresh']);
 
 const localSearch = ref(props.filters.search);
+const specializations = ref([]);
+const loadingSpecializations = ref(false);
+
+const hasActiveFilters = computed(() => Boolean(
+  props.filters.search
+  || props.filters.specialization_id
+  || (props.filters.is_active !== '' && props.filters.is_active !== null && props.filters.is_active !== undefined)
+));
 
 const executeSearch = () => {
   emit('filter', { key: 'search', value: localSearch.value });
+};
+
+const loadSpecializations = async () => {
+  loadingSpecializations.value = true;
+  try {
+    specializations.value = await LookupService.getSpecializations({ is_active: 1 });
+  } catch {
+    specializations.value = [];
+  } finally {
+    loadingSpecializations.value = false;
+  }
 };
 
 watch(() => props.filters.search, (newVal) => {
   if (localSearch.value !== newVal) {
     localSearch.value = newVal;
   }
+});
+
+onMounted(() => {
+  loadSpecializations();
 });
 </script>
 
@@ -38,7 +62,7 @@ watch(() => props.filters.search, (newVal) => {
         type="text" 
         v-model="localSearch" 
         @keyup.enter="executeSearch"
-        placeholder="Cari nama dokter atau kode..." 
+        placeholder="Cari nama dokter, STR, SIP, atau kode..." 
         class="search-input"
         :disabled="loading"
         aria-label="Cari dokter"
@@ -54,7 +78,40 @@ watch(() => props.filters.search, (newVal) => {
     </div>
     
     <div class="filter-controls">
-      
+      <select
+        class="filter-select"
+        aria-label="Filter spesialisasi"
+        :value="filters.specialization_id ?? ''"
+        :disabled="loading || loadingSpecializations"
+        @change="emit('filter', { key: 'specialization_id', value: $event.target.value ? Number($event.target.value) : '' })"
+      >
+        <option value="">Semua Spesialisasi</option>
+        <option v-for="spec in specializations" :key="spec.id" :value="spec.id">
+          {{ spec.name }}
+        </option>
+      </select>
+
+      <select
+        class="filter-select"
+        aria-label="Filter keaktifan"
+        :value="filters.is_active === true ? 'true' : (filters.is_active === false ? 'false' : (filters.is_active ?? ''))"
+        :disabled="loading"
+        @change="emit('filter', { key: 'is_active', value: $event.target.value })"
+      >
+        <option value="">Semua Keaktifan</option>
+        <option value="true">Aktif</option>
+        <option value="false">Nonaktif</option>
+      </select>
+
+      <button
+        v-if="hasActiveFilters"
+        type="button"
+        class="btn-reset"
+        :disabled="loading"
+        @click="emit('reset')"
+      >
+        Atur Ulang Filter
+      </button>
       
       <button 
         type="button" 
@@ -177,6 +234,22 @@ watch(() => props.filters.search, (newVal) => {
 }
 
 .btn-icon:hover:not(:disabled) {
+  background: var(--color-page-bg);
+  color: var(--color-text-navy);
+}
+
+.btn-reset {
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--color-border-soft);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--color-text-secondary);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.btn-reset:hover:not(:disabled) {
   background: var(--color-page-bg);
   color: var(--color-text-navy);
 }

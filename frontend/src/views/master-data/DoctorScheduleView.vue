@@ -27,7 +27,8 @@ const {
   fetchRecap,
   createSchedule,
   updateSchedule,
-  deleteSchedule
+  deleteSchedule,
+  resetFilters
 } = useDoctorSchedules();
 
 const formModalOpen = ref(false);
@@ -237,6 +238,7 @@ onMounted(() => {
         :filters="filters"
         :loading="loading || recapLoading"
         @filter="handleFilter"
+        @reset="resetFilters"
         @refresh="handleRefresh"
       />
       
@@ -249,9 +251,9 @@ onMounted(() => {
       <template v-else>
         <MasterDataEmptyState 
           v-if="!loading && items.length === 0" 
-          :is-search="!!filters.search"
+          :is-search="Boolean(filters.search || filters.doctor_id || filters.polyclinic_id || filters.day_of_week)"
         >
-          <template #action v-if="!filters.search">
+          <template #action v-if="!filters.search && !filters.doctor_id && !filters.polyclinic_id && !filters.day_of_week">
             <button class="btn-primary" @click="openAddModal">Tambah Jadwal Dokter</button>
           </template>
         </MasterDataEmptyState>

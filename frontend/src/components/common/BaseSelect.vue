@@ -1,5 +1,5 @@
 <script setup>
-defineProps({
+const props = defineProps({
   modelValue: {
     type: [String, Number],
     default: ''
@@ -38,7 +38,12 @@ const emit = defineEmits(['update:modelValue']);
 
 const handleChange = (event) => {
   const value = event.target.value;
-  emit('update:modelValue', value ? Number(value) : '');
+  if (!value) {
+    emit('update:modelValue', '');
+    return;
+  }
+  const matched = props.options.find((opt) => String(opt.id) === value);
+  emit('update:modelValue', matched ? matched.id : value);
 };
 
 const getDisplayName = (opt) => {
@@ -60,18 +65,18 @@ const getStatus = (opt) => {
   <div class="base-select-wrapper">
     <select
       :id="id"
-      :value="modelValue"
+      :value="modelValue === null || modelValue === undefined ? '' : String(modelValue)"
       @change="handleChange"
       class="form-input"
       :class="{ 'has-error': hasError, 'is-loading': loading }"
       :disabled="disabled || loading"
     >
-      <option value="" disabled selected>{{ loading ? 'Memuat data...' : placeholder }}</option>
+      <option value="" disabled>{{ loading ? 'Memuat data...' : placeholder }}</option>
       <template v-if="!loading && options.length > 0">
         <option
           v-for="opt in options"
           :key="opt.id"
-          :value="opt.id"
+          :value="String(opt.id)"
         >
           {{ getDisplayName(opt) }}{{ getStatus(opt) }}
         </option>

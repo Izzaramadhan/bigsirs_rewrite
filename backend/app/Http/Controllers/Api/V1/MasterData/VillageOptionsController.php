@@ -40,17 +40,23 @@ final class VillageOptionsController
             });
         }
 
-        $villages = $query->limit(ListRequest::MAX_PER_PAGE)
-            ->get(['id', 'kode_kelurahan', 'id_kecamatan', 'nama']);
+        $villages = $query->paginate(ListRequest::MAX_PER_PAGE, ['id', 'kode_kelurahan', 'id_kecamatan', 'nama'])
+            ->through(static fn (Village $village): array => [
+                'id' => $village->id,
+                'code' => ($village->kode_kelurahan === null || $village->kode_kelurahan === '') ? null : $village->kode_kelurahan,
+                'name' => $village->nama,
+                'district_id' => $village->id_kecamatan,
+                'district_name' => $village->district?->nama,
+                'regency_id' => $village->district?->id_kabupaten,
+                'regency_name' => $village->district?->regency?->nama,
+            ]);
 
-        return response()->json(['data' => $villages->map(static fn (Village $village): array => [
-            'id' => $village->id,
-            'code' => ($village->kode_kelurahan === null || $village->kode_kelurahan === '') ? null : $village->kode_kelurahan,
-            'name' => $village->nama,
-            'district_id' => $village->id_kecamatan,
-            'district_name' => $village->district?->nama,
-            'regency_id' => $village->district?->id_kabupaten,
-            'regency_name' => $village->district?->regency?->nama,
-        ])]);
+        return response()->json([
+            'data' => $villages->items(),
+            'meta' => [
+                'current_page' => $villages->currentPage(),
+                'last_page' => $villages->lastPage(),
+            ],
+        ]);
     }
 }

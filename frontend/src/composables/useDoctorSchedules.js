@@ -12,7 +12,8 @@ export function useDoctorSchedules() {
   const filters = reactive({
     search: '',
     doctor_id: null,
-    polyclinic_id: null
+    polyclinic_id: null,
+    day_of_week: null
   });
   const sort = reactive({
     column: 'id',
@@ -26,8 +27,11 @@ export function useDoctorSchedules() {
   const recapItems = ref([]);
   const recapLoading = ref(false);
   const recapError = ref(null);
+  let latestScheduleRequest = 0;
+  let latestRecapRequest = 0;
 
   const fetchSchedules = async () => {
+    const requestId = ++latestScheduleRequest;
     loading.value = true;
     error.value = null;
 
@@ -35,17 +39,19 @@ export function useDoctorSchedules() {
       const params = {
         page: pagination.current_page,
         per_page: pagination.per_page,
-        sort_by: sort.column,
-        sort_dir: sort.direction
+        sort: sort.column,
+        direction: sort.direction
       };
 
       if (filters.search) params.search = filters.search;
       if (filters.doctor_id) params.doctor_id = filters.doctor_id;
       if (filters.polyclinic_id) params.polyclinic_id = filters.polyclinic_id;
+      if (filters.day_of_week) params.day_of_week = filters.day_of_week;
 
       const response = await doctorScheduleService.getDoctorSchedules(params);
+      if (requestId !== latestScheduleRequest) return;
 
-      items.value = response.data;
+      items.value = response.data || [];
 
       if (response.meta) {
         pagination.current_page = response.meta.current_page;
@@ -54,25 +60,35 @@ export function useDoctorSchedules() {
         pagination.total = response.meta.total;
       }
     } catch (err) {
-      error.value = err.response?.data?.message || 'Data Jadwal Dokter gagal dimuat.';
+      if (requestId === latestScheduleRequest) {
+        error.value = err.response?.data?.message || 'Data Jadwal Dokter gagal dimuat.';
+      }
     } finally {
-      loading.value = false;
+      if (requestId === latestScheduleRequest) {
+        loading.value = false;
+      }
     }
   };
 
   const fetchRecap = async () => {
+    const requestId = ++latestRecapRequest;
     recapLoading.value = true;
     recapError.value = null;
 
     try {
       const response = await doctorScheduleService.getRecap();
+      if (requestId !== latestRecapRequest) return { success: true };
       recapItems.value = response.data || [];
       return { success: true };
     } catch (err) {
-      recapError.value = err.response?.data?.message || 'Data Rekap Jadwal Dokter gagal dimuat.';
+      if (requestId === latestRecapRequest) {
+        recapError.value = err.response?.data?.message || 'Data Rekap Jadwal Dokter gagal dimuat.';
+      }
       return { success: false, error: err };
     } finally {
-      recapLoading.value = false;
+      if (requestId === latestRecapRequest) {
+        recapLoading.value = false;
+      }
     }
   };
 
@@ -113,6 +129,7 @@ export function useDoctorSchedules() {
     filters.search = '';
     filters.doctor_id = null;
     filters.polyclinic_id = null;
+    filters.day_of_week = null;
     pagination.current_page = 1;
     fetchSchedules();
   };

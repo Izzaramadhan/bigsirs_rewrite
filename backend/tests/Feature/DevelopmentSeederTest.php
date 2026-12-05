@@ -4,6 +4,8 @@ use App\Models\Access\GroupMenu;
 use App\Models\MasterData\ActivityType;
 use App\Models\MasterData\DietType;
 use App\Models\MasterData\District;
+use App\Models\MasterData\Doctor;
+use App\Models\MasterData\DoctorSchedule;
 use App\Models\MasterData\Education;
 use App\Models\MasterData\Guarantor;
 use App\Models\MasterData\LetterType;
@@ -12,6 +14,7 @@ use App\Models\MasterData\Polyclinic;
 use App\Models\MasterData\Province;
 use App\Models\MasterData\Regency;
 use App\Models\MasterData\ServiceType;
+use App\Models\MasterData\Specialization;
 use App\Models\MasterData\Village;
 use App\Models\User;
 use Database\Seeders\DevelopmentSeeder;
@@ -23,7 +26,7 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
     $this->seed(DevelopmentSeeder::class);
 
     expect(User::query()->count())->toBe(1)
-        ->and(GroupMenu::query()->count())->toBe(11)
+        ->and(GroupMenu::query()->count())->toBe(13)
         ->and(Polyclinic::query()->count())->toBe(4)
         ->and(Province::query()->count())->toBe(1)
         ->and(Regency::query()->count())->toBe(2)
@@ -35,7 +38,10 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->and(ServiceType::query()->count())->toBe(6)
         ->and(DietType::query()->count())->toBe(5)
         ->and(ActivityType::query()->count())->toBe(6)
-        ->and(LetterType::query()->count())->toBe(5);
+        ->and(LetterType::query()->count())->toBe(5)
+        ->and(Specialization::query()->count())->toBe(5)
+        ->and(Doctor::query()->count())->toBe(2)
+        ->and(DoctorSchedule::query()->count())->toBe(3);
 
     Polyclinic::query()->where('kode', 'DEMO-UMUM')->firstOrFail()->delete();
     $this->seed(DevelopmentSeeder::class);
@@ -53,7 +59,9 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->assertJsonFragment(['link' => ServiceType::MENU_LINK])
         ->assertJsonFragment(['link' => DietType::MENU_LINK])
         ->assertJsonFragment(['link' => ActivityType::MENU_LINK])
-        ->assertJsonFragment(['link' => LetterType::MENU_LINK]);
+        ->assertJsonFragment(['link' => LetterType::MENU_LINK])
+        ->assertJsonFragment(['link' => Doctor::MENU_LINK])
+        ->assertJsonFragment(['link' => DoctorSchedule::MENU_LINK]);
 });
 
 it('melewati database yang berisi akun SIMRS dan tidak memiliki akun demo', function () {

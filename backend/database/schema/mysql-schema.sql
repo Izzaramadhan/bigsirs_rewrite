@@ -14,6 +14,8 @@
 --   ref_jenis_diet
 --   ref_jenis_kegiatan
 --   ref_jenis_surat
+--   master_person_index, ref_spesialisasi, ref_dokter
+--   trx_jadwal_dokter
 
 -- MySQL dump 10.13  Distrib 5.7.44, for Linux (x86_64)
 --
@@ -1775,70 +1777,6 @@ CREATE TABLE `map_tindakan_kelompok_laporan` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
--- Table structure for table `master_person_index`
---
-
-DROP TABLE IF EXISTS `master_person_index`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `master_person_index` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `no_ktp` bigint(20) DEFAULT NULL,
-  `nama` varchar(50) DEFAULT NULL,
-  `nama_ibu` varchar(50) DEFAULT NULL,
-  `nama_pasangan` varchar(50) DEFAULT NULL,
-  `gender` enum('L','P') DEFAULT NULL,
-  `tgl_lahir` date DEFAULT NULL,
-  `tempat_lahir` varchar(50) DEFAULT NULL,
-  `alamat` varchar(255) DEFAULT NULL,
-  `id_provinsi` char(2) DEFAULT NULL,
-  `id_kabupaten` char(4) DEFAULT NULL,
-  `id_kecamatan` char(7) DEFAULT NULL,
-  `id_kelurahan` char(10) DEFAULT NULL,
-  `no_hp` varchar(50) NOT NULL,
-  `email` varchar(50) DEFAULT NULL,
-  `agama` enum('Islam','Kristen','Katolik','Hindu','Budha','Khong Hucu') DEFAULT NULL,
-  `kebangsaan` enum('WNI','WNA') DEFAULT NULL,
-  `gol_darah` enum('A','B','O','AB','-') DEFAULT NULL,
-  `status_perkawinan` enum('Belum Kawin','Kawin','Cerai Hidup','Cerai Mati','Duda','Janda') DEFAULT NULL,
-  `id_pendidikan` int(11) DEFAULT NULL,
-  `id_pekerjaan` int(11) DEFAULT NULL,
-  `jenis_person` enum('pasien','dokter','karyawan') DEFAULT NULL,
-  `status` enum('0','1') DEFAULT '1',
-  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime DEFAULT NULL,
-  `deleted_at` datetime DEFAULT NULL,
-  `id_user` int(11) DEFAULT NULL,
-  `kode_pos` varchar(50) DEFAULT NULL,
-  `foto` varchar(255) DEFAULT NULL,
-  `photo_path` varchar(255) DEFAULT NULL,
-  `alergi_obat` varchar(255) DEFAULT NULL,
-  `alergi_obat_reaksi` varchar(255) DEFAULT NULL,
-  `alergi_makanan` varchar(255) DEFAULT NULL,
-  `alergi_makanan_reaksi` varchar(255) DEFAULT NULL,
-  `alergi_minuman` varchar(255) DEFAULT NULL,
-  `alergi_minuman_reaksi` varchar(255) DEFAULT NULL,
-  `alergi_lainnya` varchar(255) DEFAULT NULL,
-  `alergi_lainnya_reaksi` varchar(255) DEFAULT NULL,
-  `ihs_id` varchar(255) DEFAULT NULL,
-  `parent_id` int(11) DEFAULT NULL,
-  `nama_keluarga_dekat` varchar(255) DEFAULT NULL,
-  `hubungan_keluarga_dekat` varchar(255) DEFAULT NULL,
-  `nohp_keluarga_dekat` varchar(15) DEFAULT NULL,
-  `alamat_keluarga_dekat` text,
-  `hak_kelas` varchar(50) DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  KEY `id_kabupaten` (`id_kabupaten`) USING BTREE,
-  KEY `id_kecamatan` (`id_kecamatan`) USING BTREE,
-  KEY `id_kelurahan` (`id_kelurahan`) USING BTREE,
-  KEY `id_pekerjaan` (`id_pekerjaan`) USING BTREE,
-  KEY `id_pendidikan` (`id_pendidikan`) USING BTREE,
-  KEY `id_provinsi` (`id_provinsi`) USING BTREE,
-  KEY `id_user` (`id_user`) USING BTREE
-) ENGINE=InnoDB AUTO_INCREMENT=30661 DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
 -- Table structure for table `option_value`
 --
 
@@ -2009,38 +1947,6 @@ CREATE TABLE `ref_diagnosis_keperawatan` (
   `deleted_at` datetime NOT NULL,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB AUTO_INCREMENT=9 DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Table structure for table `ref_dokter`
---
-
-DROP TABLE IF EXISTS `ref_dokter`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_dokter` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `id_mpi` int(11) DEFAULT NULL,
-  `id_spesialisasi` int(11) DEFAULT NULL,
-  `no_str` varchar(25) DEFAULT NULL,
-  `sip` varchar(255) DEFAULT NULL,
-  `masa_berlaku` date DEFAULT NULL,
-  `status` enum('0','1') NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL DEFAULT '0000-00-00 00:00:00' ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` datetime NOT NULL,
-  `id_user` int(11) DEFAULT NULL,
-  `kode_dpjp` varchar(255) DEFAULT NULL,
-  `ttd` text,
-  `ihs_id` varchar(255) DEFAULT NULL,
-  `kode_antrian` varchar(10) DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  KEY `id_mpi` (`id_mpi`) USING BTREE,
-  KEY `id_spesialisasi` (`id_spesialisasi`) USING BTREE,
-  KEY `id_user` (`id_user`) USING BTREE,
-  CONSTRAINT `ref_dokter_ibfk_2` FOREIGN KEY (`id_mpi`) REFERENCES `master_person_index` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
-  CONSTRAINT `ref_dokter_ibfk_3` FOREIGN KEY (`id_spesialisasi`) REFERENCES `ref_spesialisasi` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
-) ENGINE=InnoDB AUTO_INCREMENT=126 DEFAULT CHARSET=latin1;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -3364,31 +3270,6 @@ CREATE TABLE `ref_signa` (
   `id_user` int(11) DEFAULT NULL,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB AUTO_INCREMENT=82 DEFAULT CHARSET=utf8;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Table structure for table `ref_spesialisasi`
---
-
-DROP TABLE IF EXISTS `ref_spesialisasi`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_spesialisasi` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `kode` varchar(20) DEFAULT NULL,
-  `parent_id` varchar(20) DEFAULT NULL,
-  `nama_spesialisasi` varchar(50) DEFAULT NULL,
-  `title` varchar(20) DEFAULT NULL,
-  `status` enum('0','1') NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL DEFAULT '0000-00-00 00:00:00' ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` datetime NOT NULL,
-  `id_user` int(11) NOT NULL,
-  `kode_bpjs` varchar(10) DEFAULT NULL,
-  `kode_poli_bpjs` varchar(10) DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  KEY `id_user` (`id_user`) USING BTREE
-) ENGINE=InnoDB AUTO_INCREMENT=124 DEFAULT CHARSET=latin1;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -5603,37 +5484,6 @@ CREATE TABLE `trx_interprestasi_rad` (
   PRIMARY KEY (`id`),
   KEY `id_trx_rad` (`id_trx_rad`)
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Table structure for table `trx_jadwal_dokter`
---
-
-DROP TABLE IF EXISTS `trx_jadwal_dokter`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `trx_jadwal_dokter` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `id_dokter` int(11) DEFAULT NULL,
-  `hari_praktik` enum('Senin','Selasa','Rabu','Kamis','Jumat','Sabtu','Minggu') NOT NULL,
-  `jam_mulai` time DEFAULT NULL,
-  `jam_selesai` time DEFAULT NULL,
-  `id_poliklinik` int(11) DEFAULT NULL,
-  `status` enum('0','1') NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `id_user` int(11) DEFAULT NULL,
-  `index_hari` smallint(6) DEFAULT NULL,
-  `kuota_online` int(11) DEFAULT '0',
-  `libur` int(11) DEFAULT '0',
-  PRIMARY KEY (`id`),
-  KEY `id_dokter` (`id_dokter`) USING BTREE,
-  KEY `id_poliklinik` (`id_poliklinik`) USING BTREE,
-  KEY `id_user` (`id_user`) USING BTREE,
-  CONSTRAINT `trx_jadwal_dokter_ibfk_1` FOREIGN KEY (`id_poliklinik`) REFERENCES `ref_poliklinik` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
-  CONSTRAINT `trx_jadwal_dokter_ibfk_2` FOREIGN KEY (`id_dokter`) REFERENCES `ref_dokter` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
-) ENGINE=InnoDB AUTO_INCREMENT=397 DEFAULT CHARSET=latin1;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --

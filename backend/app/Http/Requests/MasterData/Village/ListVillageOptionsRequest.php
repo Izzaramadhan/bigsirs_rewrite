@@ -12,6 +12,7 @@ final class ListVillageOptionsRequest extends FormRequest
         return [
             'district_id' => ['sometimes', 'nullable', 'string', 'max:7'],
             'search' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'page' => ['sometimes', 'integer', 'min:1'],
         ];
     }
 }

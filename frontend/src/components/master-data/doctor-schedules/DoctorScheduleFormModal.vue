@@ -1,6 +1,5 @@
 <script setup>
 import { ref, watch, computed } from 'vue';
-import { usePolyclinics } from '@/composables/usePolyclinics';
 import SearchableSelect from '@/components/common/SearchableSelect.vue';
 import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue';
 import lookupService from '@/services/lookup.service';
@@ -14,17 +13,20 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'save']);
 
-const { items: polyclinics, fetchPolyclinics } = usePolyclinics();
 const rawDoctors = ref([]);
+const rawPolyclinics = ref([]);
+const lookupLoading = ref(false);
+const lookupError = ref('');
+let latestLookupRequest = 0;
 
 const doctorOptions = computed(() => {
-  return rawDoctors.value
+  const mapped = rawDoctors.value
     .map(doctor => {
       const name = doctor.name;
       const specialization = doctor.specialization_name ?? doctor.specialization?.name ?? '';
-      
+
       if (!doctor.id || !name) return null;
-      
+
       return {
         value: Number(doctor.id),
         label: specialization ? `${name} — ${specialization}` : name,
@@ -34,13 +36,39 @@ const doctorOptions = computed(() => {
       };
     })
     .filter(Boolean);
+
+  const editDoctor = props.editData?.doctor;
+  if (props.editData?.doctor_id && !mapped.some(d => d.value === Number(props.editData.doctor_id))) {
+    const name = editDoctor?.name || `Dokter #${props.editData.doctor_id}`;
+    const spec = editDoctor?.specialization_name ?? editDoctor?.specialization ?? '';
+    mapped.push({
+      value: Number(props.editData.doctor_id),
+      label: spec ? `${name} — ${spec} (Nonaktif)` : `${name} (Nonaktif)`,
+      name,
+      specialization: spec,
+      isActive: false
+    });
+  }
+
+  return mapped;
 });
 
 const polyclinicOptions = computed(() => {
-  return polyclinics.value.map(p => ({
-    value: p.id,
-    label: p.name
+  const mapped = rawPolyclinics.value.map(p => ({
+    value: Number(p.id),
+    label: p.code ? `${p.code} — ${p.name}` : p.name
   }));
+
+  const editPoly = props.editData?.polyclinic;
+  if (props.editData?.polyclinic_id && !mapped.some(p => p.value === Number(props.editData.polyclinic_id))) {
+    const name = editPoly?.name || `Poliklinik #${props.editData.polyclinic_id}`;
+    mapped.push({
+      value: Number(props.editData.polyclinic_id),
+      label: `${name} (Nonaktif)`
+    });
+  }
+
+  return mapped;
 });
 
 const formData = ref({
@@ -65,47 +93,69 @@ const dayOptions = [
 
 const isEdit = computed(() => !!props.editData);
 
-watch(() => props.isOpen, async (newVal) => {
-  if (newVal) {
-    const needsFetch = rawDoctors.value.length === 0 || 
-      (props.editData?.doctor_id && !rawDoctors.value.find(d => d.id === props.editData.doctor_id));
+const loadOptions = async () => {
+  const requestId = ++latestLookupRequest;
+  lookupLoading.value = true;
+  lookupError.value = '';
 
-    if (needsFetch) {
-      try {
-        const params = { per_page: 500, is_active: 1 };
-        if (props.editData?.doctor_id) {
-          params.ids = props.editData.doctor_id;
-        }
-        const response = await lookupService.getDoctors(params);
-        rawDoctors.value = response.data || response;
-      } catch (err) {
-        console.error('Failed to fetch doctors', err);
-      }
+  try {
+    const docParams = { per_page: 100, is_active: 1 };
+    const polyParams = { per_page: 100, is_active: 1 };
+
+    if (props.editData?.doctor_id) {
+      docParams.ids = String(props.editData.doctor_id);
     }
-    if (polyclinics.value.length === 0) await fetchPolyclinics({ per_page: 500, is_active: 1 });
+    if (props.editData?.polyclinic_id) {
+      polyParams.ids = String(props.editData.polyclinic_id);
+    }
 
-    if (props.editData) {
-      formData.value = {
-        doctor_id: props.editData.doctor_id || '',
-        polyclinic_id: props.editData.polyclinic_id || '',
-        day_of_week: props.editData.day_of_week || '',
-        start_time: props.editData.start_time || '',
-        end_time: props.editData.end_time || '',
-        is_holiday: props.editData.is_holiday ?? false,
-        online_quota: props.editData.online_quota !== null ? props.editData.online_quota : ''
-      };
-    } else {
-      formData.value = {
-        doctor_id: '',
-        polyclinic_id: '',
-        day_of_week: '',
-        start_time: '',
-        end_time: '',
-        is_holiday: false,
-        online_quota: ''
-      };
+    const [docRes, polyRes] = await Promise.all([
+      lookupService.getDoctors(docParams),
+      lookupService.getPolyclinics(polyParams)
+    ]);
+
+    if (requestId !== latestLookupRequest) return;
+
+    rawDoctors.value = docRes?.data ?? (Array.isArray(docRes) ? docRes : []);
+    rawPolyclinics.value = Array.isArray(polyRes) ? polyRes : (polyRes?.data ?? []);
+  } catch (err) {
+    if (requestId === latestLookupRequest) {
+      lookupError.value = 'Gagal memuat pilihan dokter atau poliklinik.';
+      console.error('Failed to fetch schedule options', err);
+    }
+  } finally {
+    if (requestId === latestLookupRequest) {
+      lookupLoading.value = false;
     }
   }
+};
+
+watch(() => props.isOpen, async (newVal) => {
+  if (!newVal) return;
+
+  if (props.editData) {
+    formData.value = {
+      doctor_id: props.editData.doctor_id || '',
+      polyclinic_id: props.editData.polyclinic_id || '',
+      day_of_week: props.editData.day_of_week || '',
+      start_time: props.editData.start_time || '',
+      end_time: props.editData.end_time || '',
+      is_holiday: Boolean(props.editData.is_holiday),
+      online_quota: props.editData.online_quota !== null && props.editData.online_quota !== undefined ? props.editData.online_quota : ''
+    };
+  } else {
+    formData.value = {
+      doctor_id: '',
+      polyclinic_id: '',
+      day_of_week: '',
+      start_time: '',
+      end_time: '',
+      is_holiday: false,
+      online_quota: ''
+    };
+  }
+
+  await loadOptions();
 }, { immediate: true });
 
 const save = () => {
@@ -125,14 +175,25 @@ const save = () => {
     @submit="save"
   >
     <div class="modal-form-wrapper">
+      <div v-if="lookupError" class="alert-error" style="margin-bottom: 1rem; color: #991b1b; background: #fef2f2; border: 1px solid #f87171; padding: 0.75rem; border-radius: 6px;">
+        {{ lookupError }}
+        <button type="button" class="btn-retry-inline" style="margin-left: 0.5rem; text-decoration: underline; background: none; border: none; color: inherit; cursor: pointer;" @click="loadOptions">
+          Coba Lagi
+        </button>
+      </div>
+      <div v-if="errors?.general" class="alert-error" style="margin-bottom: 1rem; color: #991b1b; background: #fef2f2; border: 1px solid #f87171; padding: 0.75rem; border-radius: 6px;">
+        {{ errors.general }}
+      </div>
+
       <div class="form-grid">
         <div class="form-group">
           <label class="form-label required">Nama Dokter</label>
           <SearchableSelect
             v-model="formData.doctor_id"
             :options="doctorOptions"
+            :loading="lookupLoading"
             placeholder="Pilih Dokter"
-            :has-error="!!errors?.doctor_id"
+            :is-invalid="!!errors?.doctor_id"
           />
           <div class="error-message" v-if="errors?.doctor_id">{{ errors.doctor_id[0] }}</div>
         </div>
@@ -142,8 +203,9 @@ const save = () => {
           <SearchableSelect
             v-model="formData.polyclinic_id"
             :options="polyclinicOptions"
+            :loading="lookupLoading"
             placeholder="Pilih Poliklinik"
-            :has-error="!!errors?.polyclinic_id"
+            :is-invalid="!!errors?.polyclinic_id"
           />
           <div class="error-message" v-if="errors?.polyclinic_id">{{ errors.polyclinic_id[0] }}</div>
         </div>
@@ -154,7 +216,7 @@ const save = () => {
             v-model="formData.day_of_week"
             :options="dayOptions"
             placeholder="Pilih Hari"
-            :has-error="!!errors?.day_of_week"
+            :is-invalid="!!errors?.day_of_week"
           />
           <div class="error-message" v-if="errors?.day_of_week">{{ errors.day_of_week[0] }}</div>
         </div>

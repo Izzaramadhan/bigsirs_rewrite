@@ -116,6 +116,10 @@ const formatGender = (gender) => {
               <span class="detail-label">Pekerjaan</span>
               <span class="detail-value">{{ formatString(person.occupation?.name) }}</span>
             </div>
+            <div class="detail-item full-width">
+              <span class="detail-label">Alergi</span>
+              <span class="detail-value">{{ formatString(person.allergies) }}</span>
+            </div>
           </div>
         </div>
 
@@ -132,7 +136,7 @@ const formatGender = (gender) => {
             </div>
             <div class="detail-item">
               <span class="detail-label">Kabupaten/Kota</span>
-              <span class="detail-value">{{ formatString(person.city?.name) }}</span>
+              <span class="detail-value">{{ formatString(person.regency?.name || person.city?.name) }}</span>
             </div>
             <div class="detail-item">
               <span class="detail-label">Kecamatan</span>
@@ -182,9 +186,18 @@ const formatGender = (gender) => {
             </div>
             <div class="detail-item">
               <span class="detail-label">Nomor IHS (SatuSehat)</span>
-              <span class="detail-value">{{ formatString(person.ihs_number) }}</span>
+              <span class="detail-value">{{ formatString(person.ihs_number || professional.ihs_number) }}</span>
             </div>
-            
+            <div class="detail-item">
+              <span class="detail-label">Kode Antrian</span>
+              <span class="detail-value">{{ formatString(professional.queue_code) }}</span>
+            </div>
+            <div class="detail-item" v-if="props.detail?.signature_url">
+              <span class="detail-label">Tanda Tangan</span>
+              <div class="signature-detail-preview">
+                <img :src="props.detail.signature_url" alt="Tanda Tangan Dokter" style="max-height: 72px; border: 1px solid #e2e8f0; border-radius: 6px; padding: 4px;" />
+              </div>
+            </div>
           </div>
         </div>
       </div>

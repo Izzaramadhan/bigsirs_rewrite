@@ -10,6 +10,9 @@ use App\Http\Controllers\Api\V1\MasterData\DietTypeController;
 use App\Http\Controllers\Api\V1\MasterData\DietTypeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\DistrictController;
 use App\Http\Controllers\Api\V1\MasterData\DistrictOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\DoctorController;
+use App\Http\Controllers\Api\V1\MasterData\DoctorOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\DoctorScheduleController;
 use App\Http\Controllers\Api\V1\MasterData\EducationController;
 use App\Http\Controllers\Api\V1\MasterData\EducationOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\GuarantorController;
@@ -19,17 +22,21 @@ use App\Http\Controllers\Api\V1\MasterData\LetterTypeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\OccupationController;
 use App\Http\Controllers\Api\V1\MasterData\OccupationOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\PolyclinicController;
+use App\Http\Controllers\Api\V1\MasterData\PolyclinicOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\ProvinceOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\RegencyController;
 use App\Http\Controllers\Api\V1\MasterData\RegencyOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\ServiceTypeController;
 use App\Http\Controllers\Api\V1\MasterData\ServiceTypeOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\SpecializationOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\VillageController;
 use App\Http\Controllers\Api\V1\MasterData\VillageOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\WarehouseOptionsController;
 use App\Models\MasterData\ActivityType;
 use App\Models\MasterData\DietType;
 use App\Models\MasterData\District;
+use App\Models\MasterData\Doctor;
+use App\Models\MasterData\DoctorSchedule;
 use App\Models\MasterData\Education;
 use App\Models\MasterData\Guarantor;
 use App\Models\MasterData\LetterType;
@@ -37,6 +44,7 @@ use App\Models\MasterData\Occupation;
 use App\Models\MasterData\Polyclinic;
 use App\Models\MasterData\Regency;
 use App\Models\MasterData\ServiceType;
+use App\Models\MasterData\Specialization;
 use App\Models\MasterData\Village;
 use Illuminate\Support\Facades\Route;
 
@@ -149,6 +157,29 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::middleware('menu:'.implode(',', [Village::MENU_LINK, ...$staffAddressMenus]))->group(function () {
             Route::get('lookups/districts', DistrictOptionsController::class)->name('lookups.districts');
             Route::get('lookups/villages', VillageOptionsController::class)->name('lookups.villages');
+        });
+
+        Route::middleware('menu:'.Doctor::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['doctor' => '[0-9]+'])->group(function () {
+                Route::patch('doctors/{doctor}/status', [DoctorController::class, 'status'])->name('doctors.status');
+                Route::apiResource('doctors', DoctorController::class);
+            });
+        });
+
+        Route::get('lookups/doctors', DoctorOptionsController::class)->name('lookups.doctors')
+            ->middleware('menu:'.implode(',', [Doctor::MENU_LINK, DoctorSchedule::MENU_LINK]));
+
+        Route::get('lookups/specializations', SpecializationOptionsController::class)->name('lookups.specializations')
+            ->middleware('menu:'.implode(',', [Doctor::MENU_LINK, Specialization::MENU_LINK]));
+
+        Route::get('lookups/polyclinics', PolyclinicOptionsController::class)->name('lookups.polyclinics')
+            ->middleware('menu:'.implode(',', [Polyclinic::MENU_LINK, DoctorSchedule::MENU_LINK, 'masterdata/tindakan/']));
+
+        Route::middleware('menu:'.DoctorSchedule::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['doctor_schedule' => '[0-9]+'])->group(function () {
+                Route::get('doctor-schedules/recap', [DoctorScheduleController::class, 'recap'])->name('doctor-schedules.recap');
+                Route::apiResource('doctor-schedules', DoctorScheduleController::class);
+            });
         });
     });
 });

@@ -12,12 +12,42 @@ class LookupService {
   }
   async getDoctors(params = {}) {
     const response = await axios.get('/lookups/doctors', { params })
-    return response.data
+    const items = [...extractCollection(response)]
+    const meta = response.data?.meta
+    if (!meta || params.page || meta.current_page >= meta.last_page) {
+      return response.data
+    }
+
+    for (let page = meta.current_page + 1; page <= meta.last_page; page++) {
+      const next = await axios.get('/lookups/doctors', { params: { ...params, page } })
+      items.push(...extractCollection(next))
+    }
+
+    return {
+      ...response.data,
+      data: items,
+    }
+  }
+
+  async getPolyclinics(params = {}) {
+    return this.fetchAllPages('/lookups/polyclinics', params)
+  }
+
+  async fetchAllPages(path, params = {}) {
+    const response = await axios.get(path, { params })
+    const items = [...extractCollection(response)]
+    const meta = response.data?.meta
+    if (!meta || params.page) return items
+
+    for (let page = meta.current_page + 1; page <= meta.last_page; page++) {
+      const next = await axios.get(path, { params: { ...params, page } })
+      items.push(...extractCollection(next))
+    }
+    return items
   }
 
   async getSpecializations(params = {}) {
-    const response = await axios.get('/lookups/specializations', { params })
-    return extractCollection(response)
+    return this.fetchAllPages('/lookups/specializations', params)
   }
   
   async getProvinces(params = {}) {
@@ -31,21 +61,19 @@ class LookupService {
   }
 
   async getDistricts(params = {}) {
-    const response = await axios.get('/lookups/districts', { params })
-    const districts = [...extractCollection(response)]
-    const meta = response.data?.meta
-    if (!params.regency_id || !meta || params.page) return districts
-
-    for (let page = meta.current_page + 1; page <= meta.last_page; page++) {
-      const next = await axios.get('/lookups/districts', { params: { ...params, page } })
-      districts.push(...extractCollection(next))
+    if (!params.regency_id || params.page) {
+      const response = await axios.get('/lookups/districts', { params })
+      return extractCollection(response)
     }
-    return districts
+    return this.fetchAllPages('/lookups/districts', params)
   }
 
   async getVillages(params = {}) {
-    const response = await axios.get('/lookups/villages', { params })
-    return extractCollection(response)
+    if (!params.district_id || params.page) {
+      const response = await axios.get('/lookups/villages', { params })
+      return extractCollection(response)
+    }
+    return this.fetchAllPages('/lookups/villages', params)
   }
 
   async getEducations(params = {}) {

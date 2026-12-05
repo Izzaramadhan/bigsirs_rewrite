@@ -16,10 +16,13 @@ defineProps({
     type: Boolean,
     default: false
   },
-
+  statusLoadingId: {
+    type: [Number, String],
+    default: null
+  }
 });
 
-const emit = defineEmits(['sort', 'view', 'edit', 'delete']);
+const emit = defineEmits(['sort', 'view', 'edit', 'delete', 'toggle-status']);
 
 </script>
 
@@ -48,6 +51,16 @@ const emit = defineEmits(['sort', 'view', 'edit', 'delete']);
           <td>{{ item.specialization?.name ?? '—' }}</td>
           <td class="text-right actions-cell">
             <div class="action-group">
+              <button
+                type="button"
+                class="status-pill"
+                :class="item.is_active ? 'status-pill--active' : 'status-pill--inactive'"
+                :disabled="statusLoadingId === item.id"
+                :title="item.is_active ? 'Nonaktifkan dokter' : 'Aktifkan dokter'"
+                @click="emit('toggle-status', item)"
+              >
+                {{ statusLoadingId === item.id ? 'Memproses...' : (item.is_active ? 'Aktif' : 'Nonaktif') }}
+              </button>
               <button class="btn-icon" @click="emit('view', item)" title="Lihat Detail" aria-label="Lihat detail Dokter">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>

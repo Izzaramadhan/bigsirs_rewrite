@@ -21,6 +21,7 @@ const {
   loading,
   error,
   fetchDoctors,
+  toggleStatus,
   deleteDoctor,
   setPage,
   setSort
@@ -29,6 +30,7 @@ const {
 const isEditOpen = ref(false);
 const isDetailOpen = ref(false);
 const deleteDialogOpen = ref(false);
+const statusLoadingId = ref(null);
 const formErrors = ref({});
 const formMode = ref('create');
 const selectedDoctorId = ref(null);
@@ -129,9 +131,33 @@ const handleFilter = ({ key, value }) => {
 
 const handleResetFilters = () => {
   filters.search = '';
-  filters.specialization_id = null;
+  filters.specialization_id = '';
+  filters.is_active = '';
   pagination.current_page = 1;
   fetchDoctors();
+};
+
+const handleToggleStatus = async (item) => {
+  if (statusLoadingId.value === item.id) return;
+  statusLoadingId.value = item.id;
+
+  const result = await toggleStatus(item.id, !item.is_active);
+  statusLoadingId.value = null;
+
+  if (result.success) {
+    showToast({
+      type: 'success',
+      title: 'Berhasil',
+      message: `Dokter berhasil ${!item.is_active ? 'diaktifkan' : 'dinonaktifkan'}.`
+    });
+    fetchDoctors();
+  } else {
+    showToast({
+      type: 'error',
+      title: 'Gagal Mengubah Keaktifan',
+      message: result.error?.response?.data?.message || 'Gagal mengubah keaktifan dokter.'
+    });
+  }
 };
 
 const handleDoctorSaved = () => {
@@ -168,7 +194,7 @@ const handleDeleteConfirm = async () => {
     showToast({
       type: 'error',
       title: 'Gagal Menghapus',
-      message: 'Terjadi kesalahan saat menghapus data dokter.'
+      message: result.error?.response?.data?.message || 'Terjadi kesalahan saat menghapus data dokter.'
     });
     deleteDialogOpen.value = false;
   }
@@ -230,9 +256,9 @@ onMounted(() => {
       <template v-else>
         <MasterDataEmptyState 
           v-if="!loading && items.length === 0" 
-          :is-search="!!filters.search || filters.specialization_id !== null"
+          :is-search="Boolean(filters.search || filters.specialization_id || filters.is_active !== '')"
         >
-          <template #action v-if="!filters.search && filters.specialization_id === null">
+          <template #action v-if="!filters.search && !filters.specialization_id && filters.is_active === ''">
             <button class="btn-primary" @click="openCreateDoctor">Tambah Dokter</button>
           </template>
         </MasterDataEmptyState>
@@ -243,10 +269,12 @@ onMounted(() => {
             :pagination="pagination"
             :sort="sort"
             :loading="loading"
+            :status-loading-id="statusLoadingId"
             @sort="setSort"
             @view="openDoctorDetail"
             @edit="openEditDoctor"
             @delete="openDeleteDialog"
+            @toggle-status="handleToggleStatus"
           />
           
           <MasterDataPagination 
