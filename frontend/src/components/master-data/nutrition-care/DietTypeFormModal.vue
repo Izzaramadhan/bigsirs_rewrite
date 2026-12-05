@@ -1,6 +1,9 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useDietTypes } from '@/composables/useDietTypes'
+
+const MAX_NAME_LENGTH = 50
+const MAX_DESCRIPTION_LENGTH = 255
 
 const props = defineProps({
   isOpen: {
@@ -15,7 +18,8 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'success'])
 
-const { createDietType, updateDietType, loading } = useDietTypes()
+const { createDietType, updateDietType, submitting, loading } = useDietTypes()
+const isSubmitting = computed(() => Boolean(submitting?.value ?? loading?.value))
 
 const form = ref({
   name: '',
@@ -27,44 +31,60 @@ const submitError = ref(null)
 
 watch(() => props.isOpen, (newVal) => {
   if (newVal) {
-    if (props.dietType) {
-      form.value = { 
-        name: props.dietType.name,
-        description: props.dietType.description || ''
-      }
-    } else {
-      form.value = {
-        name: '',
-        description: ''
-      }
+    form.value = {
+      name: props.dietType?.name ?? '',
+      description: props.dietType?.description ?? ''
     }
     errors.value = {}
     submitError.value = null
   }
 })
 
+const clearFieldError = (field) => {
+  if (errors.value[field]) {
+    const next = { ...errors.value }
+    delete next[field]
+    errors.value = next
+  }
+}
+
+const handleClose = () => {
+  if (!isSubmitting.value) {
+    emit('close')
+  }
+}
+
 const validate = () => {
   const newErrors = {}
-  
-  if (!form.value.name?.trim()) {
+  const trimmedName = form.value.name?.trim() ?? ''
+  const trimmedDescription = form.value.description?.trim() ?? ''
+
+  if (!trimmedName) {
     newErrors.name = 'Nama Asuhan Gizi wajib diisi'
+  } else if (trimmedName.length > MAX_NAME_LENGTH) {
+    newErrors.name = `Nama Asuhan Gizi maksimal ${MAX_NAME_LENGTH} karakter`
   }
-  
+
+  if (trimmedDescription.length > MAX_DESCRIPTION_LENGTH) {
+    newErrors.description = `Deskripsi asuhan gizi maksimal ${MAX_DESCRIPTION_LENGTH} karakter`
+  }
+
   errors.value = newErrors
   return Object.keys(newErrors).length === 0
 }
 
 const handleSubmit = async () => {
-  if (!validate()) return
-  
+  if (isSubmitting.value || !validate()) return
+
   submitError.value = null
-  
+
   try {
+    const trimmedDescription = form.value.description?.trim() ?? ''
     const payload = {
-      name: form.value.name,
-      description: form.value.description
+      name: form.value.name.trim(),
+      description: trimmedDescription === '' ? null : trimmedDescription
     }
-    
+
     if (props.dietType) {
       await updateDietType(props.dietType.id, payload)
     } else {
@@ -72,8 +92,12 @@ const handleSubmit = async () => {
     }
     emit('success')
   } catch (err) {
-    if (err.response?.status === 422) {
-      errors.value = err.response.data.errors
+    const validationErrors = err.response?.data?.errors
+    if (err.response?.status === 422 && validationErrors) {
+      errors.value = validationErrors
+      if (!validationErrors.name && !validationErrors.description) {
+        submitError.value = err.response?.data?.message || 'Periksa kembali isian formulir.'
+      }
     } else {
       submitError.value = err.response?.data?.message || 'Terjadi kesalahan sistem'
     }
@@ -83,13 +107,13 @@ const handleSubmit = async () => {
 
 <template>
   <Teleport to="body">
-    <div v-if="isOpen" class="modal-overlay" @click.self="emit('close')">
+    <div v-if="isOpen" class="modal-overlay" @click.self="handleClose" role="dialog" aria-modal="true">
       <div class="modal-content">
         <div class="modal-header">
           <h2 class="modal-title">
             {{ dietType ? 'Edit Asuhan Gizi' : 'Tambah Asuhan Gizi' }}
           </h2>
-          <button class="btn-close" @click="emit('close')" aria-label="Close">
+          <button type="button" class="btn-close" @click="handleClose" :disabled="isSubmitting" aria-label="Close">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <line x1="18" y1="6" x2="6" y2="18"></line>
               <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -105,13 +129,16 @@ const handleSubmit = async () => {
 
             <div class="form-group">
               <label for="name">Nama Asuhan Gizi <span class="text-danger">*</span></label>
-              <input autocomplete="off"
+              <input
+                autocomplete="off"
                 id="name"
                 v-model="form.name"
                 type="text"
+                maxlength="50"
                 class="form-input"
                 :class="{ 'has-error': errors.name }"
                 placeholder="Masukkan nama Asuhan Gizi"
+                @input="clearFieldError('name')"
               />
               <span v-if="errors.name" class="error-text">
                 {{ Array.isArray(errors.name) ? errors.name[0] : errors.name }}
@@ -123,10 +150,12 @@ const handleSubmit = async () => {
               <textarea
                 id="description"
                 v-model="form.description"
+                maxlength="255"
                 class="form-input"
                 :class="{ 'has-error': errors.description }"
                 placeholder="Masukkan deskripsi (opsional)"
                 rows="3"
+                @input="clearFieldError('description')"
               ></textarea>
               <span v-if="errors.description" class="error-text">
                 {{ Array.isArray(errors.description) ? errors.description[0] : errors.description }}
@@ -135,12 +164,12 @@ const handleSubmit = async () => {
           </div>
 
           <div class="modal-footer">
-            <button type="button" class="btn-cancel" @click="emit('close')" :disabled="loading">
+            <button type="button" class="btn-cancel" @click="handleClose" :disabled="isSubmitting">
               Batal
             </button>
-            <button type="submit" class="btn-submit" :disabled="loading">
-              <span v-if="loading" class="spinner"></span>
-              {{ loading ? 'Menyimpan...' : (dietType ? 'Simpan Perubahan' : 'Simpan') }}
+            <button type="submit" class="btn-submit" :disabled="isSubmitting">
+              <span v-if="isSubmitting" class="spinner"></span>
+              {{ isSubmitting ? 'Menyimpan...' : (dietType ? 'Simpan Perubahan' : 'Simpan') }}
             </button>
           </div>
         </form>

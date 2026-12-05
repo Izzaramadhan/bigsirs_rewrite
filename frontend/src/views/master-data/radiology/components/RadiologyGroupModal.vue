@@ -54,22 +54,37 @@ const itemGroups = ref([]);
 const isLoadingLookups = ref(false);
 let lookupsLoaded = false;
 
+const fetchAllActivityTypeOptions = async () => {
+  const firstPage = await axios.get('/master-data/activity-types/lookup').catch(() => ({ data: [] }));
+  const items = Array.isArray(firstPage.data) ? [...firstPage.data] : [...(firstPage.data?.data || [])];
+  const meta = firstPage.data?.meta;
+
+  if (meta) {
+    for (let page = meta.current_page + 1; page <= meta.last_page; page++) {
+      const nextPage = await axios.get('/master-data/activity-types/lookup', { params: { page } })
+        .catch(() => ({ data: [] }));
+      const nextItems = Array.isArray(nextPage.data) ? nextPage.data : (nextPage.data?.data || []);
+      items.push(...nextItems);
+    }
+  }
+
+  return items;
+};
+
 const fetchLookups = async () => {
   if (lookupsLoaded) return;
   isLoadingLookups.value = true;
   try {
-    const [catsRes, typesRes, actsRes, igsRes] = await Promise.all([
+    const [catsRes, typesRes, actsList, igsRes] = await Promise.all([
       axios.get('/lookups/radiology-categories').catch(() => ({ data: [] })),
       axios.get('/lookups/radiology-types').catch(() => ({ data: [] })),
-      axios.get('/master-data/activity-types/lookup').catch(() => 
-        axios.get('/master-data/activity-types?per_page=200').catch(() => ({ data: [] }))
-      ),
+      fetchAllActivityTypeOptions(),
       axios.get('/lookups/radiology-item-groups').catch(() => ({ data: [] }))
     ]);
 
     categories.value = Array.isArray(catsRes.data) ? catsRes.data : (catsRes.data?.data || []);
     types.value = Array.isArray(typesRes.data) ? typesRes.data : (typesRes.data?.data || []);
-    activityTypes.value = Array.isArray(actsRes.data) ? actsRes.data : (actsRes.data?.data || []);
+    activityTypes.value = actsList;
     itemGroups.value = Array.isArray(igsRes.data) ? igsRes.data : (igsRes.data?.data || []);
     lookupsLoaded = true;
   } catch (err) {

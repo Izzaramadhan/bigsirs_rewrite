@@ -4,21 +4,48 @@ use App\Http\Controllers\Api\V1\Auth\ActiveGroupController;
 use App\Http\Controllers\Api\V1\Auth\LoginController;
 use App\Http\Controllers\Api\V1\Auth\LogoutController;
 use App\Http\Controllers\Api\V1\Auth\MeController;
+use App\Http\Controllers\Api\V1\MasterData\ActivityTypeController;
+use App\Http\Controllers\Api\V1\MasterData\ActivityTypeOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\DietTypeController;
+use App\Http\Controllers\Api\V1\MasterData\DietTypeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\DistrictController;
+use App\Http\Controllers\Api\V1\MasterData\DistrictOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\EducationController;
+use App\Http\Controllers\Api\V1\MasterData\EducationOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\GuarantorController;
+use App\Http\Controllers\Api\V1\MasterData\GuarantorOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\LetterTypeController;
+use App\Http\Controllers\Api\V1\MasterData\LetterTypeOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\OccupationController;
+use App\Http\Controllers\Api\V1\MasterData\OccupationOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\PolyclinicController;
 use App\Http\Controllers\Api\V1\MasterData\ProvinceOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\RegencyController;
 use App\Http\Controllers\Api\V1\MasterData\RegencyOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\ServiceTypeController;
+use App\Http\Controllers\Api\V1\MasterData\ServiceTypeOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\VillageController;
+use App\Http\Controllers\Api\V1\MasterData\VillageOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\WarehouseOptionsController;
+use App\Models\MasterData\ActivityType;
+use App\Models\MasterData\DietType;
 use App\Models\MasterData\District;
+use App\Models\MasterData\Education;
+use App\Models\MasterData\Guarantor;
+use App\Models\MasterData\LetterType;
+use App\Models\MasterData\Occupation;
 use App\Models\MasterData\Polyclinic;
 use App\Models\MasterData\Regency;
+use App\Models\MasterData\ServiceType;
+use App\Models\MasterData\Village;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->name('v1.')->group(function () {
     Route::post('auth/login', LoginController::class)->middleware('throttle:login')->name('auth.login');
 
     Route::middleware('auth:sanctum')->group(function () {
+        $staffAddressMenus = ['masterdata/pegawai/', 'masterdata/dokter/'];
+
         Route::get('auth/me', MeController::class)->name('auth.me');
         Route::put('auth/active-group', ActiveGroupController::class)->name('auth.active-group');
         Route::post('auth/logout', LogoutController::class)->name('auth.logout');
@@ -37,14 +64,91 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::prefix('master-data')->name('master-data.')->group(function () {
                 Route::apiResource('regencies', RegencyController::class);
             });
-            Route::get('lookups/provinces', ProvinceOptionsController::class)->name('lookups.provinces');
         });
 
         Route::middleware('menu:'.District::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->group(function () {
                 Route::apiResource('districts', DistrictController::class);
             });
-            Route::get('lookups/regencies', RegencyOptionsController::class)->name('lookups.regencies');
+        });
+
+        Route::middleware('menu:'.Village::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['village' => '[0-9]+'])->group(function () {
+                Route::apiResource('villages', VillageController::class);
+            });
+        });
+
+        Route::middleware('menu:'.Education::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['education' => '[0-9]+'])->group(function () {
+                Route::patch('educations/{education}/status', [EducationController::class, 'status'])->name('educations.status');
+                Route::apiResource('educations', EducationController::class);
+            });
+        });
+
+        Route::get('lookups/educations', EducationOptionsController::class)->name('lookups.educations')
+            ->middleware('menu:'.implode(',', [Education::MENU_LINK, ...$staffAddressMenus]));
+
+        Route::middleware('menu:'.Occupation::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['occupation' => '[0-9]+'])->group(function () {
+                Route::patch('occupations/{occupation}/status', [OccupationController::class, 'status'])->name('occupations.status');
+                Route::apiResource('occupations', OccupationController::class);
+            });
+        });
+
+        Route::get('lookups/occupations', OccupationOptionsController::class)->name('lookups.occupations')
+            ->middleware('menu:'.implode(',', [Occupation::MENU_LINK, ...$staffAddressMenus]));
+
+        Route::middleware('menu:'.Guarantor::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['guarantor' => '[0-9]+'])->group(function () {
+                Route::patch('guarantors/{guarantor}/status', [GuarantorController::class, 'status'])->name('guarantors.status');
+                Route::apiResource('guarantors', GuarantorController::class);
+            });
+            Route::get('lookups/guarantors', GuarantorOptionsController::class)->name('lookups.guarantors');
+        });
+
+        Route::middleware('menu:'.ServiceType::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['service_type' => '[0-9]+'])->group(function () {
+                Route::patch('service-types/{service_type}/status', [ServiceTypeController::class, 'status'])->name('service-types.status');
+                Route::apiResource('service-types', ServiceTypeController::class);
+            });
+            Route::get('lookups/service-types', ServiceTypeOptionsController::class)->name('lookups.service-types');
+        });
+
+        Route::middleware('menu:'.DietType::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['diet_type' => '[0-9]+'])->group(function () {
+                Route::patch('diet-types/{diet_type}/status', [DietTypeController::class, 'status'])->name('diet-types.status');
+                Route::apiResource('diet-types', DietTypeController::class);
+            });
+            Route::get('lookups/diet-types', DietTypeOptionsController::class)->name('lookups.diet-types');
+        });
+
+        Route::get('master-data/activity-types/lookup', ActivityTypeOptionsController::class)
+            ->name('master-data.activity-types.lookup')
+            ->middleware('menu:'.implode(',', [ActivityType::MENU_LINK, 'masterdata/grup_rad/']));
+
+        Route::middleware('menu:'.ActivityType::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['activity_type' => '[0-9]+'])->group(function () {
+                Route::patch('activity-types/{activity_type}/status', [ActivityTypeController::class, 'status'])->name('activity-types.status');
+                Route::apiResource('activity-types', ActivityTypeController::class);
+            });
+        });
+
+        Route::middleware('menu:'.LetterType::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['letter_type' => '[0-9]+'])->group(function () {
+                Route::patch('letter-types/{letter_type}/status', [LetterTypeController::class, 'status'])->name('letter-types.status');
+                Route::apiResource('letter-types', LetterTypeController::class);
+            });
+            Route::get('lookups/letter-types', LetterTypeOptionsController::class)->name('lookups.letter-types');
+        });
+
+        Route::get('lookups/provinces', ProvinceOptionsController::class)->name('lookups.provinces')
+            ->middleware('menu:'.implode(',', [Regency::MENU_LINK, ...$staffAddressMenus]));
+        Route::get('lookups/regencies', RegencyOptionsController::class)->name('lookups.regencies')
+            ->middleware('menu:'.implode(',', [District::MENU_LINK, Village::MENU_LINK, ...$staffAddressMenus]));
+
+        Route::middleware('menu:'.implode(',', [Village::MENU_LINK, ...$staffAddressMenus]))->group(function () {
+            Route::get('lookups/districts', DistrictOptionsController::class)->name('lookups.districts');
+            Route::get('lookups/villages', VillageOptionsController::class)->name('lookups.villages');
         });
     });
 });

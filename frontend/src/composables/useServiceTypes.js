@@ -4,93 +4,88 @@ import ServiceTypeService from '@/services/serviceType.service'
 export function useServiceTypes() {
   const serviceTypes = ref([])
   const loading = ref(false)
+  const submitting = ref(false)
   const error = ref(null)
   const meta = ref({
     current_page: 1,
     last_page: 1,
     total: 0,
-    per_page: 10
+    per_page: 10,
+    from: 0,
+    to: 0
   })
+  let latestRequest = 0
 
   const fetchServiceTypes = async (params = {}) => {
+    const requestId = ++latestRequest
     loading.value = true
     error.value = null
     try {
       const response = await ServiceTypeService.getAll(params)
-      serviceTypes.value = response.data
+      if (requestId !== latestRequest) return false
+
+      serviceTypes.value = response.data || []
       meta.value = response.meta || {
         current_page: 1,
         last_page: 1,
-        total: response.data.length,
-        per_page: 10
+        total: serviceTypes.value.length,
+        per_page: params.per_page || 10,
+        from: serviceTypes.value.length > 0 ? 1 : 0,
+        to: serviceTypes.value.length
       }
-      return response
+      return true
     } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal memuat data jenis layanan'
-      throw err
+      if (requestId === latestRequest) {
+        error.value = err.response?.data?.message || 'Gagal memuat data jenis layanan.'
+      }
+      return false
     } finally {
-      loading.value = false
+      if (requestId === latestRequest) {
+        loading.value = false
+      }
     }
   }
 
   const createServiceType = async (data) => {
-    loading.value = true
-    error.value = null
+    submitting.value = true
     try {
-      const response = await ServiceTypeService.create(data)
-      return response
-    } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal menyimpan data jenis layanan'
-      throw err
+      return await ServiceTypeService.create(data)
     } finally {
-      loading.value = false
+      submitting.value = false
     }
   }
 
   const updateServiceType = async (id, data) => {
-    loading.value = true
-    error.value = null
+    submitting.value = true
     try {
-      const response = await ServiceTypeService.update(id, data)
-      return response
-    } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal memperbarui data jenis layanan'
-      throw err
+      return await ServiceTypeService.update(id, data)
     } finally {
-      loading.value = false
+      submitting.value = false
     }
   }
 
   const updateStatus = async (id, isActive) => {
-    loading.value = true
-    error.value = null
+    submitting.value = true
     try {
-      const response = await ServiceTypeService.updateStatus(id, isActive)
-      return response
-    } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal mengubah status jenis layanan'
-      throw err
+      return await ServiceTypeService.updateStatus(id, isActive)
     } finally {
-      loading.value = false
+      submitting.value = false
     }
   }
 
   const deleteServiceType = async (id) => {
-    loading.value = true
-    error.value = null
+    submitting.value = true
     try {
       await ServiceTypeService.delete(id)
-    } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal menghapus data jenis layanan'
-      throw err
     } finally {
-      loading.value = false
+      submitting.value = false
     }
   }
 
   return {
     serviceTypes,
     loading,
+    submitting,
     error,
     meta,
     fetchServiceTypes,

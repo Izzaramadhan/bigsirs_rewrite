@@ -1,10 +1,18 @@
 <?php
 
 use App\Models\Access\GroupMenu;
+use App\Models\MasterData\ActivityType;
+use App\Models\MasterData\DietType;
 use App\Models\MasterData\District;
+use App\Models\MasterData\Education;
+use App\Models\MasterData\Guarantor;
+use App\Models\MasterData\LetterType;
+use App\Models\MasterData\Occupation;
 use App\Models\MasterData\Polyclinic;
 use App\Models\MasterData\Province;
 use App\Models\MasterData\Regency;
+use App\Models\MasterData\ServiceType;
+use App\Models\MasterData\Village;
 use App\Models\User;
 use Database\Seeders\DevelopmentSeeder;
 
@@ -15,11 +23,19 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
     $this->seed(DevelopmentSeeder::class);
 
     expect(User::query()->count())->toBe(1)
-        ->and(GroupMenu::query()->count())->toBe(3)
+        ->and(GroupMenu::query()->count())->toBe(11)
         ->and(Polyclinic::query()->count())->toBe(4)
         ->and(Province::query()->count())->toBe(1)
         ->and(Regency::query()->count())->toBe(2)
-        ->and(District::query()->count())->toBe(2);
+        ->and(District::query()->count())->toBe(2)
+        ->and(Village::query()->count())->toBe(2)
+        ->and(Education::query()->count())->toBe(6)
+        ->and(Occupation::query()->count())->toBe(6)
+        ->and(Guarantor::query()->count())->toBe(4)
+        ->and(ServiceType::query()->count())->toBe(6)
+        ->and(DietType::query()->count())->toBe(5)
+        ->and(ActivityType::query()->count())->toBe(6)
+        ->and(LetterType::query()->count())->toBe(5);
 
     Polyclinic::query()->where('kode', 'DEMO-UMUM')->firstOrFail()->delete();
     $this->seed(DevelopmentSeeder::class);
@@ -29,7 +45,15 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
     $this->postJson(route('v1.auth.login'), ['username' => 'admin', 'password' => 'admin123'])
         ->assertOk()->assertJsonFragment(['link' => Polyclinic::MENU_LINK])
         ->assertJsonFragment(['link' => Regency::MENU_LINK])
-        ->assertJsonFragment(['link' => District::MENU_LINK]);
+        ->assertJsonFragment(['link' => District::MENU_LINK])
+        ->assertJsonFragment(['link' => Village::MENU_LINK])
+        ->assertJsonFragment(['link' => Education::MENU_LINK])
+        ->assertJsonFragment(['link' => Occupation::MENU_LINK])
+        ->assertJsonFragment(['link' => Guarantor::MENU_LINK])
+        ->assertJsonFragment(['link' => ServiceType::MENU_LINK])
+        ->assertJsonFragment(['link' => DietType::MENU_LINK])
+        ->assertJsonFragment(['link' => ActivityType::MENU_LINK])
+        ->assertJsonFragment(['link' => LetterType::MENU_LINK]);
 });
 
 it('melewati database yang berisi akun SIMRS dan tidak memiliki akun demo', function () {

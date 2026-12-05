@@ -7,80 +7,48 @@ export function useGuarantors() {
     current_page: 1,
     last_page: 1,
     per_page: 10,
-    total: 0
+    total: 0,
+    from: 0,
+    to: 0,
   })
-  
+
   const loading = ref(false)
   const error = ref(null)
+  let latestRequest = 0
 
   const fetchGuarantors = async (params = {}) => {
+    const requestId = ++latestRequest
     loading.value = true
     error.value = null
+
     try {
       const response = await guarantorsService.getGuarantors(params)
+      if (requestId !== latestRequest) return false
+
       guarantors.value = response.data || []
       if (response.meta) {
         meta.value = response.meta
       }
+      return true
     } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal memuat data jenis asuransi'
+      if (requestId === latestRequest) {
+        error.value = err.response?.data?.message || 'Gagal memuat data jenis asuransi.'
+      }
       throw err
     } finally {
-      loading.value = false
+      if (requestId === latestRequest) {
+        loading.value = false
+      }
     }
   }
 
-  const createGuarantor = async (data) => {
-    loading.value = true
-    error.value = null
-    try {
-      return await guarantorsService.createGuarantor(data)
-    } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal menyimpan data'
-      throw err
-    } finally {
-      loading.value = false
-    }
-  }
+  const createGuarantor = (data) => guarantorsService.createGuarantor(data)
 
-  const updateGuarantor = async (id, data) => {
-    loading.value = true
-    error.value = null
-    try {
-      return await guarantorsService.updateGuarantor(id, data)
-    } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal memperbarui data'
-      throw err
-    } finally {
-      loading.value = false
-    }
-  }
+  const updateGuarantor = (id, data) => guarantorsService.updateGuarantor(id, data)
 
-  const deleteGuarantor = async (id) => {
-    loading.value = true
-    error.value = null
-    try {
-      await guarantorsService.deleteGuarantor(id)
-    } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal menghapus data'
-      throw err
-    } finally {
-      loading.value = false
-    }
-  }
+  const deleteGuarantor = (id) => guarantorsService.deleteGuarantor(id)
 
-  const updateStatus = async (id, isActive) => {
-    loading.value = true
-    error.value = null
-    try {
-      return await guarantorsService.updateStatus(id, isActive)
-    } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal memperbarui status'
-      throw err
-    } finally {
-      loading.value = false
-    }
-  }
+  const updateStatus = (id, isActive) => guarantorsService.updateStatus(id, isActive)
 
   return {
     guarantors,
@@ -91,6 +59,6 @@ export function useGuarantors() {
     createGuarantor,
     updateGuarantor,
     deleteGuarantor,
-    updateStatus
+    updateStatus,
   }
 }

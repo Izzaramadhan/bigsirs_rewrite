@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import ActivityTypeFormModal from '../ActivityTypeFormModal.vue'
 import { useActivityTypes } from '@/composables/useActivityTypes'
 
@@ -8,22 +8,20 @@ vi.mock('@/composables/useActivityTypes', () => ({
 }))
 
 describe('ActivityTypeFormModal', () => {
-  const mockCreate = vi.fn()
-  const mockUpdate = vi.fn()
   const mockLookup = vi.fn().mockResolvedValue([])
-  const mockLoading = { value: false }
 
   beforeEach(() => {
     vi.clearAllMocks()
+    mockLookup.mockResolvedValue([
+      { id: 1, name: 'Radiologi' },
+      { id: 2, name: '-- Radiodiagnostik' }
+    ])
     useActivityTypes.mockReturnValue({
-      createActivityType: mockCreate,
-      updateActivityType: mockUpdate,
-      lookupActivityTypes: mockLookup,
-      loading: mockLoading
+      lookupActivityTypes: mockLookup
     })
   })
 
-  it('renders correctly for add new', async () => {
+  it('renders correctly for add new and loads parent options', async () => {
     const wrapper = mount(ActivityTypeFormModal, {
       props: {
         isOpen: true,
@@ -35,17 +33,21 @@ describe('ActivityTypeFormModal', () => {
         }
       }
     })
+    await flushPromises()
 
     expect(wrapper.find('.modal-title').text()).toBe('Tambah Jenis Kegiatan')
+    expect(mockLookup).toHaveBeenCalledWith(null)
+    expect(wrapper.find('#parent_id').text()).toContain('-- Radiodiagnostik')
   })
 
-  it('renders correctly for edit', async () => {
+  it('renders correctly for edit and preserves parent_id', async () => {
     const wrapper = mount(ActivityTypeFormModal, {
       props: {
         isOpen: false,
         activityType: {
-          id: 1,
-          name: 'Penyakit Dalam'
+          id: 5,
+          name: 'C.T. Scan',
+          parent_id: 2
         }
       },
       global: {
@@ -56,12 +58,15 @@ describe('ActivityTypeFormModal', () => {
     })
 
     await wrapper.setProps({ isOpen: true })
+    await flushPromises()
 
     expect(wrapper.find('.modal-title').text()).toBe('Edit Jenis Kegiatan')
-    expect(wrapper.find('input#name').element.value).toBe('Penyakit Dalam')
+    expect(mockLookup).toHaveBeenCalledWith(5)
+    expect(wrapper.find('input#name').element.value).toBe('C.T. Scan')
+    expect(wrapper.find('select#parent_id').element.value).toBe('2')
   })
 
-  it('validates empty name', async () => {
+  it('validates empty and overly long name before emitting submit', async () => {
     const wrapper = mount(ActivityTypeFormModal, {
       props: {
         isOpen: true,
@@ -73,20 +78,26 @@ describe('ActivityTypeFormModal', () => {
         }
       }
     })
+    await flushPromises()
 
     await wrapper.find('form').trigger('submit.prevent')
-
     expect(wrapper.text()).toContain('Nama Jenis Kegiatan wajib diisi')
-    expect(mockCreate).not.toHaveBeenCalled()
+    expect(wrapper.emitted('submit')).toBeFalsy()
+
+    await wrapper.find('input#name').setValue('A'.repeat(101))
+    await wrapper.find('form').trigger('submit.prevent')
+    expect(wrapper.text()).toContain('Nama Jenis Kegiatan maksimal 100 karakter')
+    expect(wrapper.emitted('submit')).toBeFalsy()
   })
 
-  it('submits form successfully', async () => {
-    mockCreate.mockResolvedValueOnce({ data: { id: 1 } })
-
+  it('emits sanitized submit payload and displays server errors', async () => {
     const wrapper = mount(ActivityTypeFormModal, {
       props: {
         isOpen: true,
-        activityType: null
+        activityType: null,
+        errors: {
+          name: ['Nama jenis kegiatan sudah digunakan pada induk yang sama.']
+        }
       },
       global: {
         stubs: {
@@ -94,19 +105,17 @@ describe('ActivityTypeFormModal', () => {
         }
       }
     })
+    await flushPromises()
 
-    await wrapper.find('input#name').setValue('Kesehatan Anak')
+    expect(wrapper.text()).toContain('Nama jenis kegiatan sudah digunakan pada induk yang sama.')
+
+    await wrapper.find('input#name').setValue('  Lain-lain  ')
+    await wrapper.find('select#parent_id').setValue(2)
     await wrapper.find('form').trigger('submit.prevent')
 
-    expect(mockCreate).toHaveBeenCalledWith({
-      name: 'Kesehatan Anak',
-      parent_id: null,
-      is_active: true
+    expect(wrapper.emitted('submit')?.[0]?.[0]).toEqual({
+      name: 'Lain-lain',
+      parent_id: 2
     })
-
-    // wait for promises
-    await new Promise(resolve => setTimeout(resolve, 0))
-
-    expect(wrapper.emitted('success')).toBeTruthy()
   })
 })

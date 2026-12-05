@@ -7,78 +7,78 @@ export function useOccupations() {
     current_page: 1,
     last_page: 1,
     per_page: 10,
-    total: 0
+    total: 0,
+    from: 0,
+    to: 0,
   })
-  
+
   const loading = ref(false)
+  const submitting = ref(false)
   const error = ref(null)
+  let latestRequest = 0
 
   const fetchOccupations = async (params = {}) => {
+    const requestId = ++latestRequest
     loading.value = true
     error.value = null
+
     try {
       const response = await occupationsService.getOccupations(params)
+      if (requestId !== latestRequest) return false
+
       occupations.value = response.data || []
       if (response.meta) {
         meta.value = response.meta
       }
+      return true
     } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal memuat data pekerjaan'
-      throw err
+      if (requestId === latestRequest) {
+        error.value = err.response?.data?.message || 'Gagal memuat data pekerjaan.'
+      }
+      return false
     } finally {
-      loading.value = false
+      if (requestId === latestRequest) {
+        loading.value = false
+      }
     }
   }
 
   const createOccupation = async (data) => {
-    loading.value = true
-    error.value = null
+    submitting.value = true
     try {
       return await occupationsService.createOccupation(data)
-    } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal menyimpan data'
-      throw err
     } finally {
-      loading.value = false
+      submitting.value = false
     }
   }
 
   const updateOccupation = async (id, data) => {
-    loading.value = true
-    error.value = null
+    submitting.value = true
     try {
       return await occupationsService.updateOccupation(id, data)
-    } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal memperbarui data'
-      throw err
     } finally {
-      loading.value = false
+      submitting.value = false
     }
   }
 
   const deleteOccupation = async (id) => {
-    loading.value = true
-    error.value = null
+    submitting.value = true
     try {
       await occupationsService.deleteOccupation(id)
-    } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal menghapus data'
-      throw err
     } finally {
-      loading.value = false
+      submitting.value = false
     }
   }
-
-
 
   return {
     occupations,
     meta,
     loading,
+    submitting,
     error,
     fetchOccupations,
     createOccupation,
     updateOccupation,
-    deleteOccupation
+    deleteOccupation,
   }
 }

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useDietTypes } from '@/composables/useDietTypes'
 import DietTypeFormModal from '@/components/master-data/nutrition-care/DietTypeFormModal.vue'
 import AppToast from '@/components/common/AppToast.vue'
@@ -10,15 +10,19 @@ import MasterDataErrorState from '@/components/master-data/shared/MasterDataErro
 import MasterDataDeleteDialog from '@/components/master-data/shared/MasterDataDeleteDialog.vue'
 import MasterDataSearchInput from '@/components/master-data/shared/MasterDataSearchInput.vue'
 import MasterDataActionButtons from '@/components/master-data/shared/MasterDataActionButtons.vue'
+import MasterDataSkeletonRow from '@/components/master-data/shared/MasterDataSkeletonRow.vue'
 
 const {
   dietTypes,
   meta,
   loading,
+  submitting,
   error,
   fetchDietTypes,
   deleteDietType
 } = useDietTypes()
+
+const isSubmitting = computed(() => Boolean(submitting?.value))
 
 const toast = ref({
   show: false,
@@ -36,6 +40,7 @@ const closeToast = () => {
 }
 
 const searchQuery = ref('')
+const appliedSearch = ref('')
 const currentPage = ref(1)
 const perPage = ref(10)
 
@@ -43,12 +48,30 @@ const isFormModalOpen = ref(false)
 const selectedDietType = ref(null)
 
 const isDeleteModalOpen = ref(false)
-const DietTypeToDelete = ref(null)
-const deleteError = ref(null)
+const dietTypeToDelete = ref(null)
+
+const loadData = async () => {
+  const loaded = await fetchDietTypes({
+    page: currentPage.value,
+    per_page: perPage.value,
+    search: appliedSearch.value || undefined
+  })
+
+  if (loaded && currentPage.value > (meta.value?.last_page || 1)) {
+    currentPage.value = meta.value.last_page || 1
+    return loadData()
+  }
+}
 
 const handleSearch = () => {
+  appliedSearch.value = searchQuery.value.trim()
   currentPage.value = 1
   loadData()
+}
+
+const resetSearch = () => {
+  searchQuery.value = ''
+  handleSearch()
 }
 
 const handleRefresh = () => {
@@ -56,21 +79,9 @@ const handleRefresh = () => {
 }
 
 const handlePageChange = (page) => {
-  if (page < 1 || page > meta.value.last_page) return
+  if (page < 1 || page > (meta.value?.last_page || 1) || page === currentPage.value) return
   currentPage.value = page
   loadData()
-}
-
-const loadData = async () => {
-  try {
-    await fetchDietTypes({
-      page: currentPage.value,
-      per_page: perPage.value,
-      search: searchQuery.value
-    })
-  } catch (err) {
-    console.error('Failed to load diet types:', err)
-  }
 }
 
 const openAddModal = () => {
@@ -78,8 +89,8 @@ const openAddModal = () => {
   isFormModalOpen.value = true
 }
 
-const openEditModal = (DietType) => {
-  selectedDietType.value = { ...DietType }
+const openEditModal = (dietType) => {
+  selectedDietType.value = { ...dietType }
   isFormModalOpen.value = true
 }
 
@@ -94,36 +105,37 @@ const onFormSuccess = () => {
   })
 }
 
-const confirmDelete = (DietType) => {
-  DietTypeToDelete.value = DietType
-  deleteError.value = null
+const confirmDelete = (dietType) => {
+  dietTypeToDelete.value = dietType
   isDeleteModalOpen.value = true
 }
 
 const handleDelete = async () => {
-  if (!DietTypeToDelete.value) return
-  
+  if (isSubmitting.value || !dietTypeToDelete.value) return
+
   try {
-    await deleteDietType(DietTypeToDelete.value.id)
+    await deleteDietType(dietTypeToDelete.value.id)
     isDeleteModalOpen.value = false
-    loadData()
-    showToast({ type: 'success', title: 'Berhasil', message: 'Data asuhan gizi berhasil dihapus.' })
+    await loadData()
+    showToast({ type: 'success', title: 'Berhasil', message: 'Data asuhan gizi berhasil diarsipkan.' })
   } catch (err) {
-    showToast({ 
-      type: 'error', 
-      title: 'Gagal Menghapus', 
-      message: err.response?.data?.message || 'Data asuhan gizi gagal dihapus.' 
+    showToast({
+      type: 'error',
+      title: 'Gagal Mengarsipkan',
+      message: err.response?.data?.message || 'Data asuhan gizi gagal diarsipkan.'
     })
     isDeleteModalOpen.value = false
   }
 }
 
-let searchTimeout
-watch(searchQuery, () => {
-  clearTimeout(searchTimeout)
-  searchTimeout = setTimeout(() => {
-    handleSearch()
+watch(searchQuery, (value, _previous, onCleanup) => {
+  if (value.trim() === appliedSearch.value) return
+  const timeout = setTimeout(() => {
+    if (value.trim() !== appliedSearch.value) {
+      handleSearch()
+    }
   }, 300)
+  onCleanup(() => clearTimeout(timeout))
 })
 
 onMounted(() => {
@@ -131,13 +143,13 @@ onMounted(() => {
 })
 
 const getRowNumber = (index) => {
-  return (currentPage.value - 1) * perPage.value + index + 1;
-};
+  return (currentPage.value - 1) * perPage.value + index + 1
+}
 </script>
 
 <template>
   <div class="page-container">
-    <AppToast 
+    <AppToast
       :show="toast.show"
       :type="toast.type"
       :title="toast.title"
@@ -145,7 +157,7 @@ const getRowNumber = (index) => {
       @close="closeToast"
     />
 
-    <MasterDataPageHeader 
+    <MasterDataPageHeader
       title="Asuhan Gizi"
       subtitle="Kelola data dasar Asuhan Gizi."
       :breadcrumbs="[
@@ -167,9 +179,9 @@ const getRowNumber = (index) => {
 
     <div class="page-content">
       <div class="filters-container">
-        <MasterDataSearchInput 
-          v-model="searchQuery" 
-          placeholder="Cari Asuhan Gizi..." 
+        <MasterDataSearchInput
+          v-model="searchQuery"
+          placeholder="Cari Asuhan Gizi..."
         />
 
         <div class="filter-selects">
@@ -184,27 +196,35 @@ const getRowNumber = (index) => {
           </div>
         </div>
       </div>
-      
-      <MasterDataErrorState 
-        v-if="error" 
-        :error="error" 
-        @retry="loadData" 
+
+      <MasterDataErrorState
+        v-if="error"
+        :error="error"
+        @retry="loadData"
       />
-      
+
       <template v-else>
-        <MasterDataEmptyState 
-          v-if="!loading && dietTypes.length === 0" 
-          :is-search="!!searchQuery"
+        <MasterDataEmptyState
+          v-if="!loading && dietTypes.length === 0"
+          :is-search="Boolean(appliedSearch)"
+          title="Belum ada asuhan gizi"
+          message="Tambahkan data asuhan gizi pertama untuk mengisi daftar ini."
+          search-message="Tidak ada asuhan gizi yang cocok dengan pencarian."
         >
-          <template #action v-if="!searchQuery">
-            <button class="btn-primary" @click="openAddModal">Tambah Asuhan Gizi</button>
+          <template #action>
+            <button v-if="appliedSearch" type="button" class="btn-outline" @click="resetSearch">
+              Atur Ulang Filter
+            </button>
+            <button v-else type="button" class="btn-primary" @click="openAddModal">
+              Tambah Asuhan Gizi
+            </button>
           </template>
         </MasterDataEmptyState>
-        
+
         <template v-else>
           <div class="table-wrapper">
             <div class="table-container">
-              <table class="data-table">
+              <table class="data-table" aria-label="Daftar asuhan gizi" :aria-busy="loading">
                 <thead>
                   <tr>
                     <th class="col-no">No</th>
@@ -214,14 +234,7 @@ const getRowNumber = (index) => {
                   </tr>
                 </thead>
                 <tbody>
-                  <template v-if="loading">
-                    <tr v-for="i in 5" :key="`skeleton-${i}`" class="skeleton-row">
-                      <td><div class="skeleton-box skeleton-small"></div></td>
-                      <td><div class="skeleton-box skeleton-medium"></div></td>
-                      <td><div class="skeleton-box skeleton-medium"></div></td>
-                      <td><div class="skeleton-box skeleton-circle"></div></td>
-                    </tr>
-                  </template>
+                  <MasterDataSkeletonRow v-if="loading" :columns="4" :rows="5" />
 
                   <template v-else>
                     <tr v-for="(item, index) in dietTypes" :key="item.id">
@@ -229,7 +242,7 @@ const getRowNumber = (index) => {
                       <td class="col-name font-medium text-navy">{{ item.name }}</td>
                       <td class="col-desc text-muted">{{ item.description || '-' }}</td>
                       <td class="actions-cell">
-                        <MasterDataActionButtons 
+                        <MasterDataActionButtons
                           :show-toggle="false"
                           @edit="openEditModal(item)"
                           @delete="confirmDelete(item)"
@@ -241,10 +254,17 @@ const getRowNumber = (index) => {
               </table>
             </div>
           </div>
-          
-          <MasterDataPagination 
+
+          <MasterDataPagination
             v-if="meta"
-            :pagination="{ current_page: currentPage, last_page: meta.last_page || 1, per_page: perPage, total: meta.total || 0, from: meta.from, to: meta.to }"
+            :pagination="{
+              current_page: currentPage,
+              last_page: meta.last_page || 1,
+              per_page: perPage,
+              total: meta.total || 0,
+              from: meta.from,
+              to: meta.to
+            }"
             :loading="loading"
             :item-count="dietTypes.length"
             @page-change="handlePageChange"
@@ -252,21 +272,22 @@ const getRowNumber = (index) => {
         </template>
       </template>
     </div>
-    
-    <DietTypeFormModal 
+
+    <DietTypeFormModal
       :is-open="isFormModalOpen"
       :diet-type="selectedDietType"
       @close="isFormModalOpen = false"
       @success="onFormSuccess"
     />
 
-    <MasterDataDeleteDialog 
+    <MasterDataDeleteDialog
       :is-open="isDeleteModalOpen"
-      title="Hapus Asuhan Gizi?"
-      :item-name="DietTypeToDelete?.name || ''"
-      warning-message="Tindakan ini tidak dapat dibatalkan."
-      :is-submitting="loading"
-      @close="isDeleteModalOpen = false"
+      title="Arsipkan Asuhan Gizi?"
+      :item-name="dietTypeToDelete?.name || ''"
+      confirm-text="Ya, Arsipkan"
+      warning-message="Data yang diarsipkan akan disembunyikan dari daftar."
+      :is-submitting="isSubmitting"
+      @close="!isSubmitting && (isDeleteModalOpen = false)"
       @confirm="handleDelete"
     />
   </div>

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, watch, onMounted } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useLetterTypes } from '@/composables/useLetterTypes'
 import LetterTypeFormModal from '@/components/master-data/LetterTypeFormModal.vue'
 
@@ -16,6 +16,7 @@ import AppToast from '@/components/common/AppToast.vue'
 const {
   letterTypes,
   loading,
+  submitting,
   error,
   meta,
   fetchLetterTypes,
@@ -39,10 +40,10 @@ const closeToast = () => {
   toast.value.show = false
 }
 
-// Filter & Pagination State
 const perPage = ref(10)
 const currentPage = ref(1)
 const searchQuery = ref('')
+const appliedSearch = ref('')
 
 const isModalOpen = ref(false)
 const selectedItem = ref(null)
@@ -50,42 +51,52 @@ const selectedItem = ref(null)
 const isDeleteModalOpen = ref(false)
 const itemToDelete = ref(null)
 
-const formLoading = ref(false)
+const localSubmitting = ref(false)
+const formLoading = computed(() => Boolean(submitting?.value || localSubmitting.value))
 const formErrors = ref({})
 
+const loadData = async () => {
+  const loaded = await fetchLetterTypes({
+    page: currentPage.value,
+    per_page: perPage.value,
+    search: appliedSearch.value || undefined
+  })
+
+  if (loaded && currentPage.value > (meta.value?.last_page || 1)) {
+    currentPage.value = meta.value.last_page || 1
+    return loadData()
+  }
+}
+
 const handleSearch = () => {
+  appliedSearch.value = searchQuery.value.trim()
   currentPage.value = 1
   loadData()
 }
 
-const handlePageChange = (page) => {
-  if (page < 1 || (meta.value && page > meta.value.last_page)) return
-  currentPage.value = page
-  loadData()
+const resetSearch = () => {
+  searchQuery.value = ''
+  handleSearch()
 }
 
-const loadData = async () => {
-  try {
-    await fetchLetterTypes({
-      page: currentPage.value,
-      per_page: perPage.value,
-      search: searchQuery.value
-    })
-  } catch (err) {
-    console.error('Failed to load letter types:', err)
-  }
+const handlePageChange = (page) => {
+  if (page < 1 || (meta.value && page > meta.value.last_page) || page === currentPage.value) return
+  currentPage.value = page
+  loadData()
 }
 
 onMounted(() => {
   loadData()
 })
 
-let searchTimeout
-watch(searchQuery, () => {
-  clearTimeout(searchTimeout)
-  searchTimeout = setTimeout(() => {
-    handleSearch()
+watch(searchQuery, (value, _previous, onCleanup) => {
+  if (value.trim() === appliedSearch.value) return
+  const timeout = setTimeout(() => {
+    if (value.trim() !== appliedSearch.value) {
+      handleSearch()
+    }
   }, 300)
+  onCleanup(() => clearTimeout(timeout))
 })
 
 const getRowNumber = (index) => {
@@ -105,13 +116,17 @@ const openEditModal = (item) => {
 }
 
 const closeModal = () => {
-  isModalOpen.value = false
+  if (!formLoading.value) {
+    isModalOpen.value = false
+  }
 }
 
 const handleFormSubmit = async (formData) => {
-  formLoading.value = true
+  if (formLoading.value) return
+
+  localSubmitting.value = true
   formErrors.value = {}
-  
+
   const isEditing = Boolean(selectedItem.value)
   try {
     if (isEditing) {
@@ -119,22 +134,23 @@ const handleFormSubmit = async (formData) => {
     } else {
       await createLetterType(formData)
     }
-    
+
     isModalOpen.value = false
     showToast(
       'Berhasil',
       `Data surat berhasil ${isEditing ? 'diperbarui' : 'ditambahkan'}.`,
       'success'
     )
-    loadData()
+    await loadData()
   } catch (err) {
-    if (err.response?.status === 422) {
-      formErrors.value = err.response.data.errors || {}
-      showToast(
-        isEditing ? 'Gagal Memperbarui' : 'Gagal Menambahkan',
-        `Data surat gagal ${isEditing ? 'diperbarui' : 'ditambahkan'}.`,
-        'error'
-      )
+    if (err.response?.status === 422 && err.response?.data?.errors) {
+      formErrors.value = err.response.data.errors
+      if (!formErrors.value.name && !formErrors.value.description && !formErrors.value.legacy_resource) {
+        formErrors.value = {
+          ...formErrors.value,
+          general: err.response?.data?.message || 'Periksa kembali isian formulir.'
+        }
+      }
     } else {
       const msg = err.response?.data?.message || `Data surat gagal ${isEditing ? 'diperbarui' : 'ditambahkan'}.`
       formErrors.value = { general: msg }
@@ -145,7 +161,7 @@ const handleFormSubmit = async (formData) => {
       )
     }
   } finally {
-    formLoading.value = false
+    localSubmitting.value = false
   }
 }
 
@@ -156,36 +172,24 @@ const confirmDelete = (item) => {
 }
 
 const handleDelete = async () => {
-  if (!itemToDelete.value) return
-  
-  formLoading.value = true
-  
+  if (formLoading.value || !itemToDelete.value) return
+
+  localSubmitting.value = true
+
   try {
     await deleteLetterType(itemToDelete.value.id)
     isDeleteModalOpen.value = false
-    
-    if (letterTypes.value.length === 1 && currentPage.value > 1) {
-      currentPage.value--
-    }
-    
-    loadData()
-    showToast('Berhasil', 'Data surat berhasil dihapus.', 'success')
+    await loadData()
+    showToast('Berhasil', 'Data surat berhasil diarsipkan.', 'success')
   } catch (err) {
-    let errorMessage = 'Data surat gagal dihapus.'
-    
-    if (err.response?.status === 409) {
-      errorMessage = err.response.data.message || 'Data surat tidak dapat dihapus karena masih digunakan.'
-    } else if (err.response?.data?.message) {
-      errorMessage = err.response.data.message
-    }
-    
+    isDeleteModalOpen.value = false
     showToast(
-      'Gagal Menghapus',
-      errorMessage,
+      'Gagal Mengarsipkan',
+      err.response?.data?.message || 'Data surat gagal diarsipkan.',
       'error'
     )
   } finally {
-    formLoading.value = false
+    localSubmitting.value = false
   }
 }
 
@@ -199,15 +203,15 @@ const viewLegacy = (item) => {
 
 <template>
   <div class="page-container">
-    <AppToast 
-      :show="toast.show" 
-      :type="toast.type" 
-      :title="toast.title" 
-      :message="toast.message" 
-      @close="closeToast" 
+    <AppToast
+      :show="toast.show"
+      :type="toast.type"
+      :title="toast.title"
+      :message="toast.message"
+      @close="closeToast"
     />
 
-    <MasterDataPageHeader 
+    <MasterDataPageHeader
       title="Surat-Surat"
       subtitle="Kelola data dasar Surat-Surat"
       :breadcrumbs="[
@@ -229,15 +233,15 @@ const viewLegacy = (item) => {
 
     <div class="page-content">
       <div class="filters-container">
-        <MasterDataSearchInput 
-          v-model="searchQuery" 
-          placeholder="Cari nama, deskripsi, atau resource..." 
+        <MasterDataSearchInput
+          v-model="searchQuery"
+          placeholder="Cari nama, deskripsi, atau resource..."
         />
         <div class="filter-actions">
-          <button 
-            type="button" 
-            class="btn-icon" 
-            @click="loadData" 
+          <button
+            type="button"
+            class="btn-icon"
+            @click="loadData"
             title="Refresh Data"
             :disabled="loading"
             aria-label="Refresh data"
@@ -250,23 +254,35 @@ const viewLegacy = (item) => {
           </button>
         </div>
       </div>
-      
-      <MasterDataErrorState 
-        v-if="error" 
-        :error="error" 
-        @retry="loadData" 
+
+      <MasterDataErrorState
+        v-if="error"
+        :error="error"
+        @retry="loadData"
       />
-      
-      <MasterDataEmptyState 
-        v-if="!loading && letterTypes.length === 0" 
-        title="Data tidak ditemukan"
-        message="Belum ada data surat atau tidak ada yang cocok dengan pencarian Anda."
-      />
-      
-      <template v-if="!error && (loading || letterTypes.length > 0)">
+
+      <template v-else>
+        <MasterDataEmptyState
+          v-if="!loading && letterTypes.length === 0"
+          :is-search="Boolean(appliedSearch)"
+          title="Data tidak ditemukan"
+          message="Belum ada data surat atau tidak ada yang cocok dengan pencarian Anda."
+          search-message="Tidak ada surat yang cocok dengan pencarian."
+        >
+          <template #action>
+            <button v-if="appliedSearch" type="button" class="btn-outline" @click="resetSearch">
+              Atur Ulang Filter
+            </button>
+            <button v-else type="button" class="btn-primary" @click="openAddModal">
+              Tambah Surat
+            </button>
+          </template>
+        </MasterDataEmptyState>
+
+        <template v-else>
           <div class="table-wrapper">
             <div class="table-container">
-              <table class="data-table">
+              <table class="data-table" aria-label="Daftar surat-surat" :aria-busy="loading">
                 <thead>
                   <tr>
                     <th class="col-no">No</th>
@@ -277,13 +293,7 @@ const viewLegacy = (item) => {
                   </tr>
                 </thead>
                 <tbody>
-                  <template v-if="loading">
-                    <MasterDataSkeletonRow 
-                      v-for="i in 5" 
-                      :key="`skeleton-${i}`"
-                      :columns="5" 
-                    />
-                  </template>
+                  <MasterDataSkeletonRow v-if="loading" :columns="5" :rows="5" />
 
                   <template v-else>
                     <tr v-for="(item, index) in letterTypes" :key="item.id">
@@ -307,7 +317,7 @@ const viewLegacy = (item) => {
                             </svg>
                           </button>
 
-                          <MasterDataActionButtons 
+                          <MasterDataActionButtons
                             :show-toggle="false"
                             @edit="openEditModal(item)"
                             @delete="confirmDelete(item)"
@@ -320,8 +330,8 @@ const viewLegacy = (item) => {
               </table>
             </div>
           </div>
-          
-          <MasterDataPagination 
+
+          <MasterDataPagination
             v-if="meta"
             :pagination="{
               current_page: currentPage,
@@ -336,9 +346,10 @@ const viewLegacy = (item) => {
             @page-change="handlePageChange"
           />
         </template>
+      </template>
     </div>
-    
-    <LetterTypeFormModal 
+
+    <LetterTypeFormModal
       :is-open="isModalOpen"
       :letter-type-data="selectedItem"
       :loading="formLoading"
@@ -347,12 +358,14 @@ const viewLegacy = (item) => {
       @submit="handleFormSubmit"
     />
 
-    <MasterDataDeleteDialog 
+    <MasterDataDeleteDialog
       :is-open="isDeleteModalOpen"
-      title="Hapus Surat?"
-      :item-name="itemToDelete?.name"
+      title="Arsipkan Surat?"
+      :item-name="itemToDelete?.name || ''"
+      confirm-text="Ya, Arsipkan"
+      warning-message="Data yang diarsipkan akan disembunyikan dari daftar."
       :is-submitting="formLoading"
-      @close="isDeleteModalOpen = false"
+      @close="!formLoading && (isDeleteModalOpen = false)"
       @confirm="handleDelete"
     />
   </div>

@@ -1,86 +1,87 @@
-import { ref } from 'vue';
-import letterTypeService from '../services/letterType.service';
+import { ref } from 'vue'
+import letterTypeService from '../services/letterType.service'
 
 export function useLetterTypes() {
-  const letterTypes = ref([]);
-  const loading = ref(false);
-  const error = ref(null);
-  const meta = ref(null);
+  const letterTypes = ref([])
+  const loading = ref(false)
+  const submitting = ref(false)
+  const error = ref(null)
+  const meta = ref({
+    current_page: 1,
+    last_page: 1,
+    total: 0,
+    per_page: 10,
+    from: 0,
+    to: 0
+  })
+  let latestRequest = 0
 
   const fetchLetterTypes = async (params = {}) => {
-    loading.value = true;
-    error.value = null;
+    const requestId = ++latestRequest
+    loading.value = true
+    error.value = null
     try {
-      const response = await letterTypeService.getLetterTypes(params);
-      letterTypes.value = response.data;
-      meta.value = response.meta;
+      const response = await letterTypeService.getLetterTypes(params)
+      if (requestId !== latestRequest) return false
+
+      letterTypes.value = response.data || []
+      meta.value = response.meta || {
+        current_page: 1,
+        last_page: 1,
+        total: letterTypes.value.length,
+        per_page: params.per_page || 10,
+        from: letterTypes.value.length > 0 ? 1 : 0,
+        to: letterTypes.value.length
+      }
+      return true
     } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal memuat data surat-surat';
+      if (requestId === latestRequest) {
+        error.value = err.response?.data?.message || 'Gagal memuat data surat-surat.'
+      }
+      return false
     } finally {
-      loading.value = false;
+      if (requestId === latestRequest) {
+        loading.value = false
+      }
     }
-  };
+  }
 
   const createLetterType = async (data) => {
-    loading.value = true;
-    error.value = null;
+    submitting.value = true
     try {
-      await letterTypeService.createLetterType(data);
-      return true;
-    } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal menambahkan surat';
-      if (err.response?.data?.errors || err.response?.status === 422 || err.response?.status === 409) {
-        throw err;
-      }
-      return false;
+      return await letterTypeService.createLetterType(data)
     } finally {
-      loading.value = false;
+      submitting.value = false
     }
-  };
+  }
 
   const updateLetterType = async (id, data) => {
-    loading.value = true;
-    error.value = null;
+    submitting.value = true
     try {
-      await letterTypeService.updateLetterType(id, data);
-      return true;
-    } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal memperbarui surat';
-      if (err.response?.data?.errors || err.response?.status === 422 || err.response?.status === 409) {
-        throw err;
-      }
-      return false;
+      return await letterTypeService.updateLetterType(id, data)
     } finally {
-      loading.value = false;
+      submitting.value = false
     }
-  };
+  }
 
   const deleteLetterType = async (id) => {
-    loading.value = true;
-    error.value = null;
+    submitting.value = true
     try {
-      await letterTypeService.deleteLetterType(id);
-      return true;
-    } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal menghapus surat';
-      if (err.response?.status === 409 || err.response?.data?.message) {
-        throw err;
-      }
-      return false;
+      await letterTypeService.deleteLetterType(id)
     } finally {
-      loading.value = false;
+      submitting.value = false
     }
-  };
-
+  }
 
   return {
     letterTypes,
     loading,
+    submitting,
     error,
     meta,
     fetchLetterTypes,
     createLetterType,
     updateLetterType,
     deleteLetterType
-  };
+  }
 }

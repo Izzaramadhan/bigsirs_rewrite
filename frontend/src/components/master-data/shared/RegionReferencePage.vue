@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRegionReference } from '@/composables/useRegionReference'
+import { useRegionOptions } from '@/composables/useRegionOptions'
 import RegionReferenceFormModal from './RegionReferenceFormModal.vue'
 import AppToast from '@/components/common/AppToast.vue'
 import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue'
@@ -19,24 +20,31 @@ const props = defineProps({
   parentLabel: { type: String, required: true },
   parentKey: { type: String, required: true },
   loadOptions: { type: Function, required: true },
+  parentGroup: { type: Object, default: null },
 })
 
 const label = props.title.toLowerCase()
 const sentenceLabel = label[0].toUpperCase() + label.slice(1)
 const parentField = props.parentKey + '_id'
 const parentName = props.parentKey + '_name'
+const groupField = props.parentGroup && props.parentGroup.key + '_id'
+const groupName = props.parentGroup && props.parentGroup.key + '_name'
 const { items, meta, loading, error, submitting, fetchItems, saveItem, archiveItem } = useRegionReference(props.resource, label)
 
 const searchQuery = ref('')
 const appliedSearch = ref('')
 const parentFilter = ref('')
+const groupFilter = ref('')
 const currentPage = ref(1)
-const hasFilters = computed(() => Boolean(appliedSearch.value || parentFilter.value))
+const hasFilters = computed(() => Boolean(appliedSearch.value || parentFilter.value || groupFilter.value))
 const recordsAreEmpty = computed(() => !loading.value && !error.value && !items.value.length)
 
-const parentOptions = ref([])
-const loadingParents = ref(false)
-const parentError = ref('')
+const {
+  options: parentOptions, loading: loadingParents, error: parentError, load: loadParents, reset: resetParents,
+} = useRegionOptions(props.loadOptions, props.parentLabel)
+const {
+  options: groupOptions, loading: loadingGroups, error: groupError, load: loadGroups,
+} = useRegionOptions(() => props.parentGroup.loadOptions(), props.parentGroup?.label ?? '')
 const selectedRecord = ref(null)
 const formOpen = ref(false)
 const archiveOpen = ref(false)
@@ -44,16 +52,9 @@ const formErrors = ref({})
 const submitError = ref('')
 const toast = ref({ show: false })
 
-async function loadParents() {
-  loadingParents.value = true
-  parentError.value = ''
-  try {
-    parentOptions.value = await props.loadOptions()
-  } catch {
-    parentError.value = 'Daftar ' + props.parentLabel.toLowerCase() + ' gagal dimuat.'
-  } finally {
-    loadingParents.value = false
-  }
+function loadFilterParents() {
+  if (!props.parentGroup) return loadParents()
+  if (groupFilter.value) return loadParents(groupFilter.value)
 }
 
 async function loadData() {
@@ -62,6 +63,7 @@ async function loadData() {
     per_page: 10,
     search: appliedSearch.value || undefined,
     [parentField]: parentFilter.value || undefined,
+    ...(groupFilter.value ? { [groupField]: groupFilter.value } : {}),
   })
 
   if (loaded && currentPage.value > meta.value.last_page) {
@@ -79,6 +81,15 @@ function applyFilters() {
 function resetFilters() {
   searchQuery.value = ''
   parentFilter.value = ''
+  groupFilter.value = ''
+  if (props.parentGroup) resetParents()
+  applyFilters()
+}
+
+function changeGroupFilter() {
+  parentFilter.value = ''
+  resetParents()
+  loadFilterParents()
   applyFilters()
 }
 
@@ -149,7 +160,11 @@ async function confirmArchive() {
 
 onMounted(() => {
   loadData()
-  loadParents()
+  if (props.parentGroup) {
+    loadGroups()
+  } else {
+    loadFilterParents()
+  }
 })
 </script>
 
@@ -177,16 +192,33 @@ onMounted(() => {
         <MasterDataSearchInput v-model="searchQuery" :placeholder="'Cari kode atau nama ' + label + '...'" />
         <div class="filter-actions">
           <select
+            v-if="parentGroup"
+            v-model="groupFilter"
+            class="form-select region-parent-filter"
+            :aria-label="'Filter ' + parentGroup.label.toLowerCase()"
+            :disabled="loadingGroups"
+            @change="changeGroupFilter"
+          >
+            <option value="">Semua {{ parentGroup.label }}</option>
+            <option v-for="option in groupOptions" :key="option.id" :value="option.id">{{ option.name }}</option>
+          </select>
+          <select
             v-model="parentFilter"
             class="form-select region-parent-filter"
             :aria-label="'Filter ' + parentLabel.toLowerCase()"
-            :disabled="loadingParents"
+            :disabled="loadingParents || Boolean(parentGroup && !groupFilter)"
             @change="applyFilters"
           >
             <option value="">Semua {{ parentLabel }}</option>
             <option v-for="option in parentOptions" :key="option.id" :value="option.id">{{ option.name }}</option>
           </select>
           <button type="button" class="btn-outline" :disabled="loading" @click="loadData">Muat Ulang</button>
+        </div>
+        <div v-if="parentGroup && (groupError || parentError)" class="filter-error" role="alert">
+          {{ groupError || parentError }}
+          <button type="button" class="btn-outline" @click="groupError ? loadGroups() : loadFilterParents()">
+            Coba Lagi
+          </button>
         </div>
       </div>
 
@@ -215,17 +247,19 @@ onMounted(() => {
                   <th scope="col">Kode</th>
                   <th scope="col">{{ title }}</th>
                   <th scope="col">{{ parentLabel }}</th>
+                  <th v-if="parentGroup" scope="col">{{ parentGroup.label }}</th>
                   <th scope="col" class="col-actions text-center">Aksi</th>
                 </tr>
               </thead>
               <tbody>
-                <MasterDataSkeletonRow v-if="loading" :columns="5" :rows="5" />
+                <MasterDataSkeletonRow v-if="loading" :columns="parentGroup ? 6 : 5" :rows="5" />
                 <template v-else>
                   <tr v-for="(item, index) in items" :key="item.id">
                     <td class="col-no text-muted">{{ (meta?.from ?? 1) + index }}</td>
                     <td>{{ item.code || '—' }}</td>
                     <td class="font-medium text-navy">{{ item.name }}</td>
                     <td>{{ item[parentName] || (parentLabel + ' ' + item[parentField]) }}</td>
+                    <td v-if="parentGroup">{{ item[groupName] || '—' }}</td>
                     <td class="actions-cell">
                       <MasterDataActionButtons @edit="openForm(item)" @delete="openArchive(item)" />
                     </td>
@@ -255,12 +289,18 @@ onMounted(() => {
       :parent-options="parentOptions"
       :loading-parents="loadingParents"
       :parent-error="parentError"
+      :parent-group="parentGroup"
+      :group-options="groupOptions"
+      :loading-groups="loadingGroups"
+      :group-error="groupError"
+      :load-options="loadOptions"
       :submitting="submitting"
       :errors="formErrors"
       :submit-error="submitError"
       @close="formOpen = false"
       @submit="submitItem"
-      @retry-parents="loadParents"
+      @retry-parents="loadFilterParents"
+      @retry-groups="loadGroups"
     />
 
     <MasterDataDeleteDialog
@@ -289,6 +329,11 @@ onMounted(() => {
 .region-parent-filter {
   width: auto;
   min-width: 12rem;
+}
+
+.filter-error {
+  flex-basis: 100%;
+  color: var(--color-danger);
 }
 
 .data-table {

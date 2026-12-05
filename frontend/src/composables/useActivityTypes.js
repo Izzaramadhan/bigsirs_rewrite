@@ -3,79 +3,92 @@ import ActivityTypeService from '@/services/activityType.service'
 
 export function useActivityTypes() {
   const activityTypes = ref([])
-  const meta = ref(null)
+  const meta = ref({
+    current_page: 1,
+    last_page: 1,
+    total: 0,
+    per_page: 10,
+    from: 0,
+    to: 0
+  })
   const loading = ref(false)
+  const submitting = ref(false)
   const error = ref(null)
+  let latestRequest = 0
 
   const fetchActivityTypes = async (params = {}) => {
+    const requestId = ++latestRequest
     loading.value = true
     error.value = null
     try {
       const response = await ActivityTypeService.getAll(params)
-      activityTypes.value = response.data
+      if (requestId !== latestRequest) return false
+
+      activityTypes.value = response.data || []
       meta.value = response.meta || {
         current_page: 1,
         last_page: 1,
-        total: response.data.length,
-        per_page: 10
+        total: activityTypes.value.length,
+        per_page: params.per_page || 10,
+        from: activityTypes.value.length > 0 ? 1 : 0,
+        to: activityTypes.value.length
       }
-      return response
+      return true
     } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal memuat data jenis kegiatan'
-      throw err
+      if (requestId === latestRequest) {
+        error.value = err.response?.data?.message || 'Gagal memuat data jenis kegiatan.'
+      }
+      return false
     } finally {
-      loading.value = false
+      if (requestId === latestRequest) {
+        loading.value = false
+      }
     }
   }
 
   const createActivityType = async (data) => {
-    loading.value = true
-    error.value = null
+    submitting.value = true
     try {
-      const response = await ActivityTypeService.create(data)
-      return response
-    } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal menambahkan data jenis kegiatan'
-      throw err
+      return await ActivityTypeService.create(data)
     } finally {
-      loading.value = false
+      submitting.value = false
     }
   }
 
   const updateActivityType = async (id, data) => {
-    loading.value = true
-    error.value = null
+    submitting.value = true
     try {
-      const response = await ActivityTypeService.update(id, data)
-      return response
-    } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal memperbarui data jenis kegiatan'
-      throw err
+      return await ActivityTypeService.update(id, data)
     } finally {
-      loading.value = false
+      submitting.value = false
     }
   }
-
-
 
   const deleteActivityType = async (id) => {
-    loading.value = true
-    error.value = null
+    submitting.value = true
     try {
       await ActivityTypeService.delete(id)
-    } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal menghapus data jenis kegiatan'
-      throw err
     } finally {
-      loading.value = false
+      submitting.value = false
     }
   }
 
-  const lookupActivityTypes = async (excludeId = null) => {
+  const lookupActivityTypes = async (excludeId = null, extraParams = {}) => {
     try {
-      const params = excludeId ? { exclude_id: excludeId } : {}
+      const params = {
+        ...extraParams,
+        ...(excludeId ? { exclude_id: excludeId } : {})
+      }
       const response = await ActivityTypeService.lookup(params)
-      return response.data
+      const items = [...(response.data || [])]
+      const lookupMeta = response.meta
+      if (lookupMeta && !params.page) {
+        for (let page = lookupMeta.current_page + 1; page <= lookupMeta.last_page; page++) {
+          const next = await ActivityTypeService.lookup({ ...params, page })
+          items.push(...(next.data || []))
+        }
+      }
+      return items
     } catch (err) {
       console.error('Failed to fetch activity types lookup', err)
       return []
@@ -86,6 +99,7 @@ export function useActivityTypes() {
     activityTypes,
     meta,
     loading,
+    submitting,
     error,
     fetchActivityTypes,
     createActivityType,

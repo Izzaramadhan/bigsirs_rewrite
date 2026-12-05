@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import DietTypeFormModal from '../DietTypeFormModal.vue'
 import { useDietTypes } from '@/composables/useDietTypes'
 
@@ -10,14 +10,16 @@ vi.mock('@/composables/useDietTypes', () => ({
 describe('DietTypeFormModal', () => {
   const mockCreate = vi.fn()
   const mockUpdate = vi.fn()
-  const mockLoading = { value: false }
+  const mockSubmitting = { value: false }
 
   beforeEach(() => {
     vi.clearAllMocks()
+    mockSubmitting.value = false
     useDietTypes.mockReturnValue({
       createDietType: mockCreate,
       updateDietType: mockUpdate,
-      loading: mockLoading
+      submitting: mockSubmitting,
+      loading: mockSubmitting
     })
   })
 
@@ -25,7 +27,7 @@ describe('DietTypeFormModal', () => {
     const wrapper = mount(DietTypeFormModal, {
       props: {
         isOpen: true,
-        DietType: null
+        dietType: null
       },
       global: {
         stubs: {
@@ -41,9 +43,10 @@ describe('DietTypeFormModal', () => {
     const wrapper = mount(DietTypeFormModal, {
       props: {
         isOpen: false,
-        DietType: {
+        dietType: {
           id: 1,
-          name: 'Penyakit Dalam'
+          name: 'Diet Rendah Garam',
+          description: 'Pembatasan natrium'
         }
       },
       global: {
@@ -56,14 +59,15 @@ describe('DietTypeFormModal', () => {
     await wrapper.setProps({ isOpen: true })
 
     expect(wrapper.find('.modal-title').text()).toBe('Edit Asuhan Gizi')
-    expect(wrapper.find('input#name').element.value).toBe('Penyakit Dalam')
+    expect(wrapper.find('input#name').element.value).toBe('Diet Rendah Garam')
+    expect(wrapper.find('textarea#description').element.value).toBe('Pembatasan natrium')
   })
 
-  it('validates empty name', async () => {
+  it('validates empty and overly long fields', async () => {
     const wrapper = mount(DietTypeFormModal, {
       props: {
         isOpen: true,
-        DietType: null
+        dietType: null
       },
       global: {
         stubs: {
@@ -73,18 +77,25 @@ describe('DietTypeFormModal', () => {
     })
 
     await wrapper.find('form').trigger('submit.prevent')
-
     expect(wrapper.text()).toContain('Nama Asuhan Gizi wajib diisi')
+    expect(mockCreate).not.toHaveBeenCalled()
+
+    await wrapper.find('input#name').setValue('A'.repeat(51))
+    await wrapper.find('textarea#description').setValue('B'.repeat(256))
+    await wrapper.find('form').trigger('submit.prevent')
+    expect(wrapper.text()).toContain('Nama Asuhan Gizi maksimal 50 karakter')
+    expect(wrapper.text()).toContain('Deskripsi asuhan gizi maksimal 255 karakter')
     expect(mockCreate).not.toHaveBeenCalled()
   })
 
-  it('submits form successfully', async () => {
+  it('submits form successfully for create and edit', async () => {
     mockCreate.mockResolvedValueOnce({ data: { id: 1 } })
+    mockUpdate.mockResolvedValueOnce({ data: { id: 1 } })
 
     const wrapper = mount(DietTypeFormModal, {
       props: {
         isOpen: true,
-        DietType: null
+        dietType: null
       },
       global: {
         stubs: {
@@ -93,18 +104,64 @@ describe('DietTypeFormModal', () => {
       }
     })
 
-    await wrapper.find('input#name').setValue('Kesehatan Anak')
+    await wrapper.find('input#name').setValue('  Diet Jantung  ')
     await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
 
     expect(mockCreate).toHaveBeenCalledWith({
-      name: 'Kesehatan Anak',
-      description: '',
-      is_active: true
+      name: 'Diet Jantung',
+      description: null
+    })
+    expect(wrapper.emitted('success')).toBeTruthy()
+
+    await wrapper.setProps({
+      isOpen: true,
+      dietType: { id: 1, name: 'Diet Jantung', description: 'Lama' }
+    })
+    await wrapper.find('input#name').setValue('Diet Jantung Koroner')
+    await wrapper.find('textarea#description').setValue('  Rendah kolesterol  ')
+    await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(mockUpdate).toHaveBeenCalledWith(1, {
+      name: 'Diet Jantung Koroner',
+      description: 'Rendah kolesterol'
+    })
+  })
+
+  it('displays server 422 field errors and general fallback errors', async () => {
+    mockCreate
+      .mockRejectedValueOnce({
+        response: { status: 422, data: { errors: { name: ['Nama asuhan gizi sudah digunakan.'] } } }
+      })
+      .mockRejectedValueOnce({
+        response: { status: 500, data: { message: 'Gagal menghubungi server.' } }
+      })
+
+    const wrapper = mount(DietTypeFormModal, {
+      props: {
+        isOpen: true,
+        dietType: null
+      },
+      global: {
+        stubs: {
+          Teleport: true
+        }
+      }
     })
 
-    // wait for promises
-    await new Promise(resolve => setTimeout(resolve, 0))
+    await wrapper.find('input#name').setValue('Diet Biasa')
+    await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
 
-    expect(wrapper.emitted('success')).toBeTruthy()
+    expect(wrapper.text()).toContain('Nama asuhan gizi sudah digunakan.')
+
+    await wrapper.find('input#name').setValue('Diet Baru')
+    expect(wrapper.text()).not.toContain('Nama asuhan gizi sudah digunakan.')
+
+    await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Gagal menghubungi server.')
   })
 })

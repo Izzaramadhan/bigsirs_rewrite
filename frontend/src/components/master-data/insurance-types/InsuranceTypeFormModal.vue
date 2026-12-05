@@ -63,6 +63,8 @@ watch(
 )
 
 const handleSubmit = () => {
+  if (props.isSubmitting) return
+
   const payload = {
     name: form.value.name.trim(),
     is_government: Boolean(form.value.is_government),
@@ -99,8 +101,10 @@ const handleSubmit = () => {
           id="name"
           v-model="form.name"
           type="text"
+          maxlength="50"
           class="form-control"
           :class="{ 'is-invalid': fieldError('name') }"
+          :aria-invalid="Boolean(fieldError('name'))"
           placeholder="Misal: BPJS KESEHATAN"
           required
         />
@@ -126,8 +130,10 @@ const handleSubmit = () => {
           id="inacbg_id"
           v-model="form.inacbg_id"
           type="text"
+          maxlength="10"
           class="form-control"
           :class="{ 'is-invalid': fieldError('inacbg_id') }"
+          :aria-invalid="Boolean(fieldError('inacbg_id'))"
           placeholder="Misal: 3"
         />
         <div v-if="fieldError('inacbg_id')" class="invalid-feedback">{{ fieldError('inacbg_id') }}</div>

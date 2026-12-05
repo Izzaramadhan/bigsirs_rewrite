@@ -4,50 +4,57 @@
     :title="letterTypeData ? 'Edit Surat' : 'Tambah Surat'"
     :is-submitting="loading"
     size="md"
-    @close="$emit('close')"
+    @close="closeModal"
     @submit="submitForm"
   >
     <div class="modal-form">
-      <div v-if="errors.general" class="alert-error">
-        {{ errors.general }}
+      <div v-if="fieldError('general')" class="alert-error">
+        {{ fieldError('general') }}
       </div>
 
       <div class="form-group">
         <label for="name" class="form-label required">Nama Surat</label>
-        <input autocomplete="off" 
-          type="text" 
-          id="name" 
-          v-model="form.name" 
-          class="form-control" 
+        <input
+          autocomplete="off"
+          type="text"
+          id="name"
+          v-model="form.name"
+          maxlength="50"
+          class="form-control"
           :class="{ 'is-invalid': fieldError('name') }"
           placeholder="Masukkan nama surat"
-          required
+          @input="clearFieldError('name')"
         />
         <div v-if="fieldError('name')" class="invalid-feedback">{{ fieldError('name') }}</div>
       </div>
 
       <div class="form-group">
         <label for="description" class="form-label">Deskripsi</label>
-        <textarea 
-          id="description" 
-          v-model="form.description" 
-          class="form-control form-textarea" 
+        <textarea
+          id="description"
+          v-model="form.description"
+          maxlength="255"
+          class="form-control form-textarea"
           :class="{ 'is-invalid': fieldError('description') }"
           placeholder="Masukkan deskripsi (opsional)"
           rows="3"
+          @input="clearFieldError('description')"
         ></textarea>
         <div v-if="fieldError('description')" class="invalid-feedback">{{ fieldError('description') }}</div>
       </div>
-      
+
       <div class="form-group">
         <label for="legacy_resource" class="form-label">Resource</label>
-        <input autocomplete="off" 
-          type="text" 
-          id="legacy_resource" 
-          v-model="form.legacy_resource" 
-          class="form-control" 
+        <input
+          autocomplete="off"
+          type="text"
+          id="legacy_resource"
+          v-model="form.legacy_resource"
+          maxlength="255"
+          class="form-control"
           :class="{ 'is-invalid': fieldError('legacy_resource') }"
           placeholder="Masukkan resource"
+          @input="clearFieldError('legacy_resource')"
         />
         <div v-if="fieldError('legacy_resource')" class="invalid-feedback">{{ fieldError('legacy_resource') }}</div>
       </div>
@@ -56,8 +63,12 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue';
-import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue';
+import { ref, watch } from 'vue'
+import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue'
+
+const MAX_NAME_LENGTH = 50
+const MAX_DESCRIPTION_LENGTH = 255
+const MAX_RESOURCE_LENGTH = 255
 
 const props = defineProps({
   isOpen: {
@@ -76,47 +87,96 @@ const props = defineProps({
     type: Object,
     default: () => ({})
   }
-});
+})
 
-const emit = defineEmits(['close', 'submit']);
+const emit = defineEmits(['close', 'submit'])
 
 const form = ref({
   name: '',
   description: '',
-  legacy_resource: null
-});
+  legacy_resource: ''
+})
 
-const isEdit = ref(false);
+const clientErrors = ref({})
 
 watch(() => props.isOpen, (newVal) => {
   if (newVal) {
+    clientErrors.value = {}
     if (props.letterTypeData) {
-      isEdit.value = true;
       form.value = {
-        name: props.letterTypeData.name,
-        description: props.letterTypeData.description || '',
-        legacy_resource: props.letterTypeData.legacy_resource || null
-      };
+        name: props.letterTypeData.name ?? '',
+        description: props.letterTypeData.description ?? '',
+        legacy_resource: props.letterTypeData.legacy_resource ?? ''
+      }
     } else {
-      isEdit.value = false;
       form.value = {
         name: '',
         description: '',
-        legacy_resource: null
-      };
+        legacy_resource: ''
+      }
     }
   }
-});
+}, { immediate: true })
+
+const clearFieldError = (field) => {
+  if (clientErrors.value[field]) {
+    const next = { ...clientErrors.value }
+    delete next[field]
+    clientErrors.value = next
+  }
+}
+
+const fieldError = (field) => {
+  if (clientErrors.value[field]) {
+    return clientErrors.value[field]
+  }
+  const serverError = props.errors?.[field]
+  if (!serverError) return null
+  return Array.isArray(serverError) ? serverError[0] : serverError
+}
+
+const validate = () => {
+  const nextErrors = {}
+  const trimmedName = form.value.name?.trim() ?? ''
+  const trimmedDesc = form.value.description?.trim() ?? ''
+  const trimmedResource = form.value.legacy_resource?.trim() ?? ''
+
+  if (!trimmedName) {
+    nextErrors.name = 'Nama surat wajib diisi'
+  } else if (trimmedName.length > MAX_NAME_LENGTH) {
+    nextErrors.name = `Nama surat maksimal ${MAX_NAME_LENGTH} karakter`
+  }
+
+  if (trimmedDesc.length > MAX_DESCRIPTION_LENGTH) {
+    nextErrors.description = `Deskripsi surat maksimal ${MAX_DESCRIPTION_LENGTH} karakter`
+  }
+
+  if (trimmedResource.length > MAX_RESOURCE_LENGTH) {
+    nextErrors.legacy_resource = `Resource surat maksimal ${MAX_RESOURCE_LENGTH} karakter`
+  }
+
+  clientErrors.value = nextErrors
+  return Object.keys(nextErrors).length === 0
+}
 
 const closeModal = () => {
-  emit('close');
-};
+  if (!props.loading) {
+    emit('close')
+  }
+}
 
 const submitForm = () => {
-  emit('submit', form.value);
-};
+  if (props.loading || !validate()) return
 
-const fieldError = (field) => props.errors?.[field]?.[0] || null;
+  const trimmedDesc = form.value.description?.trim() ?? ''
+  const trimmedResource = form.value.legacy_resource?.trim() ?? ''
+
+  emit('submit', {
+    name: form.value.name.trim(),
+    description: trimmedDesc === '' ? null : trimmedDesc,
+    legacy_resource: trimmedResource === '' ? null : trimmedResource
+  })
+}
 </script>
 
 <style scoped>

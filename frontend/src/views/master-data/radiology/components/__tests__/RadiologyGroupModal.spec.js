@@ -146,4 +146,40 @@ describe('RadiologyGroupModal.vue', () => {
     expect(payload.loinc_code).toBe('1234-5');
     expect(payload.loinc_url).toBe('https://loinc.org/1234-5');
   });
+
+  it('loads next pages from activity-types lookup so multi-page options remain selectable', async () => {
+    axios.get.mockImplementation((url, config) => {
+      if (url === '/master-data/activity-types/lookup') {
+        if (config?.params?.page === 2) {
+          return Promise.resolve({
+            data: {
+              data: [{ id: 8, name: '-- C.T. Scan' }],
+              meta: { current_page: 2, last_page: 2, per_page: 1, total: 2 },
+            },
+          });
+        }
+        return Promise.resolve({
+          data: {
+            data: [{ id: 3, name: 'Kegiatan Radiologi' }],
+            meta: { current_page: 1, last_page: 2, per_page: 1, total: 2 },
+          },
+        });
+      }
+      if (url.includes('radiology-categories')) {
+        return Promise.resolve({ data: [{ id: 1, name: 'Radiografi Konvensional' }] });
+      }
+      if (url.includes('radiology-types')) {
+        return Promise.resolve({ data: [{ id: 2, name: 'Foto Polos' }] });
+      }
+      if (url.includes('radiology-item-groups')) {
+        return Promise.resolve({ data: [{ id: 4, name: 'Thorax' }] });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    const wrapper = mountModal();
+    await flushPromises();
+
+    expect(wrapper.find('select#activity_type_id').text()).toContain('-- C.T. Scan');
+  });
 });

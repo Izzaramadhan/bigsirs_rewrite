@@ -2,6 +2,8 @@
 import { ref, watch } from 'vue'
 import { useActivityTypes } from '@/composables/useActivityTypes'
 
+const MAX_NAME_LENGTH = 100
+
 const props = defineProps({
   isOpen: {
     type: Boolean,
@@ -30,20 +32,33 @@ const form = ref({
   parent_id: null
 })
 
-const errors = ref({})
-const submitError = ref(null)
+const clientErrors = ref({})
 const parentOptions = ref([])
+const loadingOptions = ref(false)
+let lookupSequence = 0
 
-const loadParentOptions = async () => {
-  parentOptions.value = await lookupActivityTypes(props.activityType?.id)
+const loadParentOptions = async (excludeId) => {
+  const sequence = ++lookupSequence
+  loadingOptions.value = true
+  try {
+    const options = await lookupActivityTypes(excludeId)
+    if (sequence === lookupSequence) {
+      parentOptions.value = options
+    }
+  } finally {
+    if (sequence === lookupSequence) {
+      loadingOptions.value = false
+    }
+  }
 }
 
 watch(() => props.isOpen, (newVal) => {
   if (newVal) {
+    clientErrors.value = {}
     if (props.activityType) {
-      form.value = { 
-        name: props.activityType.name,
-        parent_id: props.activityType.parent_id || null
+      form.value = {
+        name: props.activityType.name ?? '',
+        parent_id: props.activityType.parent_id ?? null
       }
     } else {
       form.value = {
@@ -51,28 +66,68 @@ watch(() => props.isOpen, (newVal) => {
         parent_id: null
       }
     }
-    loadParentOptions()
+    loadParentOptions(props.activityType?.id ?? null)
+  } else {
+    lookupSequence++
   }
-})
+}, { immediate: true })
+
+const clearFieldError = (field) => {
+  if (clientErrors.value[field]) {
+    const next = { ...clientErrors.value }
+    delete next[field]
+    clientErrors.value = next
+  }
+}
+
+const fieldError = (field) => {
+  if (clientErrors.value[field]) {
+    return clientErrors.value[field]
+  }
+  const serverError = props.errors?.[field]
+  if (!serverError) return null
+  return Array.isArray(serverError) ? serverError[0] : serverError
+}
+
+const handleClose = () => {
+  if (!props.isSubmitting) {
+    emit('close')
+  }
+}
+
+const validate = () => {
+  const nextErrors = {}
+  const trimmedName = form.value.name?.trim() ?? ''
+
+  if (!trimmedName) {
+    nextErrors.name = 'Nama Jenis Kegiatan wajib diisi'
+  } else if (trimmedName.length > MAX_NAME_LENGTH) {
+    nextErrors.name = `Nama Jenis Kegiatan maksimal ${MAX_NAME_LENGTH} karakter`
+  }
+
+  clientErrors.value = nextErrors
+  return Object.keys(nextErrors).length === 0
+}
 
 const handleSubmit = () => {
-  const payload = {
-    name: form.value.name,
-    parent_id: form.value.parent_id
-  }
-  emit('submit', payload)
+  if (props.isSubmitting || !validate()) return
+
+  emit('submit', {
+    name: form.value.name.trim(),
+    parent_id: form.value.parent_id ?? null
+  })
 }
 </script>
 
 <template>
   <Teleport to="body">
-    <div v-if="isOpen" class="modal-overlay" @click.self="emit('close')">
+    <div v-if="isOpen" class="modal-overlay" @click.self="handleClose" role="dialog" aria-modal="true">
       <div class="modal-content">
         <div class="modal-header">
           <h2 class="modal-title">
             {{ activityType ? 'Edit Jenis Kegiatan' : 'Tambah Jenis Kegiatan' }}
           </h2>
-          <button class="btn-close" @click="emit('close')" aria-label="Close">
+          <button type="button" class="btn-close" @click="handleClose" :disabled="isSubmitting" aria-label="Close">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <line x1="18" y1="6" x2="6" y2="18"></line>
               <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -80,25 +135,27 @@ const handleSubmit = () => {
           </button>
         </div>
 
-        <form autocomplete="off" @submit.prevent="handleSubmit" class="modal-form">
+        <form autocomplete="off" novalidate @submit.prevent="handleSubmit" class="modal-form">
           <div class="modal-body">
-            <div v-if="errors.general" class="alert-error">
-              {{ errors.general }}
+            <div v-if="fieldError('general')" class="alert-error">
+              {{ fieldError('general') }}
             </div>
 
             <div class="form-group">
               <label for="name">Nama Jenis Kegiatan <span class="text-danger">*</span></label>
-              <input autocomplete="off"
+              <input
+                autocomplete="off"
                 id="name"
                 v-model="form.name"
                 type="text"
+                maxlength="100"
                 class="form-input"
-                :class="{ 'has-error': errors.name }"
+                :class="{ 'has-error': fieldError('name') }"
                 placeholder="Masukkan nama Jenis Kegiatan"
-                required
+                @input="clearFieldError('name')"
               />
-              <span v-if="errors.name" class="error-text">
-                {{ Array.isArray(errors.name) ? errors.name[0] : errors.name }}
+              <span v-if="fieldError('name')" class="error-text">
+                {{ fieldError('name') }}
               </span>
             </div>
 
@@ -108,21 +165,23 @@ const handleSubmit = () => {
                 id="parent_id"
                 v-model="form.parent_id"
                 class="form-input"
-                :class="{ 'has-error': errors.parent_id }"
+                :class="{ 'has-error': fieldError('parent_id') }"
+                :disabled="isSubmitting || loadingOptions"
+                @change="clearFieldError('parent_id')"
               >
                 <option :value="null">Tidak memiliki induk</option>
                 <option v-for="option in parentOptions" :key="option.id" :value="option.id">
                   {{ option.name }}
                 </option>
               </select>
-              <span v-if="errors.parent_id" class="error-text">
-                {{ Array.isArray(errors.parent_id) ? errors.parent_id[0] : errors.parent_id }}
+              <span v-if="fieldError('parent_id')" class="error-text">
+                {{ fieldError('parent_id') }}
               </span>
             </div>
           </div>
 
           <div class="modal-footer">
-            <button type="button" class="btn-cancel" @click="emit('close')" :disabled="isSubmitting">
+            <button type="button" class="btn-cancel" @click="handleClose" :disabled="isSubmitting">
               Batal
             </button>
             <button type="submit" class="btn-submit" :disabled="isSubmitting">

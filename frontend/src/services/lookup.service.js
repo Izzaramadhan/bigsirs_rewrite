@@ -32,7 +32,15 @@ class LookupService {
 
   async getDistricts(params = {}) {
     const response = await axios.get('/lookups/districts', { params })
-    return extractCollection(response)
+    const districts = [...extractCollection(response)]
+    const meta = response.data?.meta
+    if (!params.regency_id || !meta || params.page) return districts
+
+    for (let page = meta.current_page + 1; page <= meta.last_page; page++) {
+      const next = await axios.get('/lookups/districts', { params: { ...params, page } })
+      districts.push(...extractCollection(next))
+    }
+    return districts
   }
 
   async getVillages(params = {}) {

@@ -40,8 +40,9 @@ const clearErrors = () => {
 
 watch(() => props.isOpen, (newVal) => {
   if (newVal) {
+    clearErrors()
     if (props.education) {
-      form.name = props.education.name
+      form.name = props.education.name ?? ''
     } else {
       resetForm()
     }
@@ -49,6 +50,8 @@ watch(() => props.isOpen, (newVal) => {
 })
 
 const handleSubmit = async () => {
+  if (loading.submit || !form.name.trim()) return
+
   clearErrors()
   loading.submit = true
 
@@ -62,12 +65,15 @@ const handleSubmit = async () => {
     } else {
       await educationsService.createEducation(payload)
     }
-    
+
     emit('success')
   } catch (err) {
-    if (err.response?.status === 422) {
-      const validationErrors = err.response.data.errors
-      if (validationErrors.name) errors.name = validationErrors.name[0]
+    const validationErrors = err.response?.data?.errors
+    if (err.response?.status === 422 && validationErrors) {
+      errors.name = validationErrors.name?.[0] ?? null
+      if (!errors.name) {
+        errors.general = err.response?.data?.message || 'Periksa kembali isian formulir.'
+      }
     } else {
       errors.general = err.response?.data?.message || 'Terjadi kesalahan sistem'
     }
@@ -102,8 +108,10 @@ const handleSubmit = async () => {
               id="name"
               v-model="form.name"
               type="text"
+              maxlength="50"
               class="form-control"
               :class="{ 'is-invalid': errors.name }"
+              :aria-invalid="Boolean(errors.name)"
               placeholder="Misal: S1 Kedokteran Umum"
               required
             >

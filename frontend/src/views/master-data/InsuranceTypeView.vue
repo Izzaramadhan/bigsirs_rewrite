@@ -39,6 +39,7 @@ const closeToast = () => {
 }
 
 const searchQuery = ref('')
+const appliedSearch = ref('')
 const perPage = ref(10)
 const currentPage = ref(1)
 
@@ -52,8 +53,14 @@ const isSubmitting = ref(false)
 const formErrors = ref({})
 
 const handleSearch = () => {
+  appliedSearch.value = searchQuery.value.trim()
   currentPage.value = 1
   loadData()
+}
+
+const resetSearch = () => {
+  searchQuery.value = ''
+  handleSearch()
 }
 
 const handlePageChange = (page) => {
@@ -67,8 +74,13 @@ const loadData = async () => {
     await fetchGuarantors({
       page: currentPage.value,
       per_page: perPage.value,
-      search: searchQuery.value
+      search: appliedSearch.value || undefined
     })
+
+    if (meta.value && currentPage.value > (meta.value.last_page || 1)) {
+      currentPage.value = meta.value.last_page || 1
+      await loadData()
+    }
   } catch (err) {
     console.error('Failed to load guarantors:', err)
   }
@@ -93,6 +105,8 @@ const closeFormModal = () => {
 }
 
 const handleFormSubmit = async (payload) => {
+  if (isSubmitting.value) return
+
   formErrors.value = {}
   isSubmitting.value = true
 
@@ -145,7 +159,7 @@ const closeDeleteModal = () => {
 }
 
 const handleDelete = async () => {
-  if (!guarantorToDelete.value || !guarantorToDelete.value.id) return
+  if (isSubmitting.value || !guarantorToDelete.value || !guarantorToDelete.value.id) return
 
   isSubmitting.value = true
   try {
@@ -156,27 +170,25 @@ const handleDelete = async () => {
       currentPage.value--
     }
 
-    loadData()
-    showToast('Berhasil', 'Data jenis asuransi berhasil dihapus.', 'success')
+    await loadData()
+    showToast('Berhasil', 'Data jenis asuransi berhasil diarsipkan.', 'success')
   } catch (err) {
-    let errorMessage = 'Data jenis asuransi gagal dihapus.'
-    if (err.response?.status === 409) {
-      errorMessage = err.response.data.message || 'Data jenis asuransi tidak dapat dihapus karena masih digunakan.'
-    } else if (err.response?.data?.message) {
-      errorMessage = err.response.data.message
-    }
-    showToast('Gagal Menghapus', errorMessage, 'error')
+    const errorMessage = err.response?.data?.message || 'Data jenis asuransi gagal diarsipkan.'
+    closeDeleteModal()
+    showToast('Gagal Mengarsipkan', errorMessage, 'error')
   } finally {
     isSubmitting.value = false
   }
 }
 
-let searchTimeout
-watch(searchQuery, () => {
-  clearTimeout(searchTimeout)
-  searchTimeout = setTimeout(() => {
-    handleSearch()
+watch(searchQuery, (value, _previous, onCleanup) => {
+  if (value.trim() === appliedSearch.value) return
+  const timeout = setTimeout(() => {
+    if (value.trim() !== appliedSearch.value) {
+      handleSearch()
+    }
   }, 300)
+  onCleanup(() => clearTimeout(timeout))
 })
 
 onMounted(() => {
@@ -251,9 +263,20 @@ const getRowNumber = (index) => {
 
       <MasterDataEmptyState
         v-else-if="!loading && guarantors.length === 0"
-        title="Data tidak ditemukan"
-        message="Belum ada data jenis asuransi yang ditambahkan atau tidak ada yang cocok dengan pencarian Anda."
-      />
+        :is-search="Boolean(appliedSearch)"
+        title="Belum ada jenis asuransi"
+        message="Tambahkan jenis asuransi pertama untuk mengisi daftar ini."
+        search-message="Tidak ada jenis asuransi yang cocok dengan pencarian."
+      >
+        <template #action>
+          <button v-if="appliedSearch" type="button" class="btn-outline" @click="resetSearch">
+            Atur Ulang Filter
+          </button>
+          <button v-else type="button" class="btn-primary" @click="openAddModal">
+            Tambah Jenis Asuransi
+          </button>
+        </template>
+      </MasterDataEmptyState>
 
       <template v-else-if="loading || guarantors.length > 0">
         <div class="table-wrapper">
@@ -326,9 +349,10 @@ const getRowNumber = (index) => {
       :is-open="isDeleteModalOpen"
       :item-name="guarantorToDelete?.name"
       :is-submitting="isSubmitting"
-      title="Hapus Jenis Asuransi"
-      item-type="Jenis Asuransi"
-      @close="closeDeleteModal"
+      title="Arsipkan Jenis Asuransi?"
+      confirm-text="Ya, Arsipkan"
+      warning-message="Data yang diarsipkan akan disembunyikan dari daftar."
+      @close="!isSubmitting && closeDeleteModal()"
       @confirm="handleDelete"
     />
   </div>

@@ -10,21 +10,23 @@ import MasterDataErrorState from '@/components/master-data/shared/MasterDataErro
 import MasterDataDeleteDialog from '@/components/master-data/shared/MasterDataDeleteDialog.vue'
 import MasterDataSearchInput from '@/components/master-data/shared/MasterDataSearchInput.vue'
 import MasterDataActionButtons from '@/components/master-data/shared/MasterDataActionButtons.vue'
+import MasterDataSkeletonRow from '@/components/master-data/shared/MasterDataSkeletonRow.vue'
 
 const {
   occupations,
   meta,
   loading,
+  submitting,
   error,
   fetchOccupations,
-  deleteOccupation
+  deleteOccupation,
 } = useOccupations()
 
 const toast = ref({
   show: false,
   type: 'success',
   title: '',
-  message: ''
+  message: '',
 })
 
 const showToast = ({ type = 'success', title, message }) => {
@@ -36,19 +38,38 @@ const closeToast = () => {
 }
 
 const searchQuery = ref('')
+const appliedSearch = ref('')
 const currentPage = ref(1)
-const perPage = ref(10) // Internal state, we can keep it without UI or set it as needed
+const perPage = ref(10)
 
 const isFormModalOpen = ref(false)
 const selectedOccupation = ref(null)
 
 const isDeleteModalOpen = ref(false)
 const occupationToDelete = ref(null)
-const deleteError = ref(null)
+
+const loadData = async () => {
+  const loaded = await fetchOccupations({
+    page: currentPage.value,
+    per_page: perPage.value,
+    search: appliedSearch.value || undefined,
+  })
+
+  if (loaded && currentPage.value > (meta.value?.last_page || 1)) {
+    currentPage.value = meta.value.last_page || 1
+    return loadData()
+  }
+}
 
 const handleSearch = () => {
+  appliedSearch.value = searchQuery.value.trim()
   currentPage.value = 1
   loadData()
+}
+
+const resetSearch = () => {
+  searchQuery.value = ''
+  handleSearch()
 }
 
 const handleRefresh = () => {
@@ -56,21 +77,9 @@ const handleRefresh = () => {
 }
 
 const handlePageChange = (page) => {
-  if (page < 1 || page > meta.value.last_page) return
+  if (page < 1 || page > (meta.value?.last_page || 1) || page === currentPage.value) return
   currentPage.value = page
   loadData()
-}
-
-const loadData = async () => {
-  try {
-    await fetchOccupations({
-      page: currentPage.value,
-      per_page: perPage.value,
-      search: searchQuery.value
-    })
-  } catch (err) {
-    console.error('Failed to load Occupations:', err)
-  }
 }
 
 const openAddModal = () => {
@@ -90,40 +99,41 @@ const onFormSuccess = () => {
   showToast({
     type: 'success',
     title: 'Berhasil',
-    message: isEditing ? 'Data Pekerjaan berhasil diperbarui.' : 'Data Pekerjaan berhasil ditambahkan.'
+    message: isEditing ? 'Data pekerjaan berhasil diperbarui.' : 'Data pekerjaan berhasil ditambahkan.',
   })
 }
 
 const confirmDelete = (occupation) => {
   occupationToDelete.value = occupation
-  deleteError.value = null
   isDeleteModalOpen.value = true
 }
 
 const handleDelete = async () => {
-  if (!occupationToDelete.value) return
-  
+  if (submitting.value || !occupationToDelete.value) return
+
   try {
     await deleteOccupation(occupationToDelete.value.id)
     isDeleteModalOpen.value = false
-    loadData()
-    showToast({ type: 'success', title: 'Berhasil', message: 'Data Pekerjaan berhasil dihapus.' })
+    await loadData()
+    showToast({ type: 'success', title: 'Berhasil', message: 'Data pekerjaan berhasil diarsipkan.' })
   } catch (err) {
-    showToast({ 
-      type: 'error', 
-      title: 'Gagal Menghapus', 
-      message: err.response?.data?.message || 'Data Pekerjaan gagal dihapus.' 
+    showToast({
+      type: 'error',
+      title: 'Gagal Mengarsipkan',
+      message: err.response?.data?.message || 'Data pekerjaan gagal diarsipkan.',
     })
     isDeleteModalOpen.value = false
   }
 }
 
-let searchTimeout
-watch(searchQuery, () => {
-  clearTimeout(searchTimeout)
-  searchTimeout = setTimeout(() => {
-    handleSearch()
+watch(searchQuery, (value, _previous, onCleanup) => {
+  if (value.trim() === appliedSearch.value) return
+  const timeout = setTimeout(() => {
+    if (value.trim() !== appliedSearch.value) {
+      handleSearch()
+    }
   }, 300)
+  onCleanup(() => clearTimeout(timeout))
 })
 
 onMounted(() => {
@@ -131,13 +141,13 @@ onMounted(() => {
 })
 
 const getRowNumber = (index) => {
-  return (currentPage.value - 1) * perPage.value + index + 1;
-};
+  return (currentPage.value - 1) * perPage.value + index + 1
+}
 </script>
 
 <template>
   <div class="page-container">
-    <AppToast 
+    <AppToast
       :show="toast.show"
       :type="toast.type"
       :title="toast.title"
@@ -145,20 +155,20 @@ const getRowNumber = (index) => {
       @close="closeToast"
     />
 
-    <MasterDataPageHeader 
+    <MasterDataPageHeader
       title="Pekerjaan"
-      subtitle="Kelola data dasar tingkat Pekerjaan."
+      subtitle="Kelola data dasar jenis pekerjaan."
       :breadcrumbs="[
         { label: 'Dashboard', active: false },
         { label: 'Data Dasar', active: false },
-        { label: 'Pekerjaan', active: true }
+        { label: 'Pekerjaan', active: true },
       ]"
     >
       <template #actions>
         <button type="button" class="btn-primary" @click="openAddModal">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="12" y1="5" x2="12" y2="19"></line>
-            <line x1="5" y1="12" x2="19" y2="12"></line>
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
           </svg>
           Tambah Pekerjaan
         </button>
@@ -167,44 +177,52 @@ const getRowNumber = (index) => {
 
     <div class="page-content">
       <div class="filters-container">
-        <MasterDataSearchInput 
-          v-model="searchQuery" 
-          placeholder="Cari tingkat Pekerjaan..." 
+        <MasterDataSearchInput
+          v-model="searchQuery"
+          placeholder="Cari pekerjaan..."
         />
 
         <div class="filter-selects">
           <div class="filters-actions">
             <button type="button" class="btn-icon" @click="handleRefresh" title="Refresh Data" :disabled="loading">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" :class="{ 'spin': loading }">
-                <polyline points="23 4 23 10 17 10"></polyline>
-                <polyline points="1 20 1 14 7 14"></polyline>
-                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" :class="{ spin: loading }">
+                <polyline points="23 4 23 10 17 10" />
+                <polyline points="1 20 1 14 7 14" />
+                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
               </svg>
             </button>
           </div>
         </div>
       </div>
-      
-      <MasterDataErrorState 
-        v-if="error" 
-        :error="error" 
-        @retry="loadData" 
+
+      <MasterDataErrorState
+        v-if="error"
+        :error="error"
+        @retry="loadData"
       />
-      
+
       <template v-else>
-        <MasterDataEmptyState 
-          v-if="!loading && occupations.length === 0" 
-          :is-search="!!searchQuery"
+        <MasterDataEmptyState
+          v-if="!loading && occupations.length === 0"
+          :is-search="Boolean(appliedSearch)"
+          title="Belum ada pekerjaan"
+          message="Tambahkan pekerjaan pertama untuk mengisi daftar ini."
+          search-message="Tidak ada pekerjaan yang cocok dengan pencarian."
         >
-          <template #action v-if="!searchQuery">
-            <button class="btn-primary" @click="openAddModal">Tambah Pekerjaan</button>
+          <template #action>
+            <button v-if="appliedSearch" type="button" class="btn-outline" @click="resetSearch">
+              Atur Ulang Filter
+            </button>
+            <button v-else type="button" class="btn-primary" @click="openAddModal">
+              Tambah Pekerjaan
+            </button>
           </template>
         </MasterDataEmptyState>
-        
+
         <template v-else>
           <div class="table-wrapper">
             <div class="table-container">
-              <table class="data-table">
+              <table class="data-table" aria-label="Daftar pekerjaan" :aria-busy="loading">
                 <thead>
                   <tr>
                     <th class="col-no">No</th>
@@ -213,20 +231,14 @@ const getRowNumber = (index) => {
                   </tr>
                 </thead>
                 <tbody>
-                  <template v-if="loading">
-                    <tr v-for="i in 5" :key="`skeleton-${i}`" class="skeleton-row">
-                      <td><div class="skeleton-box skeleton-small"></div></td>
-                      <td><div class="skeleton-box skeleton-medium"></div></td>
-                      <td><div class="skeleton-box skeleton-circle"></div></td>
-                    </tr>
-                  </template>
+                  <MasterDataSkeletonRow v-if="loading" :columns="3" :rows="5" />
 
                   <template v-else>
                     <tr v-for="(item, index) in occupations" :key="item.id">
                       <td class="col-no text-muted">{{ getRowNumber(index) }}</td>
                       <td class="col-name font-medium text-navy">{{ item.name }}</td>
                       <td class="actions-cell">
-                        <MasterDataActionButtons 
+                        <MasterDataActionButtons
                           :show-toggle="false"
                           @edit="openEditModal(item)"
                           @delete="confirmDelete(item)"
@@ -238,10 +250,17 @@ const getRowNumber = (index) => {
               </table>
             </div>
           </div>
-          
-          <MasterDataPagination 
+
+          <MasterDataPagination
             v-if="meta"
-            :pagination="{ current_page: currentPage, last_page: meta.last_page || 1, per_page: perPage, total: meta.total || 0, from: meta.from, to: meta.to }"
+            :pagination="{
+              current_page: currentPage,
+              last_page: meta.last_page || 1,
+              per_page: perPage,
+              total: meta.total || 0,
+              from: meta.from,
+              to: meta.to,
+            }"
             :loading="loading"
             :item-count="occupations.length"
             @page-change="handlePageChange"
@@ -249,21 +268,22 @@ const getRowNumber = (index) => {
         </template>
       </template>
     </div>
-    
-    <OccupationFormModal 
+
+    <OccupationFormModal
       :is-open="isFormModalOpen"
       :occupation="selectedOccupation"
       @close="isFormModalOpen = false"
       @success="onFormSuccess"
     />
 
-    <MasterDataDeleteDialog 
+    <MasterDataDeleteDialog
       :is-open="isDeleteModalOpen"
-      title="Hapus Pekerjaan?"
+      title="Arsipkan Pekerjaan?"
       :item-name="occupationToDelete?.name || ''"
-      warning-message="Tindakan ini tidak dapat dibatalkan."
-      :is-submitting="loading"
-      @close="isDeleteModalOpen = false"
+      confirm-text="Ya, Arsipkan"
+      warning-message="Data yang diarsipkan akan disembunyikan dari daftar."
+      :is-submitting="submitting"
+      @close="!submitting && (isDeleteModalOpen = false)"
       @confirm="handleDelete"
     />
   </div>

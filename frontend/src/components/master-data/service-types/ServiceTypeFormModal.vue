@@ -1,6 +1,8 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useServiceTypes } from '@/composables/useServiceTypes'
+
+const MAX_NAME_LENGTH = 45
 
 const props = defineProps({
   isOpen: {
@@ -15,7 +17,8 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'success'])
 
-const { createServiceType, updateServiceType, loading } = useServiceTypes()
+const { createServiceType, updateServiceType, submitting, loading } = useServiceTypes()
+const isSubmitting = computed(() => Boolean(submitting?.value ?? loading?.value))
 
 const form = ref({
   name: ''
@@ -26,50 +29,65 @@ const submitError = ref(null)
 
 watch(() => props.isOpen, (newVal) => {
   if (newVal) {
-    if (props.serviceType) {
-      form.value = { 
-        name: props.serviceType.name
-      }
-    } else {
-      form.value = {
-        name: ''
-      }
+    form.value = {
+      name: props.serviceType?.name ?? ''
     }
     errors.value = {}
     submitError.value = null
   }
 })
 
+const clearFieldError = (field) => {
+  if (errors.value[field]) {
+    const next = { ...errors.value }
+    delete next[field]
+    errors.value = next
+  }
+}
+
+const handleClose = () => {
+  if (!isSubmitting.value) {
+    emit('close')
+  }
+}
+
 const validate = () => {
   const newErrors = {}
-  
-  if (!form.value.name?.trim()) {
+  const trimmedName = form.value.name?.trim() ?? ''
+
+  if (!trimmedName) {
     newErrors.name = 'Nama jenis layanan wajib diisi'
+  } else if (trimmedName.length > MAX_NAME_LENGTH) {
+    newErrors.name = `Nama jenis layanan maksimal ${MAX_NAME_LENGTH} karakter`
   }
-  
+
   errors.value = newErrors
   return Object.keys(newErrors).length === 0
 }
 
 const handleSubmit = async () => {
-  if (!validate()) return
-  
+  if (isSubmitting.value || !validate()) return
+
   submitError.value = null
-  
+
   try {
+    const payload = {
+      name: form.value.name.trim()
+    }
+
     if (props.serviceType) {
-      await updateServiceType(props.serviceType.id, {
-        name: form.value.name
-      })
+      await updateServiceType(props.serviceType.id, payload)
     } else {
-      await createServiceType({
-        name: form.value.name
-      })
+      await createServiceType(payload)
     }
     emit('success')
   } catch (err) {
-    if (err.response?.status === 422) {
-      errors.value = err.response.data.errors
+    const validationErrors = err.response?.data?.errors
+    if (err.response?.status === 422 && validationErrors) {
+      errors.value = validationErrors
+      if (!validationErrors.name) {
+        submitError.value = err.response?.data?.message || 'Periksa kembali isian formulir.'
+      }
     } else {
       submitError.value = err.response?.data?.message || 'Terjadi kesalahan sistem'
     }
@@ -79,13 +97,13 @@ const handleSubmit = async () => {
 
 <template>
   <Teleport to="body">
-    <div v-if="isOpen" class="modal-overlay" @click.self="emit('close')">
+    <div v-if="isOpen" class="modal-overlay" @click.self="handleClose" role="dialog" aria-modal="true">
       <div class="modal-content">
         <div class="modal-header">
           <h2 class="modal-title">
             {{ serviceType ? 'Edit Jenis Layanan' : 'Tambah Jenis Layanan' }}
           </h2>
-          <button class="btn-close" @click="emit('close')" aria-label="Close">
+          <button type="button" class="btn-close" @click="handleClose" :disabled="isSubmitting" aria-label="Close">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <line x1="18" y1="6" x2="6" y2="18"></line>
               <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -101,13 +119,16 @@ const handleSubmit = async () => {
 
             <div class="form-group">
               <label for="name">Nama Jenis Layanan <span class="text-danger">*</span></label>
-              <input autocomplete="off"
+              <input
+                autocomplete="off"
                 id="name"
                 v-model="form.name"
                 type="text"
+                maxlength="45"
                 class="form-input"
                 :class="{ 'has-error': errors.name }"
                 placeholder="Masukkan nama jenis layanan"
+                @input="clearFieldError('name')"
               />
               <span v-if="errors.name" class="error-text">
                 {{ Array.isArray(errors.name) ? errors.name[0] : errors.name }}
@@ -116,12 +137,12 @@ const handleSubmit = async () => {
           </div>
 
           <div class="modal-footer">
-            <button type="button" class="btn-cancel" @click="emit('close')" :disabled="loading">
+            <button type="button" class="btn-cancel" @click="handleClose" :disabled="isSubmitting">
               Batal
             </button>
-            <button type="submit" class="btn-submit" :disabled="loading">
-              <span v-if="loading" class="spinner"></span>
-              {{ loading ? 'Menyimpan...' : (serviceType ? 'Simpan Perubahan' : 'Simpan') }}
+            <button type="submit" class="btn-submit" :disabled="isSubmitting">
+              <span v-if="isSubmitting" class="spinner"></span>
+              {{ isSubmitting ? 'Menyimpan...' : (serviceType ? 'Simpan Perubahan' : 'Simpan') }}
             </button>
           </div>
         </form>
