@@ -98,6 +98,13 @@ it('mengatur izin CRUD Pegawai dan seluruh rangkaian lookup untuk pemilik maupun
     $this->getJson(route('v1.master-data.employees.index'))->assertForbidden();
     $this->postJson(route('v1.master-data.employees.store'), [])->assertForbidden();
     $this->getJson(route('v1.lookups.employees'))->assertForbidden();
+
+    // Pemegang izin Mapping Tindakan User (masterdata/tindakan_user/) boleh membaca /lookups/employees, tetapi 403 pada CRUD Pegawai & lookup jabatan
+    Auth::signIn(User::factory()->create(), menus: ['masterdata/tindakan_user/']);
+    $this->getJson(route('v1.lookups.employees'))->assertOk()->assertJsonCount(1, 'data');
+    $this->getJson(route('v1.master-data.employees.index'))->assertForbidden();
+    $this->postJson(route('v1.master-data.employees.store'), ['name' => 'Baru'])->assertForbidden();
+    $this->getJson(route('v1.lookups.positions'))->assertForbidden();
 });
 
 it('menambah, membaca detail, memperbarui multipart atau parsial, unggah tanda tangan, toggle status, dan menjaga baris SIMRS lama', function () {
@@ -443,6 +450,66 @@ it('menolak arsip pegawai yang masih dipakai, menjaga jumlah query konstan, dan 
 
     $this->deleteJson(route('v1.master-data.employees.destroy', $sharedEmp))->assertNoContent();
     expect(MasterPersonIndex::query()->find($sharedMpi->id))->not->toBeNull();
+
+    // Sebaliknya, arsip Dokter tidak boleh menghilangkan MPI bersama pegawai nonaktif yang belum diarsipkan
+    $inactiveSharedMpi = MasterPersonIndex::create([
+        'no_ktp' => '3320010101860201',
+        'nama' => 'dr. Pegawai Nonaktif Bersama',
+        'no_hp' => '08123',
+        'jenis_person' => 'dokter',
+        'status' => ActiveFlag::Active,
+    ]);
+    $sharedDoctor = Doctor::create(['id_mpi' => $inactiveSharedMpi->id, 'id_spesialisasi' => $spec->id, 'status' => ActiveFlag::Active]);
+    $inactiveSharedEmp = Employee::create([
+        'id_mpi' => $inactiveSharedMpi->id,
+        'nip' => 'NIP-INACT-SH',
+        'id_jabatan' => $this->posNurse->id,
+        'status' => ActiveFlag::Inactive,
+        'deleted_at' => DeletedMarker::ZERO,
+    ]);
+
+    Auth::signIn($this->staff, menus: [Doctor::MENU_LINK, Employee::MENU_LINK]);
+    $this->deleteJson(route('v1.master-data.doctors.destroy', $sharedDoctor))->assertNoContent();
+    expect(MasterPersonIndex::query()->find($inactiveSharedMpi->id))->not->toBeNull();
+    $this->getJson(route('v1.master-data.employees.show', $inactiveSharedEmp))
+        ->assertOk()
+        ->assertJsonPath('data.name', 'dr. Pegawai Nonaktif Bersama');
+});
+
+it('tetap mempertahankan pegawai SIMRS lama ketika dinonaktifkan dan diaktifkan kembali lewat endpoint PATCH update', function () {
+    Auth::signIn($this->staff, menus: [Employee::MENU_LINK]);
+
+    $legacyMpiId = DB::table('master_person_index')->insertGetId([
+        'no_ktp' => '3320010101860301',
+        'nama' => 'Pegawai Lama Patch Status',
+        'no_hp' => '08111',
+        'jenis_person' => 'karyawan',
+        'status' => '1',
+        'deleted_at' => DeletedMarker::ZERO,
+    ]);
+    $legacyEmpId = DB::table('ref_pegawai')->insertGetId([
+        'id_mpi' => $legacyMpiId,
+        'nip' => 'NIP-PATCH-LAMA',
+        'id_jabatan' => $this->posNurse->id,
+        'status' => '1',
+        'created_at' => '2021-01-01 08:00:00',
+        'updated_at' => '2021-01-01 08:00:00',
+        'deleted_at' => '2021-01-01 08:00:00',
+        'id_user' => $this->staff->id,
+    ]);
+
+    $this->patchJson(route('v1.master-data.employees.update', $legacyEmpId), ['is_active' => false])
+        ->assertOk()
+        ->assertJsonPath('data.is_active', false);
+
+    $this->getJson(route('v1.master-data.employees.show', $legacyEmpId))
+        ->assertOk()
+        ->assertJsonPath('data.name', 'Pegawai Lama Patch Status')
+        ->assertJsonPath('data.is_active', false);
+
+    $this->patchJson(route('v1.master-data.employees.update', $legacyEmpId), ['is_active' => true])
+        ->assertOk()
+        ->assertJsonPath('data.is_active', true);
 });
 
 it('membatasi hasil lookup jabatan dan pegawai per halaman serta menyertakan ids nonaktif saat diminta', function () {

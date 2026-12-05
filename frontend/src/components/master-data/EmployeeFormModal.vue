@@ -24,6 +24,7 @@ const { createEmployee, updateEmployee } = useEmployees();
 const isEditing = ref(false);
 const isSubmitting = ref(false);
 const isLoadingData = ref(false);
+const loadError = ref(false);
 const isHydrating = ref(false);
 const errors = ref({});
 const submitError = ref(null);
@@ -238,8 +239,19 @@ watch(
 
     errors.value = {};
     submitError.value = null;
+    loadError.value = false;
+    isEditing.value = Boolean(employee);
     isLoadingData.value = true;
     isHydrating.value = true;
+
+    Object.assign(form, { ...defaultForm });
+    existingSignatureUrl.value = null;
+    previewImage.value = null;
+    form.signature = null;
+    form.remove_signature = false;
+    if (fileInput.value) {
+      fileInput.value.value = '';
+    }
 
     regencyState.reset();
     districtState.reset();
@@ -266,7 +278,10 @@ watch(
         const detail = await employeeService.getEmployee(employee.id);
         if (requestId !== latestModalRequest || !props.isOpen) return;
 
-        const data = detail.data || detail;
+        const data = detail?.data || detail;
+        if (!data?.id) {
+          throw new Error('Detail pegawai tidak valid');
+        }
 
         Object.assign(form, {
           national_id: data.national_id || '',
@@ -331,6 +346,12 @@ watch(
     } catch (err) {
       if (requestId === latestModalRequest) {
         console.error('Failed to load employee details', err);
+        if (employee) {
+          Object.assign(form, { ...defaultForm });
+          existingSignatureUrl.value = null;
+          previewImage.value = null;
+          loadError.value = true;
+        }
         submitError.value = 'Gagal memuat detail pegawai.';
       }
     } finally {
@@ -441,7 +462,7 @@ const toNullableString = (val) => {
 };
 
 const handleSubmit = async () => {
-  if (isSubmitting.value) return;
+  if (isSubmitting.value || isLoadingData.value || loadError.value) return;
 
   errors.value = {};
   submitError.value = '';
@@ -491,6 +512,7 @@ const handleSubmit = async () => {
     :is-open="isOpen"
     :title="isEditing ? 'Edit Pegawai' : 'Tambah Pegawai'"
     :is-submitting="isSubmitting || isLoadingData"
+    :is-submit-disabled="isLoadingData || loadError"
     :submit-text="isEditing ? 'Simpan Perubahan' : 'Simpan'"
     size="xl"
     @close="emit('close')"
@@ -503,6 +525,12 @@ const handleSubmit = async () => {
         <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
       </svg>
       <p>Memuat data Pegawai...</p>
+    </div>
+
+    <div v-else-if="loadError" class="form-content">
+      <div class="alert alert-danger" style="background: #fef2f2; border: 1px solid #f87171; color: #991b1b; padding: 1rem; border-radius: 8px;">
+        {{ submitError || 'Gagal memuat detail pegawai.' }}
+      </div>
     </div>
 
     <div v-else class="form-content">

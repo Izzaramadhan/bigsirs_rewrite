@@ -357,4 +357,41 @@ describe('EmployeeFormModal.vue', () => {
     expect(wrapper.vm.fieldError('code')).toBe('NIP pegawai sudah digunakan.');
     expect(wrapper.vm.fieldError('national_id')).toBe('Nomor KTP (NIK) sudah terdaftar pada data person lain.');
   });
+
+  it('14. Mengosongkan form sebelumnya dan mengunci tombol Simpan ketika gagal memuat detail pegawai saat edit', async () => {
+    employeeService.getEmployee
+      .mockResolvedValueOnce({
+        data: {
+          id: 1,
+          national_id: '3320010101850001',
+          code: 'NIP-A',
+          name: 'Pegawai A',
+          address: 'Jl. Lama A'
+        }
+      })
+      .mockRejectedValueOnce(new Error('Network error'));
+
+    const wrapper = createWrapper({ isOpen: true, employee: { id: 1 } });
+    await flushPromises();
+    expect(wrapper.vm.form.name).toBe('Pegawai A');
+    expect(wrapper.vm.form.address).toBe('Jl. Lama A');
+
+    await wrapper.setProps({ isOpen: false });
+    await flushPromises();
+
+    await wrapper.setProps({ isOpen: true, employee: { id: 2 } });
+    await flushPromises();
+
+    expect(wrapper.vm.form.name).toBe('');
+    expect(wrapper.vm.form.address).toBe('');
+    expect(document.body.textContent).toContain('Gagal memuat detail pegawai.');
+
+    const submitButton = document.body.querySelector('button[type="submit"]');
+    expect(submitButton).not.toBeNull();
+    expect(submitButton.disabled).toBe(true);
+
+    await wrapper.vm.handleSubmit();
+    await flushPromises();
+    expect(employeeService.updateEmployee).not.toHaveBeenCalled();
+  });
 });

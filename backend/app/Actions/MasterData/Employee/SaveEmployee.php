@@ -93,6 +93,8 @@ final class SaveEmployee
                     $employeeColumns['ttd'] = null;
                 }
 
+                $employeeColumns['deleted_at'] = DeletedMarker::ZERO;
+
                 $locked->fill($employeeColumns)->save();
 
                 return $locked;

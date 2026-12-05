@@ -196,7 +196,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
         });
 
         Route::get('lookups/employees', EmployeeOptionsController::class)->name('lookups.employees')
-            ->middleware('menu:'.Employee::MENU_LINK);
+            ->middleware('menu:'.implode(',', [Employee::MENU_LINK, 'masterdata/tindakan_user/']));
 
         Route::get('lookups/positions', PositionOptionsController::class)->name('lookups.positions')
             ->middleware('menu:'.implode(',', [Employee::MENU_LINK, Position::MENU_LINK]));

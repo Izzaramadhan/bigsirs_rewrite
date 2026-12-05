@@ -6,6 +6,7 @@ use App\Enums\ActiveFlag;
 use App\Enums\DeletedMarker;
 use App\Exceptions\BusinessRuleException;
 use App\Models\MasterData\Doctor;
+use App\Models\MasterData\Employee;
 use App\Models\MasterData\MasterPersonIndex;
 use App\Models\Scopes\NotDeletedScope;
 use Illuminate\Support\Facades\DB;
@@ -45,15 +46,17 @@ final class DeleteDoctor
             return false;
         }
 
-        foreach (['ref_pasien', 'ref_pegawai', 'trx_bukti_daftar'] as $table) {
+        if (Schema::hasTable('ref_pegawai') && Employee::query()->where('id_mpi', $mpiId)->lockForUpdate()->first(['id']) !== null) {
+            return false;
+        }
+
+        foreach (['ref_pasien', 'trx_bukti_daftar'] as $table) {
             if (! Schema::hasTable($table)) {
                 continue;
             }
 
             $query = DB::table($table)->where('id_mpi', $mpiId);
-            if ($table === 'ref_pegawai') {
-                $query->where('status', ActiveFlag::Active->value);
-            } elseif (Schema::hasColumn($table, 'deleted_at')) {
+            if (Schema::hasColumn($table, 'deleted_at')) {
                 NotDeletedScope::constrain($query, 'deleted_at', DeletedMarker::ZeroDate);
             }
 
