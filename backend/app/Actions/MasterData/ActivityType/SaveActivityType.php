@@ -8,7 +8,7 @@ use Illuminate\Validation\ValidationException;
 
 final class SaveActivityType
 {
-    /** @param array{nama: string, parent_id?: ?int, tipe?: ?string, status?: bool} $columns */
+    /** @param array{nama?: string, parent_id?: ?int, tipe?: ?string, status?: bool} $columns */
     public function handle(array $columns, ?ActivityType $activityType = null): ActivityType
     {
         return DB::transaction(function () use ($columns, $activityType): ActivityType {
@@ -34,18 +34,21 @@ final class SaveActivityType
                 }
             }
 
-            $duplicate = ActivityType::query()->whereRaw('LOWER(nama) = LOWER(?)', [$columns['nama']]);
-            if ($parentId === null) {
-                $duplicate->whereNull('parent_id');
-            } else {
-                $duplicate->where('parent_id', $parentId);
-            }
-            if ($locked !== null) {
-                $duplicate->whereKeyNot($locked->id);
-            }
+            if (array_key_exists('nama', $columns) || array_key_exists('parent_id', $columns)) {
+                $nameToCheck = $columns['nama'] ?? $locked->nama ?? '';
+                $duplicate = ActivityType::query()->whereRaw('LOWER(nama) = LOWER(?)', [$nameToCheck]);
+                if ($parentId === null) {
+                    $duplicate->whereNull('parent_id');
+                } else {
+                    $duplicate->where('parent_id', $parentId);
+                }
+                if ($locked !== null) {
+                    $duplicate->whereKeyNot($locked->id);
+                }
 
-            if ($duplicate->lockForUpdate()->first(['id']) !== null) {
-                throw ValidationException::withMessages(['name' => 'Nama jenis kegiatan sudah digunakan pada induk yang sama.']);
+                if ($duplicate->lockForUpdate()->first(['id']) !== null) {
+                    throw ValidationException::withMessages(['name' => 'Nama jenis kegiatan sudah digunakan pada induk yang sama.']);
+                }
             }
 
             $record = $locked ?? new ActivityType(['status' => true]);

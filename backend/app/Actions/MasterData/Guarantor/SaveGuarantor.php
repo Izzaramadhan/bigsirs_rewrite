@@ -10,9 +10,9 @@ final class SaveGuarantor
 {
     /**
      * @param array{
-     *     jenis_asuransi: string,
-     *     pemerintah: bool,
-     *     id_inacbg: string,
+     *     jenis_asuransi?: string,
+     *     pemerintah?: bool,
+     *     id_inacbg?: string,
      *     kode?: ?string,
      *     type?: ?string,
      *     status?: int
@@ -36,9 +36,9 @@ final class SaveGuarantor
 
     /**
      * @param array{
-     *     jenis_asuransi: string,
-     *     pemerintah: bool,
-     *     id_inacbg: string,
+     *     jenis_asuransi?: string,
+     *     pemerintah?: bool,
+     *     id_inacbg?: string,
      *     kode?: ?string,
      *     type?: ?string,
      *     status?: int
@@ -53,8 +53,9 @@ final class SaveGuarantor
 
         $errors = [];
 
-        if ((clone $query)->whereRaw('LOWER(jenis_asuransi) = LOWER(?)', [$columns['jenis_asuransi']])
-            ->lockForUpdate()->first(['id']) !== null) {
+        if (array_key_exists('jenis_asuransi', $columns)
+            && (clone $query)->whereRaw('LOWER(jenis_asuransi) = LOWER(?)', [$columns['jenis_asuransi']])
+                ->lockForUpdate()->first(['id']) !== null) {
             $errors['name'] = 'Nama jenis asuransi sudah digunakan.';
         }
 

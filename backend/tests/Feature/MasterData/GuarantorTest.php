@@ -231,3 +231,40 @@ it('menolak arsip jika jenis asuransi masih dipakai pada ref_pasien atau trx_adm
     $this->deleteJson(route('v1.master-data.guarantors.destroy', $guarantor))->assertNoContent();
     $this->assertDatabaseHas('ref_jenis_asuransi', ['id' => $guarantor->id, 'status' => 0]);
 });
+
+it('preserves existing inacbg_id when omitted on patch and clears it when explicitly blanked', function (): void {
+    Auth::signIn($this->staff, menus: [Guarantor::MENU_LINK]);
+
+    $createResponse = $this->postJson(route('v1.master-data.guarantors.store'), [
+        'name' => 'Asuransi Uji Patch',
+        'is_government' => true,
+        'inacbg_id' => '03',
+    ])->assertCreated()
+        ->assertJsonPath('data.inacbg_id', '03');
+
+    $guarantorId = $createResponse->json('data.id');
+
+    $this->patchJson(route('v1.master-data.guarantors.update', $guarantorId), [
+        'name' => 'Asuransi Uji Patch Diubah',
+    ])->assertOk()
+        ->assertJsonPath('data.name', 'Asuransi Uji Patch Diubah')
+        ->assertJsonPath('data.is_government', true)
+        ->assertJsonPath('data.inacbg_id', '03');
+
+    $this->assertDatabaseHas('ref_jenis_asuransi', [
+        'id' => $guarantorId,
+        'jenis_asuransi' => 'Asuransi Uji Patch Diubah',
+        'pemerintah' => 1,
+        'id_inacbg' => '03',
+    ]);
+
+    $this->patchJson(route('v1.master-data.guarantors.update', $guarantorId), [
+        'inacbg_id' => null,
+    ])->assertOk()
+        ->assertJsonPath('data.inacbg_id', null);
+
+    $this->assertDatabaseHas('ref_jenis_asuransi', [
+        'id' => $guarantorId,
+        'id_inacbg' => '',
+    ]);
+});

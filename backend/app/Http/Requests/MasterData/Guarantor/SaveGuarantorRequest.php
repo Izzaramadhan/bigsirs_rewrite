@@ -3,6 +3,7 @@
 namespace App\Http\Requests\MasterData\Guarantor;
 
 use App\Enums\GuarantorType;
+use App\Models\MasterData\Guarantor;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -12,9 +13,11 @@ final class SaveGuarantorRequest extends FormRequest
     /** @return array<string, array<int, mixed>> */
     public function rules(): array
     {
+        $required = $this->isMethod('patch') ? ['sometimes', 'required'] : ['required'];
+
         return [
-            'name' => ['bail', 'required', 'string', 'max:50', $this->latin1()],
-            'is_government' => ['required', 'boolean'],
+            'name' => ['bail', ...$required, 'string', 'max:50', $this->latin1()],
+            'is_government' => [...$required, 'boolean'],
             'inacbg_id' => ['bail', 'nullable', 'string', 'max:10', $this->latin1()],
             'code' => ['bail', 'nullable', 'string', 'max:50', $this->latin1()],
             'type' => ['nullable', Rule::enum(GuarantorType::class)],
@@ -36,9 +39,9 @@ final class SaveGuarantorRequest extends FormRequest
 
     /**
      * @return array{
-     *     jenis_asuransi: string,
-     *     pemerintah: bool,
-     *     id_inacbg: string,
+     *     jenis_asuransi?: string,
+     *     pemerintah?: bool,
+     *     id_inacbg?: string,
      *     kode?: ?string,
      *     type?: ?string,
      *     status?: int
@@ -47,12 +50,22 @@ final class SaveGuarantorRequest extends FormRequest
     public function toColumns(): array
     {
         $validated = $this->validated();
+        $guarantor = $this->route('guarantor');
+        $columns = [];
 
-        $columns = [
-            'jenis_asuransi' => trim((string) $validated['name']),
-            'pemerintah' => $this->boolean('is_government'),
-            'id_inacbg' => trim((string) ($validated['inacbg_id'] ?? '')),
-        ];
+        if (array_key_exists('name', $validated)) {
+            $columns['jenis_asuransi'] = trim((string) $validated['name']);
+        }
+
+        if (array_key_exists('is_government', $validated)) {
+            $columns['pemerintah'] = $this->boolean('is_government');
+        }
+
+        if (array_key_exists('inacbg_id', $validated)) {
+            $columns['id_inacbg'] = trim((string) ($validated['inacbg_id'] ?? ''));
+        } elseif (! $guarantor instanceof Guarantor) {
+            $columns['id_inacbg'] = '';
+        }
 
         if (array_key_exists('code', $validated)) {
             $code = trim((string) ($validated['code'] ?? ''));

@@ -249,3 +249,63 @@ it('menolak arsip jika masih memiliki sub-kegiatan, ref_grup_rad, atau trx_jenis
     $this->deleteJson(route('v1.master-data.activity-types.destroy', $leaf))->assertNoContent();
     $this->deleteJson(route('v1.master-data.activity-types.destroy', $parent))->assertNoContent();
 });
+
+it('creates a root activity type without sending parent_id', function (): void {
+    Auth::signIn($this->staff, menus: [ActivityType::MENU_LINK]);
+
+    $response = $this->postJson(route('v1.master-data.activity-types.store'), [
+        'name' => 'Kegiatan Tanpa Field Induk',
+    ])->assertCreated()
+        ->assertJsonPath('data.name', 'Kegiatan Tanpa Field Induk')
+        ->assertJsonPath('data.parent_id', null);
+
+    $this->assertDatabaseHas('ref_jenis_kegiatan', [
+        'id' => $response->json('data.id'),
+        'nama' => 'Kegiatan Tanpa Field Induk',
+        'parent_id' => null,
+    ]);
+});
+
+it('allows editing a child activity type when its existing parent is inactive but blocks switching to another inactive parent', function (): void {
+    Auth::signIn($this->staff, menus: [ActivityType::MENU_LINK]);
+
+    $parentId = $this->postJson(route('v1.master-data.activity-types.store'), [
+        'name' => 'Induk Asli',
+    ])->assertCreated()->json('data.id');
+
+    $otherInactiveParentId = $this->postJson(route('v1.master-data.activity-types.store'), [
+        'name' => 'Induk Nonaktif Lain',
+    ])->assertCreated()->json('data.id');
+
+    $childId = $this->postJson(route('v1.master-data.activity-types.store'), [
+        'name' => 'Anak Awal',
+        'parent_id' => $parentId,
+    ])->assertCreated()->json('data.id');
+
+    $this->patchJson(route('v1.master-data.activity-types.status', $parentId), [
+        'is_active' => false,
+    ])->assertOk();
+
+    $this->patchJson(route('v1.master-data.activity-types.status', $otherInactiveParentId), [
+        'is_active' => false,
+    ])->assertOk();
+
+    $this->putJson(route('v1.master-data.activity-types.update', $childId), [
+        'name' => 'Anak Diubah PUT',
+        'parent_id' => $parentId,
+    ])->assertOk()
+        ->assertJsonPath('data.name', 'Anak Diubah PUT')
+        ->assertJsonPath('data.parent_id', $parentId);
+
+    $this->patchJson(route('v1.master-data.activity-types.update', $childId), [
+        'name' => 'Anak Diubah PATCH',
+    ])->assertOk()
+        ->assertJsonPath('data.name', 'Anak Diubah PATCH')
+        ->assertJsonPath('data.parent_id', $parentId);
+
+    $this->patchJson(route('v1.master-data.activity-types.update', $childId), [
+        'name' => 'Pindah Induk Nonaktif',
+        'parent_id' => $otherInactiveParentId,
+    ])->assertUnprocessable()
+        ->assertJsonValidationErrors(['parent_id']);
+});
