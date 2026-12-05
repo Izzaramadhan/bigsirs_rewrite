@@ -3,6 +3,7 @@
 namespace App\Http\Requests\MasterData\DoctorSchedule;
 
 use App\Http\Requests\ListRequest;
+use App\Models\MasterData\DoctorSchedule;
 use Illuminate\Database\Eloquent\Builder;
 
 final class ListDoctorSchedulesRequest extends ListRequest
@@ -48,7 +49,19 @@ final class ListDoctorSchedulesRequest extends ListRequest
             'doctor_id' => 'trx_jadwal_dokter.id_dokter',
             'polyclinic_id' => 'trx_jadwal_dokter.id_poliklinik',
             'day_of_week' => static function (Builder $query, mixed $day): void {
-                $query->where('trx_jadwal_dokter.index_hari', (int) $day);
+                $dayIndex = (int) $day;
+                $dayName = DoctorSchedule::DAY_NAMES[$dayIndex] ?? null;
+
+                $query->where(static function (Builder $nested) use ($dayIndex, $dayName): void {
+                    $nested->where('trx_jadwal_dokter.index_hari', $dayIndex);
+
+                    if ($dayName !== null) {
+                        $nested->orWhere(static function (Builder $legacy) use ($dayName): void {
+                            $legacy->whereNull('trx_jadwal_dokter.index_hari')
+                                ->where('trx_jadwal_dokter.hari_praktik', $dayName);
+                        });
+                    }
+                });
             },
             'is_holiday' => static function (Builder $query, mixed $holiday): void {
                 $query->where('trx_jadwal_dokter.libur', $holiday ? 1 : 0);

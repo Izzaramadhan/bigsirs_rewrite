@@ -442,3 +442,202 @@ it('membatasi hasil lookup spesialisasi, kelurahan, dan dokter per halaman serta
         ->assertOk()
         ->assertJsonCount(2, 'data');
 });
+
+it('menolak duplikasi NIK dan SIP pada dokter aktif serta mengizinkan pemakaian ulang setelah arsip', function () {
+    Auth::signIn($this->staff, menus: [Doctor::MENU_LINK]);
+
+    $first = $this->postJson(route('v1.master-data.doctors.store'), [
+        'person' => [
+            'national_id' => '3320010101850099',
+            'name' => 'dr. Pertama',
+            'gender' => 'L',
+        ],
+        'professional' => [
+            'specialization_id' => $this->specChild->id,
+            'sip_number' => 'SIP/999/01',
+        ],
+    ])->assertCreated();
+
+    $firstId = $first->json('data.id');
+
+    $this->postJson(route('v1.master-data.doctors.store'), [
+        'person' => [
+            'national_id' => '3320010101850099',
+            'name' => 'dr. Kedua',
+            'gender' => 'P',
+        ],
+        'professional' => [
+            'specialization_id' => $this->specInternal->id,
+            'sip_number' => 'SIP/999/02',
+        ],
+    ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['person.national_id']);
+
+    $this->postJson(route('v1.master-data.doctors.store'), [
+        'person' => [
+            'national_id' => '3320010101850098',
+            'name' => 'dr. Ketiga',
+            'gender' => 'P',
+        ],
+        'professional' => [
+            'specialization_id' => $this->specInternal->id,
+            'sip_number' => 'SIP/999/01',
+        ],
+    ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['professional.sip_number']);
+
+    $this->patchJson(route('v1.master-data.doctors.update', $firstId), [
+        'person' => [
+            'national_id' => '3320010101850099',
+            'name' => 'dr. Pertama Revisi',
+        ],
+        'professional' => [
+            'sip_number' => 'SIP/999/01',
+        ],
+    ])->assertOk()->assertJsonPath('data.name', 'dr. Pertama Revisi');
+
+    $this->deleteJson(route('v1.master-data.doctors.destroy', $firstId))->assertNoContent();
+
+    $this->postJson(route('v1.master-data.doctors.store'), [
+        'person' => [
+            'national_id' => '3320010101850099',
+            'name' => 'dr. Pengganti',
+            'gender' => 'P',
+        ],
+        'professional' => [
+            'specialization_id' => $this->specInternal->id,
+            'sip_number' => 'SIP/999/01',
+        ],
+    ])->assertCreated();
+});
+
+it('menggagalkan unggah tanda tangan tanpa menghapus file lama saat penyimpanan mengembalikan false', function () {
+    Storage::fake('public');
+    Auth::signIn($this->staff, menus: [Doctor::MENU_LINK]);
+
+    $pngBytes = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+
+    $create = $this->post(route('v1.master-data.doctors.store'), [
+        'person' => [
+            'national_id' => '3320010101850077',
+            'name' => 'dr. TTD Aman',
+            'gender' => 'L',
+        ],
+        'professional' => [
+            'specialization_id' => $this->specChild->id,
+        ],
+        'signature' => UploadedFile::fake()->createWithContent('ttd-awal.png', $pngBytes),
+    ], ['Accept' => 'application/json'])->assertCreated();
+
+    $doctorId = $create->json('data.id');
+    $originalSignature = Doctor::query()->findOrFail($doctorId)->ttd;
+    expect($originalSignature)->not->toBeNull();
+
+    $diskMock = Mockery::mock();
+    $diskMock->shouldReceive('putFile')->once()->andReturn(false);
+    $diskMock->shouldReceive('delete')->never();
+    Storage::shouldReceive('disk')->with('public')->andReturn($diskMock);
+
+    $this->post(route('v1.master-data.doctors.update', $doctorId), [
+        '_method' => 'PATCH',
+        'signature' => UploadedFile::fake()->createWithContent('ttd-gagal.png', $pngBytes),
+    ], ['Accept' => 'application/json'])->assertStatus(500);
+
+    expect(Doctor::query()->findOrFail($doctorId)->ttd)->toBe($originalSignature);
+});
+
+it('menolak PATCH alamat parsial yang tidak konsisten dan input array wilayah tanpa 500', function () {
+    Auth::signIn($this->staff, menus: [Doctor::MENU_LINK]);
+
+    Regency::create([
+        'id' => '0102',
+        'id_provinsi' => '01',
+        'nama' => 'Kota Semarang',
+        'kode_kabupaten' => '3374',
+        'status' => 1,
+    ]);
+
+    $create = $this->postJson(route('v1.master-data.doctors.store'), [
+        'person' => [
+            'national_id' => '3320010101850066',
+            'name' => 'dr. Alamat Konsisten',
+            'gender' => 'P',
+            'province_id' => '01',
+            'regency_id' => '0101',
+            'district_id' => '0101001',
+            'village_id' => $this->villageA->id,
+        ],
+        'professional' => [
+            'specialization_id' => $this->specChild->id,
+        ],
+    ])->assertCreated();
+
+    $doctorId = $create->json('data.id');
+
+    $this->patchJson(route('v1.master-data.doctors.update', $doctorId), [
+        'person' => [
+            'regency_id' => '0102',
+        ],
+    ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['person.district_id']);
+
+    $this->patchJson(route('v1.master-data.doctors.update', $doctorId), [
+        'person' => [
+            'regency_id' => '0102',
+            'district_id' => null,
+            'village_id' => null,
+        ],
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.person.regency_id', '0102')
+        ->assertJsonPath('data.person.district_id', null);
+
+    $this->patchJson(route('v1.master-data.doctors.update', $doctorId), [
+        'person' => [
+            'province_id' => ['01'],
+            'education_id' => ['1'],
+        ],
+    ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['person.province_id', 'person.education_id']);
+});
+
+it('menolak arsip dokter jika masih direferensikan di formulir_transfer_pasien', function () {
+    Auth::signIn($this->staff, menus: [Doctor::MENU_LINK]);
+
+    $mpi = MasterPersonIndex::create([
+        'no_ktp' => '3320010101850055',
+        'nama' => 'dr. Transfer',
+        'gender' => 'L',
+        'no_hp' => '081234',
+        'jenis_person' => 'dokter',
+        'status' => ActiveFlag::Active,
+    ]);
+    $doctor = Doctor::create([
+        'id_mpi' => $mpi->id,
+        'id_spesialisasi' => $this->specChild->id,
+        'status' => ActiveFlag::Active,
+    ]);
+
+    if (! Schema::hasTable('formulir_transfer_pasien')) {
+        Schema::create('formulir_transfer_pasien', function (Blueprint $table) {
+            $table->increments('id');
+            $table->integer('id_dokter')->nullable();
+        });
+    }
+
+    $transferId = DB::table('formulir_transfer_pasien')->insertGetId([
+        'id_dokter' => $doctor->id,
+    ]);
+
+    $this->deleteJson(route('v1.master-data.doctors.destroy', $doctor))
+        ->assertUnprocessable();
+
+    DB::table('formulir_transfer_pasien')->where('id', $transferId)->delete();
+
+    $this->deleteJson(route('v1.master-data.doctors.destroy', $doctor))
+        ->assertNoContent();
+});

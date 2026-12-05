@@ -8,6 +8,7 @@ use App\Models\MasterData\MasterPersonIndex;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use RuntimeException;
 use Throwable;
 
 final class SaveDoctor
@@ -25,9 +26,15 @@ final class SaveDoctor
         ?UploadedFile $signature = null,
         bool $removeSignature = false,
     ): Doctor {
-        $storedPath = $signature !== null
-            ? Storage::disk('public')->putFile(self::SIGNATURE_DIRECTORY, $signature)
-            : null;
+        $storedPath = null;
+        if ($signature !== null) {
+            $uploaded = Storage::disk('public')->putFile(self::SIGNATURE_DIRECTORY, $signature);
+            if ($uploaded === false || $uploaded === '') {
+                throw new RuntimeException('Gagal menyimpan file tanda tangan dokter.');
+            }
+
+            $storedPath = $uploaded;
+        }
         $previousSignature = null;
 
         try {

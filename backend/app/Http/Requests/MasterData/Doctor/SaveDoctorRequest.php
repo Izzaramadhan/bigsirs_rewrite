@@ -82,7 +82,10 @@ final class SaveDoctorRequest extends FormRequest
 
         return [
             'person' => $requiredGroup,
-            'person.national_id' => ['bail', ...$required, 'string', 'regex:/^\d{1,18}$/'],
+            'person.national_id' => [
+                'bail', ...$required, 'string', 'regex:/^\d{1,18}$/',
+                SimrsRule::unique(MasterPersonIndex::class, 'no_ktp')->ignore($person),
+            ],
             'person.name' => ['bail', ...$required, 'string', 'max:50', $this->latin1()],
             'person.birth_place' => ['bail', 'nullable', 'string', 'max:50', $this->latin1()],
             'person.birth_date' => ['nullable', 'date_format:Y-m-d'],
@@ -107,7 +110,10 @@ final class SaveDoctorRequest extends FormRequest
             'professional' => $requiredGroup,
             'professional.specialization_id' => $this->specializationRules($doctor),
             'professional.str_number' => ['bail', 'nullable', 'string', 'max:25', $this->latin1()],
-            'professional.sip_number' => ['bail', 'nullable', 'string', 'max:255', $this->latin1()],
+            'professional.sip_number' => [
+                'bail', 'nullable', 'string', 'max:255', $this->latin1(),
+                SimrsRule::unique(Doctor::class, 'sip')->ignore($doctor),
+            ],
             'professional.sip_valid_until' => ['nullable', 'date_format:Y-m-d'],
             'professional.bpjs_dpjp_code' => ['bail', 'nullable', 'string', 'max:255', $this->latin1()],
             'professional.ihs_number' => ['bail', 'nullable', 'string', 'max:255', $this->latin1()],
@@ -124,6 +130,7 @@ final class SaveDoctorRequest extends FormRequest
     {
         return [
             function (Validator $validator): void {
+                $errors = $validator->errors();
                 $person = $this->currentDoctor()?->person;
                 $provinceId = $this->effectivePersonValue('province_id', $person?->id_provinsi);
                 $regencyId = $this->effectivePersonValue('regency_id', $person?->id_kabupaten);
@@ -131,15 +138,33 @@ final class SaveDoctorRequest extends FormRequest
                 $villageId = $this->effectivePersonValue('village_id', $person?->id_kelurahan);
 
                 if ($regencyId !== null && $provinceId === null) {
-                    $validator->errors()->add('person.province_id', 'Provinsi wajib dipilih sebelum memilih kabupaten/kota.');
+                    $errors->add('person.province_id', 'Provinsi wajib dipilih sebelum memilih kabupaten/kota.');
+                } elseif (
+                    $regencyId !== null
+                    && ! $errors->hasAny(['person.province_id', 'person.regency_id'])
+                    && ! Regency::query()->whereKey($regencyId)->where('id_provinsi', $provinceId)->exists()
+                ) {
+                    $errors->add('person.regency_id', 'Kabupaten/kota tidak ditemukan atau tidak berada pada provinsi yang dipilih.');
                 }
 
                 if ($districtId !== null && $regencyId === null) {
-                    $validator->errors()->add('person.regency_id', 'Kabupaten/kota wajib dipilih sebelum memilih kecamatan.');
+                    $errors->add('person.regency_id', 'Kabupaten/kota wajib dipilih sebelum memilih kecamatan.');
+                } elseif (
+                    $districtId !== null
+                    && ! $errors->hasAny(['person.regency_id', 'person.district_id'])
+                    && ! District::query()->whereKey($districtId)->where('id_kabupaten', $regencyId)->exists()
+                ) {
+                    $errors->add('person.district_id', 'Kecamatan tidak ditemukan atau tidak berada pada kabupaten/kota yang dipilih.');
                 }
 
                 if ($villageId !== null && $districtId === null) {
-                    $validator->errors()->add('person.district_id', 'Kecamatan wajib dipilih sebelum memilih kelurahan.');
+                    $errors->add('person.district_id', 'Kecamatan wajib dipilih sebelum memilih kelurahan.');
+                } elseif (
+                    $villageId !== null
+                    && ! $errors->hasAny(['person.district_id', 'person.village_id'])
+                    && ! Village::query()->whereKey((int) $villageId)->where('id_kecamatan', $districtId)->exists()
+                ) {
+                    $errors->add('person.village_id', 'Kelurahan tidak ditemukan atau tidak berada pada kecamatan yang dipilih.');
                 }
             },
         ];
@@ -151,6 +176,7 @@ final class SaveDoctorRequest extends FormRequest
         return [
             'person.national_id.required' => 'Nomor KTP (NIK) wajib diisi.',
             'person.national_id.regex' => 'Nomor KTP (NIK) harus berupa angka maksimal 18 digit.',
+            'person.national_id.unique' => 'Nomor KTP (NIK) sudah terdaftar pada data person lain.',
             'person.name.required' => 'Nama lengkap dokter wajib diisi.',
             'person.name.max' => 'Nama lengkap dokter maksimal 50 karakter.',
             'person.gender.required' => 'Jenis kelamin wajib dipilih.',
@@ -169,6 +195,7 @@ final class SaveDoctorRequest extends FormRequest
             'professional.specialization_id.required' => 'Spesialisasi wajib dipilih.',
             'professional.specialization_id.exists' => 'Spesialisasi yang dipilih tidak aktif atau tidak ditemukan.',
             'professional.str_number.max' => 'Nomor STR maksimal 25 karakter.',
+            'professional.sip_number.unique' => 'Nomor SIP sudah digunakan dokter lain.',
             'signature.image' => 'Tanda tangan harus berupa file gambar.',
             'signature.mimes' => 'Format tanda tangan harus berupa JPEG, JPG, atau PNG.',
             'signature.max' => 'Ukuran file tanda tangan maksimal 2MB.',
@@ -284,10 +311,15 @@ final class SaveDoctorRequest extends FormRequest
         if (is_array($personInput) && array_key_exists($key, $personInput)) {
             $val = $personInput[$key];
 
-            return ($val === null || $val === '') ? null : (string) $val;
+            return (is_scalar($val) && (string) $val !== '') ? (string) $val : null;
         }
 
-        return ($existing === null || $existing === '') ? null : (string) $existing;
+        return (is_scalar($existing) && (string) $existing !== '') ? (string) $existing : null;
+    }
+
+    private function incomingMatches(mixed $incoming, mixed $existing): bool
+    {
+        return is_scalar($incoming) && is_scalar($existing) && (string) $incoming === (string) $existing;
     }
 
     /** @return array<int, mixed> */
@@ -295,7 +327,7 @@ final class SaveDoctorRequest extends FormRequest
     {
         $rule = SimrsRule::exists(Education::class);
         $incoming = $this->input('person.education_id');
-        if ($person === null || (string) $incoming !== (string) $person->id_pendidikan) {
+        if ($person === null || ! $this->incomingMatches($incoming, $person->id_pendidikan)) {
             $rule->where('status', ActiveFlag::Active->value);
         }
 
@@ -307,7 +339,7 @@ final class SaveDoctorRequest extends FormRequest
     {
         $rule = SimrsRule::exists(Occupation::class);
         $incoming = $this->input('person.occupation_id');
-        if ($person === null || (string) $incoming !== (string) $person->id_pekerjaan) {
+        if ($person === null || ! $this->incomingMatches($incoming, $person->id_pekerjaan)) {
             $rule->where('status', ActiveFlag::Active->value);
         }
 
@@ -320,7 +352,7 @@ final class SaveDoctorRequest extends FormRequest
         $required = $this->isMethod('patch') ? ['sometimes', 'required'] : ['required'];
         $rule = SimrsRule::exists(Specialization::class);
         $incoming = $this->input('professional.specialization_id');
-        if ($doctor === null || (string) $incoming !== (string) $doctor->id_spesialisasi) {
+        if ($doctor === null || ! $this->incomingMatches($incoming, $doctor->id_spesialisasi)) {
             $rule->where('status', ActiveFlag::Active->value);
         }
 
@@ -332,7 +364,7 @@ final class SaveDoctorRequest extends FormRequest
     {
         $rule = SimrsRule::exists(Province::class);
         $incoming = $this->input('person.province_id');
-        if ($person === null || (string) $incoming !== (string) $person->id_provinsi) {
+        if ($person === null || ! $this->incomingMatches($incoming, $person->id_provinsi)) {
             $rule->where('status', 1);
         }
 
@@ -348,7 +380,7 @@ final class SaveDoctorRequest extends FormRequest
         }
 
         $incoming = $this->input('person.regency_id');
-        if ($person === null || (string) $incoming !== (string) $person->id_kabupaten) {
+        if ($person === null || ! $this->incomingMatches($incoming, $person->id_kabupaten)) {
             $rule->where('status', 1);
         }
 
@@ -364,7 +396,7 @@ final class SaveDoctorRequest extends FormRequest
         }
 
         $incoming = $this->input('person.district_id');
-        if ($person === null || (string) $incoming !== (string) $person->id_kecamatan) {
+        if ($person === null || ! $this->incomingMatches($incoming, $person->id_kecamatan)) {
             $rule->where('status', 1);
         }
 
@@ -380,7 +412,7 @@ final class SaveDoctorRequest extends FormRequest
         }
 
         $incoming = $this->input('person.village_id');
-        if ($person === null || (string) $incoming !== (string) $person->id_kelurahan) {
+        if ($person === null || ! $this->incomingMatches($incoming, $person->id_kelurahan)) {
             $rule->where('status', 1);
         }
 

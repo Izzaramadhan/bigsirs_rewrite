@@ -52,21 +52,31 @@ const closeToast = () => {
   toast.value.show = false;
 };
 
+let latestDetailRequest = 0;
+let latestEditRequest = 0;
+
 const openCreateDoctor = () => {
+  latestEditRequest += 1;
   formMode.value = 'create';
   selectedDoctorId.value = null;
   doctorDetail.value = null;
   formErrors.value = {};
+  detailLoading.value = false;
   isEditOpen.value = true;
 };
 
 const openDoctorDetail = async (row) => {
+  const requestId = ++latestDetailRequest;
   selectedDoctorId.value = row.id;
   isDetailOpen.value = true;
   detailLoading.value = true;
   
   try {
     const response = await DoctorService.getDoctor(row.id);
+    if (requestId !== latestDetailRequest) {
+      return;
+    }
+
     const detail = response.data?.data || response.data || response;
 
     if (!detail?.id) {
@@ -75,21 +85,32 @@ const openDoctorDetail = async (row) => {
 
     doctorDetail.value = detail;
   } catch (err) {
+    if (requestId !== latestDetailRequest) {
+      return;
+    }
+
     showToast({ type: 'error', title: 'Error', message: 'Gagal memuat detail Dokter.' });
     console.error(err);
     isDetailOpen.value = false;
   } finally {
-    detailLoading.value = false;
+    if (requestId === latestDetailRequest) {
+      detailLoading.value = false;
+    }
   }
 };
 
 const openEditDoctor = async (row) => {
+  const requestId = ++latestEditRequest;
   selectedDoctorId.value = row.id;
   detailLoading.value = true;
   formErrors.value = {};
   
   try {
     const response = await DoctorService.getDoctor(row.id);
+    if (requestId !== latestEditRequest) {
+      return;
+    }
+
     const detail = response.data?.data || response.data || response;
 
     if (!detail?.id) {
@@ -100,10 +121,16 @@ const openEditDoctor = async (row) => {
     formMode.value = 'edit';
     isEditOpen.value = true;
   } catch (err) {
+    if (requestId !== latestEditRequest) {
+      return;
+    }
+
     showToast({ type: 'error', title: 'Error', message: 'Gagal memuat data Dokter untuk diedit.' });
     console.error(err);
   } finally {
-    detailLoading.value = false;
+    if (requestId === latestEditRequest) {
+      detailLoading.value = false;
+    }
   }
 };
 

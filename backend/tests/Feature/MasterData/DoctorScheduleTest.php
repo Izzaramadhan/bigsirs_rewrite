@@ -338,3 +338,29 @@ it('membatasi paginasi lookup poliklinik dan menyertakan ids nonaktif saat dimin
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.id', $inactivePoly->id);
 });
+
+it('menyertakan jadwal lama dengan index_hari null saat memfilter berdasarkan day_of_week', function () {
+    Auth::signIn($this->staff, menus: [DoctorSchedule::MENU_LINK]);
+
+    $legacyId = DB::table('trx_jadwal_dokter')->insertGetId([
+        'id_dokter' => $this->doctorA->id,
+        'id_poliklinik' => $this->polyA->id,
+        'hari_praktik' => 'Senin',
+        'index_hari' => null,
+        'jam_mulai' => '08:00:00',
+        'jam_selesai' => '11:00:00',
+        'status' => ActiveFlag::Active->value,
+        'kuota_online' => 10,
+        'libur' => 0,
+    ]);
+
+    $this->getJson(route('v1.master-data.doctor-schedules.index', ['day_of_week' => 1]))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $legacyId)
+        ->assertJsonPath('data.0.day_of_week', 1);
+
+    $this->getJson(route('v1.master-data.doctor-schedules.index', ['day_of_week' => 2]))
+        ->assertOk()
+        ->assertJsonCount(0, 'data');
+});

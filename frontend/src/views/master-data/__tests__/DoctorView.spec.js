@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import DoctorView from '@/views/master-data/DoctorView.vue';
+import DoctorFormModal from '@/components/master-data/doctors/DoctorFormModal.vue';
 import doctorService from '@/services/master-data/doctors.service';
 import LookupService from '@/services/lookup.service';
 import axios from '@/utils/axios';
@@ -149,5 +150,57 @@ describe('DoctorView', () => {
   it('LookupService memuat seluruh halaman opsi bertingkat saat memilih kabupaten/kecamatan/spesialisasi', async () => {
     const villages = await LookupService.getVillages({ district_id: '0101001' });
     expect(villages.map((v) => v.id)).toEqual([101, 201]);
+  });
+
+  it('mengabaikan respons edit lama ketika pengguna cepat berpindah memilih dokter lain', async () => {
+    const secondDoctor = {
+      ...sampleDoctor,
+      id: 22,
+      name: 'dr. Clara, Sp.A',
+      person: {
+        ...sampleDoctor.person,
+        id: 51,
+        name: 'dr. Clara, Sp.A'
+      }
+    };
+
+    const deferred = () => {
+      let resolve;
+      const promise = new Promise((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    };
+
+    const firstRequest = deferred();
+    const secondRequest = deferred();
+
+    doctorService.getDoctors.mockResolvedValueOnce({
+      data: [sampleDoctor, secondDoctor],
+      meta: { current_page: 1, last_page: 1, per_page: 15, total: 2 }
+    });
+    doctorService.getDoctor
+      .mockReturnValueOnce(firstRequest.promise)
+      .mockReturnValueOnce(secondRequest.promise);
+
+    const wrapper = mount(DoctorView, {
+      global: { stubs: { Teleport: true } }
+    });
+    await flushPromises();
+
+    const editButtons = wrapper.findAll('button[title="Edit"]');
+    await editButtons[0].trigger('click');
+    await editButtons[1].trigger('click');
+
+    secondRequest.resolve({ data: secondDoctor });
+    await flushPromises();
+
+    expect(wrapper.findComponent(DoctorFormModal).props('initialData')?.id).toBe(22);
+
+    firstRequest.resolve({ data: sampleDoctor });
+    await flushPromises();
+
+    expect(wrapper.findComponent(DoctorFormModal).props('initialData')?.id).toBe(22);
+    expect(wrapper.findComponent(DoctorFormModal).props('initialData')?.name).toBe('dr. Clara, Sp.A');
   });
 });
