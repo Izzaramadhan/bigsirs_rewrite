@@ -1,6 +1,7 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { computed, ref, onMounted } from 'vue';
 import { useTariffTypes } from '@/composables/useTariffTypes';
+import tariffTypeService from '@/services/tariffType';
 import TariffTypeTable from '@/components/master-data/tariff-types/TariffTypeTable.vue';
 import TariffTypeFilters from '@/components/master-data/tariff-types/TariffTypeFilters.vue';
 import TariffTypeFormModal from '@/components/master-data/tariff-types/TariffTypeFormModal.vue';
@@ -13,36 +14,38 @@ import AppToast from '@/components/common/AppToast.vue';
 
 const {
   tariffTypes,
-  totalItems,
-  currentPage,
-  perPage,
+  pagination,
+  filters,
+  sort,
   loading,
+  submitting,
   error,
   fetchTariffTypes,
   createTariffType,
   updateTariffType,
-  deleteTariffType
+  toggleStatus,
+  deleteTariffType,
+  setPage,
+  setSort
 } = useTariffTypes();
 
 const formModalOpen = ref(false);
 const deleteDialogOpen = ref(false);
 const selectedItem = ref(null);
 const formErrors = ref({});
-const isSubmitting = ref(false);
+const statusLoadingId = ref(null);
+let latestEditRequest = 0;
+
+const hasActiveFilter = computed(() => Boolean(
+  filters.search
+  || (filters.is_active !== '' && filters.is_active !== null && filters.is_active !== undefined)
+));
+
 const toast = ref({
   show: false,
   type: 'success',
   title: '',
   message: ''
-});
-
-const filters = ref({
-  search: ''
-});
-
-const sort = ref({
-  column: 'created_at',
-  direction: 'desc'
 });
 
 const showToast = ({ type = 'success', title, message }) => {
@@ -54,15 +57,30 @@ const closeToast = () => {
 };
 
 const openAddModal = () => {
+  latestEditRequest += 1;
   selectedItem.value = null;
   formErrors.value = {};
   formModalOpen.value = true;
 };
 
-const openEditModal = (item) => {
-  selectedItem.value = item;
+const openEditModal = async (item) => {
+  const requestId = ++latestEditRequest;
   formErrors.value = {};
+  selectedItem.value = { ...item };
   formModalOpen.value = true;
+
+  try {
+    const response = await tariffTypeService.getTariffType(item.id);
+    if (requestId !== latestEditRequest) return;
+
+    const detail = response?.data?.data || response?.data || response;
+    if (detail?.id) {
+      selectedItem.value = detail;
+    }
+  } catch (err) {
+    if (requestId !== latestEditRequest) return;
+    console.error('Failed to load tariff type detail:', err);
+  }
 };
 
 const openDeleteDialog = (item) => {
@@ -71,61 +89,67 @@ const openDeleteDialog = (item) => {
 };
 
 const handleFilter = ({ key, value }) => {
-  filters.value[key] = value;
-  currentPage.value = 1;
-  loadData();
+  filters[key] = value;
+  pagination.current_page = 1;
+  fetchTariffTypes();
 };
 
-const handleSort = ({ column, direction }) => {
-  sort.value.column = column;
-  sort.value.direction = direction;
-  loadData();
+const handleResetFilters = () => {
+  filters.search = '';
+  filters.is_active = '';
+  pagination.current_page = 1;
+  fetchTariffTypes();
 };
 
-const setPage = (page) => {
-  if (page >= 1 && page <= Math.ceil(totalItems.value / perPage.value)) {
-    currentPage.value = page;
-    loadData();
+const handleToggleStatus = async (item) => {
+  statusLoadingId.value = item.id;
+  const targetActive = item.is_active === false;
+  const result = await toggleStatus(item.id, targetActive);
+  statusLoadingId.value = null;
+
+  if (result.success) {
+    showToast({
+      type: 'success',
+      title: 'Berhasil',
+      message: targetActive ? 'Jenis tarif diaktifkan.' : 'Jenis tarif dinonaktifkan.'
+    });
+    fetchTariffTypes();
+  } else {
+    showToast({
+      type: 'error',
+      title: 'Gagal Mengubah Status',
+      message: result.error?.response?.data?.message || 'Status jenis tarif gagal diubah.'
+    });
   }
-};
-
-const loadData = () => {
-  fetchTariffTypes({
-    search: filters.value.search,
-    sort_by: sort.value.column,
-    sort_dir: sort.value.direction
-  });
 };
 
 const handleFormSubmit = async (payload) => {
   formErrors.value = {};
-  isSubmitting.value = true;
-  
   const isEditing = Boolean(selectedItem.value);
-  
+
   try {
     if (isEditing) {
       await updateTariffType(selectedItem.value.id, payload);
     } else {
       await createTariffType(payload);
     }
-    
+
     formModalOpen.value = false;
     showToast({
       type: 'success',
       title: 'Berhasil',
-      message: isEditing 
-        ? 'Jenis tarif berhasil diperbarui.' 
+      message: isEditing
+        ? 'Jenis tarif berhasil diperbarui.'
         : 'Jenis tarif berhasil ditambahkan.'
     });
-    loadData();
+    fetchTariffTypes();
   } catch (err) {
     if (err.response?.status === 422) {
       formErrors.value = err.response.data.errors || {};
       showToast({
         type: 'error',
         title: 'Validasi Gagal',
-        message: 'Mohon periksa kembali form pengisian.'
+        message: err.response?.data?.message || 'Mohon periksa kembali form pengisian.'
       });
     } else {
       showToast({
@@ -134,50 +158,44 @@ const handleFormSubmit = async (payload) => {
         message: err.response?.data?.message || `Gagal ${isEditing ? 'memperbarui' : 'menambahkan'} jenis tarif.`
       });
     }
-  } finally {
-    isSubmitting.value = false;
   }
 };
 
 const handleDeleteConfirm = async () => {
-  isSubmitting.value = true;
   try {
     await deleteTariffType(selectedItem.value.id);
     deleteDialogOpen.value = false;
-    
-    // Pagination adjustment
-    if (tariffTypes.value.length === 1 && currentPage.value > 1) {
-      currentPage.value--;
+
+    if (tariffTypes.value.length === 1 && pagination.current_page > 1) {
+      pagination.current_page--;
     }
-    
+
     showToast({
       type: 'success',
       title: 'Berhasil',
       message: 'Jenis tarif berhasil dihapus.'
     });
-    loadData();
+    fetchTariffTypes();
   } catch (err) {
     let errorMessage = 'Gagal menghapus jenis tarif.';
-    
+
     if (err.response?.status === 409 || err.response?.status === 422) {
       errorMessage = err.response?.data?.message || 'Jenis tarif tidak dapat dihapus karena masih digunakan.';
     } else if (err.response?.data?.message) {
       errorMessage = err.response.data.message;
     }
-    
+
     showToast({
       type: 'error',
       title: 'Gagal Menghapus',
       message: errorMessage
     });
     deleteDialogOpen.value = false;
-  } finally {
-    isSubmitting.value = false;
   }
 };
 
 onMounted(() => {
-  loadData();
+  fetchTariffTypes();
 });
 </script>
 
@@ -219,21 +237,22 @@ onMounted(() => {
         :filters="filters"
         :loading="loading"
         @filter="handleFilter"
-        @refresh="loadData"
+        @reset="handleResetFilters"
+        @refresh="fetchTariffTypes"
       />
       
       <MasterDataErrorState 
         v-if="error" 
         :error="error" 
-        @retry="loadData" 
+        @retry="fetchTariffTypes" 
       />
       
       <template v-else>
         <MasterDataEmptyState 
           v-if="!loading && tariffTypes.length === 0" 
-          :is-search="!!filters.search"
+          :is-search="hasActiveFilter"
         >
-          <template #action v-if="!filters.search">
+          <template #action v-if="!hasActiveFilter">
             <button class="btn-primary" @click="openAddModal">Tambah Jenis Tarif</button>
           </template>
         </MasterDataEmptyState>
@@ -241,16 +260,18 @@ onMounted(() => {
         <template v-else>
           <TariffTypeTable 
             :items="tariffTypes"
-            :pagination="{ current_page: currentPage, per_page: perPage, total: totalItems }"
+            :pagination="pagination"
             :sort-config="sort"
             :loading="loading"
-            @sort="handleSort"
+            :status-loading-id="statusLoadingId"
+            @sort="setSort"
             @edit="openEditModal"
+            @toggle-status="handleToggleStatus"
             @delete="openDeleteDialog"
           />
           
           <MasterDataPagination 
-            :pagination="{ current_page: currentPage, last_page: Math.ceil(totalItems / perPage), per_page: perPage, total: totalItems }"
+            :pagination="pagination"
             :loading="loading"
             :item-count="tariffTypes.length"
             @page-change="setPage"
@@ -263,7 +284,7 @@ onMounted(() => {
     <TariffTypeFormModal 
       :is-open="formModalOpen"
       :edit-data="selectedItem"
-      :is-submitting="isSubmitting"
+      :is-submitting="submitting"
       :errors="formErrors"
       @close="formModalOpen = false"
       @submit="handleFormSubmit"
@@ -274,9 +295,12 @@ onMounted(() => {
       title="Hapus Jenis Tarif?"
       :item-name="selectedItem ? selectedItem.name : ''"
       warning-message="Tindakan ini tidak dapat dibatalkan. Pastikan jenis tarif ini tidak terhubung dengan tindakan lain."
-      :is-submitting="isSubmitting"
+      :is-submitting="submitting"
       @close="deleteDialogOpen = false"
       @confirm="handleDeleteConfirm"
     />
   </div>
 </template>
+
+<style scoped>
+</style>

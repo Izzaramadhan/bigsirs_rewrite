@@ -1,6 +1,6 @@
 <script setup>
 import { reactive, watch, computed, ref } from 'vue';
-import { useTariffComponents } from '@/composables/useTariffComponents';
+import lookupService from '@/services/lookup.service';
 import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue';
 
 const props = defineProps({
@@ -24,11 +24,10 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'submit']);
 
-const { 
-  tariffComponents, 
-  loading: searchLoading, 
-  fetchTariffComponents 
-} = useTariffComponents();
+const tariffComponents = ref([]);
+const searchLoading = ref(false);
+const lookupMeta = ref({ current_page: 1, last_page: 1 });
+let latestLookupRequest = 0;
 
 const form = reactive({
   name: '',
@@ -61,29 +60,72 @@ const resetForm = () => {
   form.components = [];
 };
 
-watch(() => props.isOpen, (isOpen) => {
-  if (!isOpen) return;
+watch(
+  () => [props.isOpen, props.editData],
+  ([isOpen, editData]) => {
+    if (!isOpen) return;
 
-  if (props.editData) {
-    populateForm(props.editData);
-  } else {
-    resetForm();
+    if (editData) {
+      populateForm(editData);
+    } else {
+      resetForm();
+    }
+    searchQuery.value = '';
+    tariffComponents.value = [];
+    lookupMeta.value = { current_page: 1, last_page: 1 };
+    latestLookupRequest += 1;
+    isDropdownOpen.value = false;
+  },
+  { immediate: true }
+);
+
+const loadLookupComponents = async ({ page = 1, append = false } = {}) => {
+  const requestId = ++latestLookupRequest;
+  searchLoading.value = true;
+
+  try {
+    const response = await lookupService.getTariffComponentsPage({
+      search: searchQuery.value,
+      is_active: true,
+      page,
+      per_page: 20
+    });
+    if (requestId !== latestLookupRequest) return;
+
+    const list = response?.data || [];
+    tariffComponents.value = append ? [...tariffComponents.value, ...list] : list;
+    lookupMeta.value = response?.meta || { current_page: page, last_page: page };
+  } catch (err) {
+    if (requestId === latestLookupRequest && !append) {
+      tariffComponents.value = [];
+      lookupMeta.value = { current_page: 1, last_page: 1 };
+    }
+    console.error('Gagal memuat komponen tindakan:', err);
+  } finally {
+    if (requestId === latestLookupRequest) {
+      searchLoading.value = false;
+    }
   }
-  searchQuery.value = '';
-  isDropdownOpen.value = false;
-}, { immediate: true });
+};
 
 const handleSearch = (e) => {
   searchQuery.value = e.target.value;
   isDropdownOpen.value = true;
-  
+
   if (searchTimeout.value) {
     clearTimeout(searchTimeout.value);
   }
-  
+
   searchTimeout.value = setTimeout(() => {
-    fetchTariffComponents({ search: searchQuery.value, per_page: 20 });
+    loadLookupComponents({ page: 1, append: false });
   }, 300);
+};
+
+const loadMoreComponents = () => {
+  if (searchLoading.value || lookupMeta.value.current_page >= lookupMeta.value.last_page) {
+    return;
+  }
+  loadLookupComponents({ page: lookupMeta.value.current_page + 1, append: true });
 };
 
 const selectComponent = (comp) => {
@@ -128,11 +170,14 @@ const percentageStatus = computed(() => {
 });
 
 const handleSubmit = () => {
+  const trimmedCode = form.code ? form.code.trim().toUpperCase() : '';
+  const trimmedDescription = form.description ? form.description.trim() : '';
   const payload = {
     name: form.name.trim(),
-    code: form.code.trim() === '' ? null : form.code.trim(),
-    description: form.description ? form.description.trim() : null,
+    code: trimmedCode === '' ? null : trimmedCode,
+    description: trimmedDescription === '' ? null : trimmedDescription,
     components: form.components.map(c => ({
+      ...(c.id ? { id: c.id } : {}),
       tariff_component_id: c.tariff_component_id,
       percentage: Number(c.percentage)
     }))
@@ -140,7 +185,11 @@ const handleSubmit = () => {
   emit('submit', payload);
 };
 
-const fieldError = (field) => props.errors?.[field]?.[0] || null;
+const fieldError = (field) => {
+  const value = props.errors?.[field];
+  if (Array.isArray(value)) return value[0] || null;
+  return value || null;
+};
 </script>
 
 <template>
@@ -173,15 +222,15 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
         </div>
         
         <div class="form-group flex-1">
-          <label for="code" class="form-label required">Kode</label>
+          <label for="code" class="form-label">Kode</label>
           <input autocomplete="off"
             id="code"
             v-model="form.code"
             type="text"
             class="form-control uppercase"
             :class="{ 'is-invalid': fieldError('code') }"
-            required
-            maxlength="50"
+            placeholder="Opsional, maks. 10 karakter"
+            maxlength="10"
           >
           <div v-if="fieldError('code')" class="invalid-feedback">{{ fieldError('code') }}</div>
         </div>
@@ -195,6 +244,7 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
           class="form-control form-textarea"
           :class="{ 'is-invalid': fieldError('description') }"
           placeholder="Masukkan deskripsi jenis tarif"
+          maxlength="255"
           rows="3"
         ></textarea>
         <div v-if="fieldError('description')" class="invalid-feedback">{{ fieldError('description') }}</div>
@@ -218,18 +268,28 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
               placeholder="Ketik nama komponen tarif..."
             />
             
-            <div class="combobox-dropdown" v-if="isDropdownOpen && searchQuery">
-              <div v-if="searchLoading" class="dropdown-item text-center text-muted">Mencari...</div>
+            <div class="combobox-dropdown" v-if="isDropdownOpen">
+              <div v-if="searchLoading && tariffComponents.length === 0" class="dropdown-item text-center text-muted">Mencari...</div>
               <div v-else-if="tariffComponents.length === 0" class="dropdown-item text-center text-muted">Tidak ditemukan.</div>
-              <div 
-                v-else 
-                v-for="comp in tariffComponents" 
-                :key="comp.id" 
-                class="dropdown-item"
-                @mousedown.prevent="selectComponent(comp)"
-              >
-                {{ comp.name }}
-              </div>
+              <template v-else>
+                <div 
+                  v-for="comp in tariffComponents" 
+                  :key="comp.id" 
+                  class="dropdown-item"
+                  @mousedown.prevent="selectComponent(comp)"
+                >
+                  <span v-if="comp.code" class="text-muted">[{{ comp.code }}] </span>{{ comp.name }}
+                </div>
+                <button
+                  v-if="lookupMeta.current_page < lookupMeta.last_page"
+                  type="button"
+                  class="dropdown-item text-center text-primary w-full"
+                  :disabled="searchLoading"
+                  @mousedown.prevent="loadMoreComponents"
+                >
+                  {{ searchLoading ? 'Memuat...' : 'Muat lebih banyak...' }}
+                </button>
+              </template>
             </div>
           </div>
           <div v-if="fieldError('components')" class="invalid-feedback block mt-1">{{ fieldError('components') }}</div>
@@ -249,7 +309,12 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
                 <td colspan="3" class="text-center text-muted py-3">Belum ada komponen dipilih</td>
               </tr>
               <tr v-for="(comp, idx) in form.components" :key="idx">
-                <td class="font-medium text-navy">{{ comp.name }}</td>
+                <td class="font-medium text-navy">
+                  {{ comp.name }}
+                  <div v-if="fieldError(`components.${idx}.tariff_component_id`) || fieldError(`components.${idx}.id`)" class="invalid-feedback">
+                    {{ fieldError(`components.${idx}.tariff_component_id`) || fieldError(`components.${idx}.id`) }}
+                  </div>
+                </td>
                 <td>
                   <div class="percentage-input">
                     <input autocomplete="off" 
@@ -262,6 +327,9 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
                       required
                     />
                     <span class="pct-sign">%</span>
+                  </div>
+                  <div v-if="fieldError(`components.${idx}.percentage`)" class="invalid-feedback">
+                    {{ fieldError(`components.${idx}.percentage`) }}
                   </div>
                 </td>
                 <td class="text-center">

@@ -18,10 +18,14 @@ const props = defineProps({
   pagination: {
     type: Object,
     required: true
+  },
+  statusLoadingId: {
+    type: [Number, String],
+    default: null
   }
 });
 
-const emit = defineEmits(['sort', 'edit', 'delete']);
+const emit = defineEmits(['sort', 'edit', 'delete', 'toggle-status']);
 
 const handleSort = (column) => {
   let direction = 'asc';
@@ -79,7 +83,7 @@ const getPercentageStatusClass = (total) => {
         </thead>
         <tbody>
           <template v-if="loading">
-            <MasterDataSkeletonRow :columns="5" :rows="5" />
+            <MasterDataSkeletonRow :columns="6" :rows="5" />
           </template>
           
           <template v-else>
@@ -113,10 +117,24 @@ const getPercentageStatusClass = (total) => {
                 </div>
               </td>
               <td class="actions-cell text-center">
-                <MasterDataActionButtons 
-                  @edit="emit('edit', item)"
-                  @delete="emit('delete', item)"
-                />
+                <div class="action-group">
+                  <button
+                    type="button"
+                    class="status-pill"
+                    :class="item.is_active !== false ? 'status-pill--active' : 'status-pill--inactive'"
+                    :disabled="statusLoadingId === item.id"
+                    :title="item.is_active !== false ? 'Nonaktifkan jenis tarif' : 'Aktifkan jenis tarif'"
+                    @click="emit('toggle-status', item)"
+                  >
+                    {{ statusLoadingId === item.id ? 'Memproses...' : (item.is_active !== false ? 'Aktif' : 'Nonaktif') }}
+                  </button>
+                  <MasterDataActionButtons 
+                    :is-active="item.is_active !== false"
+                    :show-toggle="false"
+                    @edit="emit('edit', item)"
+                    @delete="emit('delete', item)"
+                  />
+                </div>
               </td>
             </tr>
           </template>
@@ -282,7 +300,40 @@ const getPercentageStatusClass = (total) => {
 .col-code { width: 140px; }
 .col-name { width: 220px; }
 .col-desc { width: 220px; }
-.col-actions { width: 120px; }
+.col-actions { width: 180px; }
+
+.action-group {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.status-pill {
+  padding: 0.25rem 0.65rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.status-pill--active {
+  background: #dcfce7;
+  color: #166534;
+  border-color: #bbf7d0;
+}
+
+.status-pill--inactive {
+  background: #f1f5f9;
+  color: #475569;
+  border-color: #cbd5e1;
+}
+
+.status-pill:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
 
 .desc-text {
   font-size: 0.85rem;

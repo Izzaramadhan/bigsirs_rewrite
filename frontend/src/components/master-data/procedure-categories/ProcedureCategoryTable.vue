@@ -18,15 +18,14 @@ const props = defineProps({
   pagination: {
     type: Object,
     required: true
+  },
+  statusLoadingId: {
+    type: [Number, String],
+    default: null
   }
 });
 
-const emit = defineEmits(['sort', 'edit', 'delete']);
-
-const sortIcon = (column) => {
-  if (props.sortConfig.column !== column) return 'M7 16l5-5 5 5';
-  return props.sortConfig.direction === 'asc' ? 'M7 16l5-5 5 5' : 'M7 10l5 5 5-5';
-};
+const emit = defineEmits(['sort', 'edit', 'delete', 'toggle-status']);
 
 const getRowNumber = (index) => {
   return (props.pagination.current_page - 1) * props.pagination.per_page + index + 1;
@@ -40,6 +39,15 @@ const getRowNumber = (index) => {
         <thead>
           <tr>
             <th class="col-no text-center">No</th>
+            <th @click="emit('sort', 'code')" class="sortable col-code">
+              <div class="th-content">
+                Kode
+                <span class="sort-icon" v-if="sortConfig.column === 'code'">
+                  <svg v-if="sortConfig.direction === 'asc'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"></polyline></svg>
+                  <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                </span>
+              </div>
+            </th>
             <th @click="emit('sort', 'name')" class="sortable col-name">
               <div class="th-content">
                 Kategori Tindakan
@@ -55,19 +63,34 @@ const getRowNumber = (index) => {
         </thead>
         <tbody>
           <template v-if="loading">
-            <MasterDataSkeletonRow :columns="4" :rows="5" />
+            <MasterDataSkeletonRow :columns="5" :rows="5" />
           </template>
           
           <template v-else>
             <tr v-for="(item, index) in items" :key="item.id">
               <td class="col-no text-center text-muted">{{ getRowNumber(index) }}</td>
+              <td class="col-code code-text">{{ item.code || '-' }}</td>
               <td class="col-name font-medium text-navy">{{ item.name }}</td>
               <td class="text-muted">{{ item.description || '-' }}</td>
               <td class="actions-cell text-center">
-                <MasterDataActionButtons 
-                  @edit="emit('edit', item)"
-                  @delete="emit('delete', item)"
-                />
+                <div class="action-group">
+                  <button
+                    type="button"
+                    class="status-pill"
+                    :class="item.is_active !== false ? 'status-pill--active' : 'status-pill--inactive'"
+                    :disabled="statusLoadingId === item.id"
+                    :title="item.is_active !== false ? 'Nonaktifkan kategori tindakan' : 'Aktifkan kategori tindakan'"
+                    @click="emit('toggle-status', item)"
+                  >
+                    {{ statusLoadingId === item.id ? 'Memproses...' : (item.is_active !== false ? 'Aktif' : 'Nonaktif') }}
+                  </button>
+                  <MasterDataActionButtons 
+                    :is-active="item.is_active !== false"
+                    :show-toggle="false"
+                    @edit="emit('edit', item)"
+                    @delete="emit('delete', item)"
+                  />
+                </div>
               </td>
             </tr>
           </template>
@@ -114,22 +137,12 @@ const getRowNumber = (index) => {
 .data-table th.sortable {
   cursor: pointer;
   user-select: none;
-  transition: background-color 0.2s;
-}
-
-.data-table th.sortable:hover {
-  background-color: var(--color-border-soft);
 }
 
 .th-content {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-}
-
-.sort-icon {
-  display: flex;
-  color: var(--color-primary);
+  gap: 0.35rem;
 }
 
 .sort-icon svg {
@@ -161,15 +174,57 @@ const getRowNumber = (index) => {
   font-weight: 500;
 }
 
+.code-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--color-text-secondary);
+}
+
 .col-no {
   width: 60px;
 }
 
+.col-code {
+  width: 100px;
+}
+
 .col-name {
-  width: 300px;
+  width: 280px;
 }
 
 .col-actions {
-  width: 120px;
+  width: 180px;
+}
+
+.action-group {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.status-pill {
+  padding: 0.25rem 0.65rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.status-pill--active {
+  background: #dcfce7;
+  color: #166534;
+  border-color: #bbf7d0;
+}
+
+.status-pill--inactive {
+  background: #f1f5f9;
+  color: #475569;
+  border-color: #cbd5e1;
+}
+
+.status-pill:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 </style>

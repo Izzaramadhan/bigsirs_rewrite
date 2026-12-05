@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch, onMounted, onUnmounted } from 'vue';
-import MedicalProcedureService from '@/services/procedure';
+import lookupService from '@/services/lookup.service';
 
 function debounce(func, wait) {
   let timeout;
@@ -57,32 +57,40 @@ const getDisplayName = (opt) => {
 
 
 
+let latestFetchId = 0;
+
 const fetchOptions = async (page = 1, append = false) => {
-  if (loading.value) return;
+  if (append && loading.value) return;
+  const requestId = ++latestFetchId;
   loading.value = true;
   error.value = null;
 
   try {
-    const { data } = await MedicalProcedureService.getProcedures({
+    const payload = await lookupService.getProceduresPage({
       page,
       per_page: 15,
       search: searchQuery.value,
       is_visible: true
     });
-    
+    if (requestId !== latestFetchId) return;
+
+    const list = payload?.data || [];
     if (append) {
-      options.value = [...options.value, ...data.data];
+      options.value = [...options.value, ...list];
     } else {
-      options.value = data.data;
+      options.value = list;
     }
-    
-    currentPage.value = data.meta.current_page;
-    lastPage.value = data.meta.last_page;
+
+    currentPage.value = payload?.meta?.current_page ?? 1;
+    lastPage.value = payload?.meta?.last_page ?? 1;
   } catch (err) {
+    if (requestId !== latestFetchId) return;
     error.value = 'Gagal memuat Master Tindakan';
     console.error(err);
   } finally {
-    loading.value = false;
+    if (requestId === latestFetchId) {
+      loading.value = false;
+    }
   }
 };
 

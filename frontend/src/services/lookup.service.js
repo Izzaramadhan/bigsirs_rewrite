@@ -53,6 +53,36 @@ class LookupService {
   async getPositions(params = {}) {
     return this.fetchAllPages('/lookups/positions', params)
   }
+
+  async getProcedureCategories(params = {}) {
+    return this.fetchAllPages('/lookups/procedure-categories', params)
+  }
+
+  async getTariffComponentsPage(params = {}) {
+    const response = await axios.get('/lookups/tariff-components', { params })
+    return response.data
+  }
+
+  async getTariffComponents(params = {}) {
+    return this.fetchAllPages('/lookups/tariff-components', params)
+  }
+
+  async getTariffTypes(params = {}) {
+    return this.fetchAllPages('/lookups/tariff-types', params)
+  }
+
+  async getIcd9Cms(params = {}) {
+    return this.fetchAllPages('/lookups/icd9-cms', params)
+  }
+
+  async getReportGroups(params = {}) {
+    return this.fetchAllPages('/lookups/report-groups', params)
+  }
+
+  async getProceduresPage(params = {}) {
+    const response = await axios.get('/lookups/procedures', { params })
+    return response.data
+  }
   
   async getProvinces(params = {}) {
     const response = await axios.get('/lookups/provinces', { params })

@@ -16,9 +16,6 @@ const {
   loading,
   error,
   fetchPackages,
-  getPackage,
-  createPackage,
-  updatePackage,
   deletePackage
 } = useProcedurePackages();
 
@@ -126,10 +123,10 @@ const confirmDelete = async () => {
     
     loadData();
   } catch (err) {
-    if (err.response?.status === 409) {
-      showToast({ title: 'Gagal', message: err.response.data.message || 'Paket Tindakan tidak dapat dihapus karena sudah digunakan pada transaksi.', type: 'error' });
+    if (err.response?.status === 409 || err.response?.status === 422) {
+      showToast({ title: 'Gagal', message: err.response.data.message || 'Paket Tindakan tidak dapat dihapus karena masih digunakan.', type: 'error' });
     } else {
-      showToast({ title: 'Gagal', message: 'Gagal menghapus paket tindakan.', type: 'error' });
+      showToast({ title: 'Gagal', message: err.response?.data?.message || 'Gagal menghapus paket tindakan.', type: 'error' });
     }
   } finally {
     isDeleting.value = false;

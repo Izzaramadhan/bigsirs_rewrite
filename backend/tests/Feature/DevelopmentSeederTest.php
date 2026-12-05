@@ -9,14 +9,27 @@ use App\Models\MasterData\DoctorSchedule;
 use App\Models\MasterData\Education;
 use App\Models\MasterData\Employee;
 use App\Models\MasterData\Guarantor;
+use App\Models\MasterData\Icd9Cm;
 use App\Models\MasterData\LetterType;
+use App\Models\MasterData\MedicalProcedure;
+use App\Models\MasterData\MedicalProcedurePolyclinic;
+use App\Models\MasterData\MedicalProcedureReportGroup;
+use App\Models\MasterData\MedicalProcedureTariffComponent;
 use App\Models\MasterData\Occupation;
 use App\Models\MasterData\Polyclinic;
 use App\Models\MasterData\Position;
+use App\Models\MasterData\ProcedureCategory;
+use App\Models\MasterData\ProcedurePackage;
+use App\Models\MasterData\ProcedurePackageItem;
+use App\Models\MasterData\ProcedureUserMapping;
 use App\Models\MasterData\Province;
 use App\Models\MasterData\Regency;
+use App\Models\MasterData\ReportGroup;
 use App\Models\MasterData\ServiceType;
 use App\Models\MasterData\Specialization;
+use App\Models\MasterData\TariffComponent;
+use App\Models\MasterData\TariffType;
+use App\Models\MasterData\TariffTypeComponent;
 use App\Models\MasterData\Village;
 use App\Models\User;
 use Database\Seeders\DevelopmentSeeder;
@@ -28,7 +41,7 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
     $this->seed(DevelopmentSeeder::class);
 
     expect(User::query()->count())->toBe(1)
-        ->and(GroupMenu::query()->count())->toBe(15)
+        ->and(GroupMenu::query()->count())->toBe(21)
         ->and(Polyclinic::query()->count())->toBe(4)
         ->and(Province::query()->count())->toBe(1)
         ->and(Regency::query()->count())->toBe(2)
@@ -45,7 +58,20 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->and(Doctor::query()->count())->toBe(2)
         ->and(DoctorSchedule::query()->count())->toBe(3)
         ->and(Position::query()->count())->toBe(4)
-        ->and(Employee::query()->count())->toBe(2);
+        ->and(Employee::query()->count())->toBe(2)
+        ->and(ProcedureCategory::query()->count())->toBe(4)
+        ->and(TariffComponent::query()->count())->toBe(4)
+        ->and(TariffType::query()->count())->toBe(3)
+        ->and(TariffTypeComponent::query()->count())->toBe(6)
+        ->and(Icd9Cm::query()->count())->toBe(4)
+        ->and(ReportGroup::query()->count())->toBe(3)
+        ->and(MedicalProcedure::query()->count())->toBe(3)
+        ->and(MedicalProcedureTariffComponent::query()->count())->toBe(8)
+        ->and(MedicalProcedurePolyclinic::query()->count())->toBe(3)
+        ->and(MedicalProcedureReportGroup::query()->count())->toBe(2)
+        ->and(ProcedurePackage::query()->count())->toBe(2)
+        ->and(ProcedurePackageItem::query()->count())->toBe(3)
+        ->and(ProcedureUserMapping::query()->count())->toBe(2);
 
     Polyclinic::query()->where('kode', 'DEMO-UMUM')->firstOrFail()->delete();
     $this->seed(DevelopmentSeeder::class);
@@ -67,7 +93,13 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->assertJsonFragment(['link' => Doctor::MENU_LINK])
         ->assertJsonFragment(['link' => DoctorSchedule::MENU_LINK])
         ->assertJsonFragment(['link' => Employee::MENU_LINK])
-        ->assertJsonFragment(['link' => Position::MENU_LINK]);
+        ->assertJsonFragment(['link' => Position::MENU_LINK])
+        ->assertJsonFragment(['link' => ProcedureCategory::MENU_LINK])
+        ->assertJsonFragment(['link' => TariffComponent::MENU_LINK])
+        ->assertJsonFragment(['link' => TariffType::MENU_LINK])
+        ->assertJsonFragment(['link' => MedicalProcedure::MENU_LINK])
+        ->assertJsonFragment(['link' => ProcedurePackage::MENU_LINK])
+        ->assertJsonFragment(['link' => ProcedureUserMapping::MENU_LINK]);
 });
 
 it('melewati database yang berisi akun SIMRS dan tidak memiliki akun demo', function () {

@@ -27,6 +27,7 @@ final class EmployeeReferences
         'tindakan_keperawatan' => ['columns' => ['id_pegawai'], 'marker' => 'status'],
         'formulir_transfer_pasien' => ['columns' => ['id_perawat_penerima', 'id_perawat_pengirim', 'id_petugas_pendamping'], 'marker' => 'none'],
         'trx_perencanaan_pemulangan' => ['columns' => ['id_perawat_bidan'], 'marker' => 'none'],
+        'map_ref_tindakan_user' => ['columns' => ['id_aktor'], 'marker' => 'zero_date'],
         'procedure_employee' => ['columns' => ['employee_id'], 'marker' => 'none'],
         'ibs_durante_operasi' => ['columns' => ['id_perawat_asisten', 'id_perawat_instrument', 'id_perawat_sirkuler'], 'marker' => 'zero_date'],
         'ibs_laporan_operasi' => ['columns' => ['id_perawat', 'id_perawat_anestesi'], 'marker' => 'zero_date'],

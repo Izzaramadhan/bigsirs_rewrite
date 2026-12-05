@@ -15,8 +15,10 @@ export function useProcedures() {
 
     const loading = ref(false);
     const error = ref(null);
+    let latestFetchId = 0;
 
     const fetchProcedures = async (params = {}) => {
+        const requestId = ++latestFetchId;
         loading.value = true;
         error.value = null;
         try {
@@ -30,20 +32,25 @@ export function useProcedures() {
                 }
             });
             const response = await procedureService.getProcedures(cleanParams);
-            procedures.value = response.data.data;
+            if (requestId !== latestFetchId) return;
+
+            procedures.value = response.data.data || [];
             if (response.data.meta) {
               pagination.current_page = response.data.meta.current_page;
               pagination.last_page = response.data.meta.last_page;
               pagination.per_page = response.data.meta.per_page;
               pagination.total = response.data.meta.total;
-              pagination.from = response.data.meta.from;
-              pagination.to = response.data.meta.to;
+              pagination.from = response.data.meta.from ?? 0;
+              pagination.to = response.data.meta.to ?? 0;
             }
         } catch (err) {
+            if (requestId !== latestFetchId) return;
             error.value = err.response?.data?.message || err.message || 'Gagal mengambil data tindakan';
             console.error('Error fetching procedures:', err);
         } finally {
-            loading.value = false;
+            if (requestId === latestFetchId) {
+                loading.value = false;
+            }
         }
     };
 

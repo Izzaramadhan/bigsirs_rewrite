@@ -10,7 +10,8 @@ export function useProcedureCategories() {
     total: 0
   });
   const filters = reactive({
-    search: ''
+    search: '',
+    is_active: ''
   });
   const sort = reactive({
     column: 'name',
@@ -20,8 +21,10 @@ export function useProcedureCategories() {
   const loading = ref(false);
   const submitting = ref(false);
   const error = ref(null);
+  let latestRequest = 0;
 
   const fetchProcedureCategories = async () => {
+    const requestId = ++latestRequest;
     loading.value = true;
     error.value = null;
 
@@ -34,10 +37,14 @@ export function useProcedureCategories() {
       };
 
       if (filters.search) params.search = filters.search;
+      if (filters.is_active !== '' && filters.is_active !== null && filters.is_active !== undefined) {
+        params.is_active = filters.is_active;
+      }
 
       const response = await procedureCategoryService.getProcedureCategories(params);
+      if (requestId !== latestRequest) return;
 
-      items.value = response.data.data;
+      items.value = response.data.data || [];
 
       if (response.data.meta) {
         pagination.current_page = response.data.meta.current_page;
@@ -46,9 +53,13 @@ export function useProcedureCategories() {
         pagination.total = response.data.meta.total;
       }
     } catch (err) {
-      error.value = err.response?.data?.message || 'Data Kategori Tindakan gagal dimuat.';
+      if (requestId === latestRequest) {
+        error.value = err.response?.data?.message || 'Data Kategori Tindakan gagal dimuat.';
+      }
     } finally {
-      loading.value = false;
+      if (requestId === latestRequest) {
+        loading.value = false;
+      }
     }
   };
 
@@ -73,6 +84,15 @@ export function useProcedureCategories() {
       return { success: false, error: err };
     } finally {
       submitting.value = false;
+    }
+  };
+
+  const toggleStatus = async (id, isActive) => {
+    try {
+      const response = await procedureCategoryService.updateProcedureCategoryStatus(id, isActive);
+      return { success: true, data: response.data?.data || response.data };
+    } catch (err) {
+      return { success: false, error: err };
     }
   };
 
@@ -102,6 +122,7 @@ export function useProcedureCategories() {
       sort.column = column;
       sort.direction = 'asc';
     }
+    pagination.current_page = 1;
     fetchProcedureCategories();
   };
 
@@ -116,6 +137,7 @@ export function useProcedureCategories() {
     fetchProcedureCategories,
     createProcedureCategory,
     updateProcedureCategory,
+    toggleStatus,
     archiveProcedureCategory,
     setPage,
     setSort

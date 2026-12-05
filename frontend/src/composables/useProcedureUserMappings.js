@@ -6,6 +6,7 @@ export function useProcedureUserMappings() {
   const loading = ref(false)
   const submitting = ref(false)
   const error = ref(null)
+  let latestFetchId = 0
 
   const pagination = reactive({
     current_page: 1,
@@ -17,14 +18,22 @@ export function useProcedureUserMappings() {
   })
 
   const fetchMappings = async (params = {}) => {
+    const requestId = ++latestFetchId
     loading.value = true
     error.value = null
     try {
-      const response = await ProcedureUserMappingService.getMappings({
+      const cleanParams = {
         page: pagination.current_page,
-        per_page: pagination.per_page,
-        ...params
+        per_page: pagination.per_page
+      }
+      Object.keys(params).forEach((key) => {
+        if (params[key] !== null && params[key] !== undefined && params[key] !== '') {
+          cleanParams[key] = params[key]
+        }
       })
+      const response = await ProcedureUserMappingService.getMappings(cleanParams)
+      if (requestId !== latestFetchId) return response
+
       mappings.value = response.data || []
       if (response.meta) {
         pagination.current_page = response.meta.current_page
@@ -36,11 +45,14 @@ export function useProcedureUserMappings() {
       }
       return response
     } catch (err) {
+      if (requestId !== latestFetchId) return null
       error.value = err.response?.data?.message || err.message || 'Gagal memuat data mapping tindakan user'
       console.error(err)
       throw err
     } finally {
-      loading.value = false
+      if (requestId === latestFetchId) {
+        loading.value = false
+      }
     }
   }
 

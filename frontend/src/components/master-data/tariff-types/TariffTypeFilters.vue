@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import MasterDataSearchInput from '@/components/master-data/shared/MasterDataSearchInput.vue';
 
 const props = defineProps({
@@ -13,15 +13,22 @@ const props = defineProps({
   }
 });
 
-const emit = defineEmits(['filter', 'refresh']);
+const emit = defineEmits(['filter', 'reset', 'refresh']);
 
 const localSearch = ref(props.filters.search);
 let searchTimeout = null;
 
+const hasActiveFilters = computed(() => Boolean(
+  props.filters.search
+  || (props.filters.is_active !== '' && props.filters.is_active !== null && props.filters.is_active !== undefined)
+));
+
 watch(localSearch, (newVal) => {
   if (searchTimeout) clearTimeout(searchTimeout);
   searchTimeout = setTimeout(() => {
-    emit('filter', { key: 'search', value: newVal });
+    if (newVal !== props.filters.search) {
+      emit('filter', { key: 'search', value: newVal });
+    }
   }, 400);
 });
 
@@ -39,6 +46,28 @@ watch(() => props.filters.search, (newVal) => {
       placeholder="Cari nama atau kode jenis tarif..." 
     />
     <div class="filter-controls">
+      <select
+        class="filter-select"
+        aria-label="Filter status"
+        :value="filters.is_active === true ? 'true' : (filters.is_active === false ? 'false' : (filters.is_active ?? ''))"
+        :disabled="loading"
+        @change="emit('filter', { key: 'is_active', value: $event.target.value })"
+      >
+        <option value="">Semua Status</option>
+        <option value="true">Aktif</option>
+        <option value="false">Nonaktif</option>
+      </select>
+
+      <button
+        v-if="hasActiveFilters"
+        type="button"
+        class="btn-reset"
+        :disabled="loading"
+        @click="emit('reset')"
+      >
+        Atur Ulang Filter
+      </button>
+
       <button 
         type="button" 
         class="btn-icon" 
@@ -74,6 +103,33 @@ watch(() => props.filters.search, (newVal) => {
   align-items: center;
 }
 
+.filter-select {
+  height: 36px;
+  padding: 0 0.75rem;
+  background: #ffffff;
+  border: 1px solid var(--color-border-soft, #cbd5e1);
+  border-radius: 6px;
+  color: var(--color-text-navy, #1e293b);
+  font-size: 0.875rem;
+}
+
+.btn-reset {
+  height: 36px;
+  padding: 0 0.75rem;
+  background: #ffffff;
+  border: 1px solid var(--color-border-soft, #cbd5e1);
+  border-radius: 6px;
+  color: var(--color-text-secondary, #64748b);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.btn-reset:hover:not(:disabled) {
+  background: var(--color-page-bg, #f8fafc);
+  color: var(--color-text-navy, #1e293b);
+}
+
 .btn-icon {
   display: flex;
   align-items: center;
@@ -98,7 +154,8 @@ watch(() => props.filters.search, (newVal) => {
   height: 18px;
 }
 
-button:disabled {
+button:disabled,
+select:disabled {
   opacity: 0.7;
   cursor: not-allowed;
 }

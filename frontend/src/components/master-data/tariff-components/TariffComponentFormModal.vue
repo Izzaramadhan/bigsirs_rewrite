@@ -24,39 +24,53 @@ const props = defineProps({
 const emit = defineEmits(['close', 'submit']);
 
 const form = reactive({
+  code: '',
   name: '',
   description: ''
 });
 
 const populateForm = (data) => {
+  form.code = data.code || '';
   form.name = data.name || '';
   form.description = data.description || '';
 };
 
 const resetForm = () => {
+  form.code = '';
   form.name = '';
   form.description = '';
 };
 
-watch(() => props.isOpen, (isOpen) => {
-  if (!isOpen) return;
+watch(
+  () => [props.isOpen, props.editData],
+  ([isOpen, editData]) => {
+    if (!isOpen) return;
 
-  if (props.editData) {
-    populateForm(props.editData);
-  } else {
-    resetForm();
-  }
-}, { immediate: true });
+    if (editData) {
+      populateForm(editData);
+    } else {
+      resetForm();
+    }
+  },
+  { immediate: true }
+);
 
 const handleSubmit = () => {
+  const trimmedCode = form.code ? form.code.trim() : '';
+  const trimmedDescription = form.description ? form.description.trim() : '';
   const payload = {
+    code: trimmedCode !== '' ? trimmedCode : null,
     name: form.name.trim(),
-    description: form.description ? form.description.trim() : null
+    description: trimmedDescription !== '' ? trimmedDescription : null
   };
   emit('submit', payload);
 };
 
-const fieldError = (field) => props.errors?.[field]?.[0] || null;
+const fieldError = (field) => {
+  const value = props.errors?.[field];
+  if (Array.isArray(value)) return value[0] || null;
+  return value || null;
+};
 </script>
 
 <template>
@@ -75,8 +89,23 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
       </div>
 
       <div class="form-group">
+        <label for="code" class="form-label">Kode</label>
+        <input
+          id="code"
+          v-model="form.code"
+          type="text"
+          class="form-control"
+          :class="{ 'is-invalid': fieldError('code') }"
+          placeholder="Opsional, misal: KMP-JMD"
+          maxlength="50"
+          autocomplete="off"
+        >
+        <div v-if="fieldError('code')" class="invalid-feedback">{{ fieldError('code') }}</div>
+      </div>
+
+      <div class="form-group">
         <label for="name" class="form-label required">Komponen Tindakan</label>
-        <input autocomplete="off"
+        <input
           id="name"
           v-model="form.name"
           type="text"
@@ -85,6 +114,7 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
           placeholder="Misal: Jasa Dokter"
           required
           maxlength="255"
+          autocomplete="off"
         >
         <div v-if="fieldError('name')" class="invalid-feedback">{{ fieldError('name') }}</div>
       </div>
@@ -97,6 +127,7 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
           class="form-control form-textarea"
           :class="{ 'is-invalid': fieldError('description') }"
           placeholder="Penjelasan komponen..."
+          maxlength="255"
           rows="3"
         ></textarea>
         <div v-if="fieldError('description')" class="invalid-feedback">{{ fieldError('description') }}</div>

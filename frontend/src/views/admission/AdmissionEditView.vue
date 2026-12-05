@@ -64,7 +64,7 @@ const polyclinicOptions = computed(() => {
 });
 
 const doctorOptions = computed(() => {
-  const base = new Set([...mockDoctors]);
+  const base = new Set(mockDoctors);
   if (form.value.doctor) base.add(form.value.doctor);
   return Array.from(base);
 });

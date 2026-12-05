@@ -18,6 +18,9 @@
         <button type="button" class="btn-primary" @click="loadPackageDetail(packageId)">Coba Lagi</button>
       </div>
       <div v-else class="form-layout">
+        <div v-if="errors.general" class="error-message mb-2">
+          {{ errors.general }}
+        </div>
         <!-- Header -->
         <div class="form-group">
           <label for="name" class="form-label required">Nama Paket</label>
@@ -64,9 +67,9 @@
 
                 <!-- Jenis Tarif -->
                 <div class="form-group mb-0">
-                  <label class="form-label">Jenis Tarif (Opsional)</label>
-                  <select class="form-select custom-select-height" v-model="item.medical_procedure_tariff_id" @change="onTariffChange(item)" :disabled="!item.medical_procedure_id">
-                    <option value="">Pilih jenis tarif</option>
+                  <label class="form-label">Tarif Utama</label>
+                  <select class="form-select custom-select-height" v-model="item.medical_procedure_tariff_id" disabled>
+                    <option value="">Tarif Tindakan</option>
                     <option v-for="tariff in item._available_tariffs || []" :key="tariff.id" :value="tariff.id">
                       {{ tariff.tariff_type?.name }} ({{ formatCurrency(tariff.total_amount) }})
                     </option>
@@ -75,8 +78,8 @@
 
                 <!-- Harga -->
                 <div class="form-group mb-0">
-                  <label class="form-label required">Harga Tindakan</label>
-                  <input autocomplete="off" type="number" class="form-input custom-input-height" v-model="item.unit_amount" min="0" required @input="calculateSubtotal(item)" />
+                  <label class="form-label">Harga Tindakan</label>
+                  <input autocomplete="off" type="number" class="form-input custom-input-height" :value="item.unit_amount" min="0" readonly />
                 </div>
 
                 <!-- Aksi -->
@@ -130,7 +133,7 @@
 <script setup>
 import { ref, watch, computed } from 'vue'
 import ProcedurePackageService from '@/services/master-data/procedure-packages.service'
-import MedicalProcedureService from '@/services/procedure'
+import lookupService from '@/services/lookup.service'
 import AsyncProcedureSelect from '@/components/common/AsyncProcedureSelect.vue'
 import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue'
 import MasterDataDeleteDialog from '@/components/master-data/shared/MasterDataDeleteDialog.vue'
@@ -166,13 +169,14 @@ const formatCurrency = (value) => {
 
 const fetchProcedureDetailForTariffs = async (item, procedureId) => {
   try {
-    const { data } = await MedicalProcedureService.getProcedure(procedureId);
-    item._available_tariffs = data.data.tariffs || [];
-    
-    // Auto-select tariff if only 1 exists and none selected yet
-    if (!isInitializingEdit.value && !item.medical_procedure_tariff_id && item._available_tariffs.length === 1) {
-      item.medical_procedure_tariff_id = item._available_tariffs[0].id;
-      item.unit_amount = Number(item._available_tariffs[0].total_amount) || 0;
+    const payload = await lookupService.getProceduresPage({ ids: String(procedureId), per_page: 1 });
+    const proc = (payload?.data || []).find(p => p.id === procedureId);
+    item._available_tariffs = proc?.tariffs || [];
+
+    if (!isInitializingEdit.value && item._available_tariffs.length > 0) {
+      const primaryTariff = item._available_tariffs[0];
+      item.medical_procedure_tariff_id = proc?.primary_tariff_type_id || primaryTariff.id;
+      item.unit_amount = Number(proc?.price ?? primaryTariff.total_amount ?? 0) || 0;
       calculateSubtotal(item);
     }
   } catch (err) {
@@ -187,32 +191,18 @@ const onProcedureChange = async (item, proc) => {
   item.unit_amount = 0
   item.procedure = proc || null;
   item._available_tariffs = [];
-  
+
   if (item.medical_procedure_id) {
-    // If proc was provided by the select component and has tariffs, use them directly
     if (proc && proc.tariffs) {
       item._available_tariffs = proc.tariffs;
-      if (item._available_tariffs.length === 1) {
-        item.medical_procedure_tariff_id = item._available_tariffs[0].id;
-        item.unit_amount = Number(item._available_tariffs[0].total_amount) || 0;
-      }
+      const primaryTariff = item._available_tariffs[0];
+      item.medical_procedure_tariff_id = proc.primary_tariff_type_id || primaryTariff?.id || '';
+      item.unit_amount = Number(proc.price ?? primaryTariff?.total_amount ?? 0) || 0;
     } else {
       await fetchProcedureDetailForTariffs(item, item.medical_procedure_id)
     }
   }
   calculateSubtotal(item)
-}
-
-const onTariffChange = (item) => {
-  if (isInitializingEdit.value) return;
-
-  if (item.medical_procedure_tariff_id && item._available_tariffs) {
-    const selectedTariff = item._available_tariffs.find(t => t.id === item.medical_procedure_tariff_id);
-    if (selectedTariff) {
-      item.unit_amount = Number(selectedTariff.total_amount) || 0;
-    }
-  }
-  calculateSubtotal(item);
 }
 
 const addItem = () => {
@@ -276,51 +266,59 @@ const resetForm = () => {
   }
 }
 
+let latestLoadId = 0
+
 const loadPackageDetail = async (id) => {
   if (!id) {
     detailError.value = 'ID Paket tidak valid (kosong)'
     return
   }
 
+  const loadId = ++latestLoadId
   loadingDetail.value = true
   detailError.value = ''
   isInitializingEdit.value = true
-  
+
   try {
     const { data } = await ProcedurePackageService.getPackage(id)
+    if (loadId !== latestLoadId) return
     const detail = data.data
-    
+
     form.value.name = detail.name ?? ''
-    
+
     if (detail.items) {
       form.value.items = detail.items.map((item, index) => ({
         id: item.id,
         medical_procedure_id: item.medical_procedure_id,
         procedure: item.procedure || null,
-        medical_procedure_tariff_id: item.medical_procedure_tariff_id,
+        medical_procedure_tariff_id: item.medical_procedure_tariff_id || item.procedure?.tariffs?.[0]?.id || '',
         tariff: item.tariff || null,
         quantity: Number(item.quantity ?? 1),
-        unit_amount: Number(item.unit_amount ?? 0),
-        subtotal_amount: Number(item.subtotal_amount ?? 0),
+        unit_amount: Number(item.unit_amount ?? item.procedure?.price ?? 0),
+        subtotal_amount: Number(item.subtotal_amount ?? item.procedure?.price ?? 0),
         sort_order: item.sort_order || index + 1,
-        _available_tariffs: [],
+        _available_tariffs: item.procedure?.tariffs || [],
         _key: Date.now() + Math.random()
       }))
 
-      for (const item of form.value.items) {
-        if (item.medical_procedure_id) {
-          await fetchProcedureDetailForTariffs(item, item.medical_procedure_id)
-        }
-      }
+      await Promise.all(
+        form.value.items
+          .filter(item => item.medical_procedure_id && item._available_tariffs.length === 0)
+          .map(item => fetchProcedureDetailForTariffs(item, item.medical_procedure_id))
+      )
+      if (loadId !== latestLoadId) return
     } else {
       form.value.items = []
     }
   } catch (error) {
+    if (loadId !== latestLoadId) return
     console.error(error)
     detailError.value = 'Gagal memuat detail paket.'
   } finally {
-    loadingDetail.value = false
-    isInitializingEdit.value = false
+    if (loadId === latestLoadId) {
+      loadingDetail.value = false
+      isInitializingEdit.value = false
+    }
   }
 }
 
@@ -334,7 +332,8 @@ watch(
     if (mode === 'edit' && id) {
       await loadPackageDetail(id)
     }
-  }
+  },
+  { immediate: true }
 )
 
 const close = () => {
@@ -366,8 +365,13 @@ const save = async () => {
     emit('saved')
   } catch (error) {
     if (error.response && error.response.status === 422) {
-      errors.value = error.response.data.errors || {}
+      errors.value = error.response.data.errors || {
+        general: error.response.data.message || 'Data paket tindakan tidak valid.'
+      }
     } else {
+      errors.value = {
+        general: error.response?.data?.message || 'Gagal menyimpan paket tindakan. Silakan coba lagi.'
+      }
       console.error(error)
     }
   } finally {

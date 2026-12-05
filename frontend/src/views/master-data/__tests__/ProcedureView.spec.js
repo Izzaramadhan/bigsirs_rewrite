@@ -2,8 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import ProcedureView from '../ProcedureView.vue';
 import procedureService from '@/services/procedure';
-import { procedureCategoryService } from '@/services/procedureCategory';
-import tariffTypeService from '@/services/tariffType';
+import lookupService from '@/services/lookup.service';
 
 vi.mock('@/services/procedure', () => ({
   default: {
@@ -17,14 +16,9 @@ vi.mock('@/services/procedure', () => ({
   }
 }));
 
-vi.mock('@/services/procedureCategory', () => ({
-  procedureCategoryService: {
-    getProcedureCategories: vi.fn()
-  }
-}));
-
-vi.mock('@/services/tariffType', () => ({
+vi.mock('@/services/lookup.service', () => ({
   default: {
+    getProcedureCategories: vi.fn(),
     getTariffTypes: vi.fn()
   }
 }));
@@ -61,29 +55,21 @@ describe('ProcedureView.vue', () => {
     }
   };
 
-  const mockCategoriesResponse = {
-    data: {
-      data: [
-        { id: 1, name: 'Poli Umum' },
-        { id: 2, name: 'Poli Gigi' }
-      ]
-    }
-  };
+  const mockCategoriesResponse = [
+    { id: 1, name: 'Poli Umum' },
+    { id: 2, name: 'Poli Gigi' }
+  ];
 
-  const mockTariffTypesResponse = {
-    data: {
-      data: [
-        { id: 10, name: 'Tarif Umum' },
-        { id: 20, name: 'Tarif BPJS' }
-      ]
-    }
-  };
+  const mockTariffTypesResponse = [
+    { id: 10, name: 'Tarif Umum' },
+    { id: 20, name: 'Tarif BPJS' }
+  ];
 
   beforeEach(() => {
     vi.clearAllMocks();
     procedureService.getProcedures.mockResolvedValue(mockProceduresResponse);
-    procedureCategoryService.getProcedureCategories.mockResolvedValue(mockCategoriesResponse);
-    tariffTypeService.getTariffTypes.mockResolvedValue(mockTariffTypesResponse);
+    lookupService.getProcedureCategories.mockResolvedValue(mockCategoriesResponse);
+    lookupService.getTariffTypes.mockResolvedValue(mockTariffTypesResponse);
   });
 
   it('fetches categories, tariff types, and procedures on mount', async () => {
@@ -99,8 +85,8 @@ describe('ProcedureView.vue', () => {
 
     await flushPromises();
 
-    expect(procedureCategoryService.getProcedureCategories).toHaveBeenCalledTimes(1);
-    expect(tariffTypeService.getTariffTypes).toHaveBeenCalledTimes(1);
+    expect(lookupService.getProcedureCategories).toHaveBeenCalledTimes(1);
+    expect(lookupService.getTariffTypes).toHaveBeenCalledTimes(1);
     expect(procedureService.getProcedures).toHaveBeenCalledTimes(1);
 
     expect(wrapper.findComponent({ name: 'ProcedureTable' }).exists()).toBe(true);
@@ -272,16 +258,16 @@ describe('ProcedureView.vue', () => {
     });
 
     await flushPromises();
-    expect(procedureCategoryService.getProcedureCategories).toHaveBeenCalledTimes(1);
-    expect(tariffTypeService.getTariffTypes).toHaveBeenCalledTimes(1);
+    expect(lookupService.getProcedureCategories).toHaveBeenCalledTimes(1);
+    expect(lookupService.getTariffTypes).toHaveBeenCalledTimes(1);
     expect(procedureService.getProcedures).toHaveBeenCalledTimes(1);
 
     const filtersComp = wrapper.findComponent({ name: 'ProcedureFilters' });
     await filtersComp.vm.$emit('refresh');
     await flushPromises();
 
-    expect(procedureCategoryService.getProcedureCategories).toHaveBeenCalledTimes(2);
-    expect(tariffTypeService.getTariffTypes).toHaveBeenCalledTimes(2);
+    expect(lookupService.getProcedureCategories).toHaveBeenCalledTimes(2);
+    expect(lookupService.getTariffTypes).toHaveBeenCalledTimes(2);
     expect(procedureService.getProcedures).toHaveBeenCalledTimes(2);
   });
 

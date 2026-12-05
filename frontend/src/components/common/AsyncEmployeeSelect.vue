@@ -28,22 +28,70 @@ const searchQuery = ref('')
 const options = ref([])
 const loading = ref(false)
 const selectedOptions = ref([])
+const currentPage = ref(1)
+const lastPage = ref(1)
+const knownOptionsMap = new Map()
+let latestFetchId = 0
 
 const dropdownRef = ref(null)
 
-const fetchOptions = async (query = '') => {
+const rememberOptions = (list) => {
+  for (const opt of list) {
+    if (opt && opt.id !== undefined && opt.id !== null) {
+      knownOptionsMap.set(opt.id, opt)
+    }
+  }
+}
+
+const formatOptionLabel = (item) => {
+  const roleOrCode = item.profession || item.code
+  return roleOrCode ? `${item.name || ''} — ${roleOrCode}` : (item.name || 'Pegawai')
+}
+
+const fetchOptions = async (query = '', page = 1, append = false) => {
+  if (append && loading.value) return
+  const requestId = ++latestFetchId
   loading.value = true
   try {
     const response = await LookupService.getEmployees({
       search: query,
       is_active: true,
+      page,
       per_page: 50
     })
-    options.value = response.data ? (Array.isArray(response.data) ? response.data : (response.data.data || response.data)) : (response.data || response)
+    if (requestId !== latestFetchId) return
+
+    const list = response.data
+      ? (Array.isArray(response.data) ? response.data : (response.data.data || response.data))
+      : (response.data || response)
+    const normalized = Array.isArray(list) ? list : []
+    rememberOptions(normalized)
+
+    if (append) {
+      const existingIds = new Set(options.value.map(o => o.id))
+      options.value = [...options.value, ...normalized.filter(o => !existingIds.has(o.id))]
+    } else {
+      options.value = normalized
+    }
+
+    currentPage.value = response.meta?.current_page ?? 1
+    lastPage.value = response.meta?.last_page ?? 1
   } catch (err) {
+    if (requestId !== latestFetchId) return
     console.error('Failed to fetch employees', err)
   } finally {
-    loading.value = false
+    if (requestId === latestFetchId) {
+      loading.value = false
+    }
+  }
+}
+
+const onOptionsScroll = (e) => {
+  const { scrollTop, scrollHeight, clientHeight } = e.target
+  if (scrollTop + clientHeight >= scrollHeight - 10) {
+    if (currentPage.value < lastPage.value && !loading.value) {
+      fetchOptions(searchQuery.value, currentPage.value + 1, true)
+    }
   }
 }
 
@@ -51,21 +99,22 @@ let debounceTimer = null
 const handleSearch = (e) => {
   searchQuery.value = e.target.value
   isOpen.value = true
-  
+
   clearTimeout(debounceTimer)
   debounceTimer = setTimeout(() => {
-    fetchOptions(searchQuery.value)
+    fetchOptions(searchQuery.value, 1, false)
   }, 300)
 }
 
 const toggleDropdown = () => {
   isOpen.value = !isOpen.value
   if (isOpen.value && options.value.length === 0) {
-    fetchOptions()
+    fetchOptions('', 1, false)
   }
 }
 
 const selectOption = (option) => {
+  rememberOptions([option])
   if (props.multiple) {
     const index = selectedOptions.value.findIndex(item => item.id === option.id)
     if (index === -1) {
@@ -116,35 +165,45 @@ watch(() => props.modelValue, async (newVal) => {
     selectedOptions.value = []
     return
   }
-  
-  // Basic hydration logic if options not fully loaded
-  // Real app might need a specific fetch-by-ids endpoint
-  if (options.value.length === 0) {
-    await fetchOptions()
+
+  const targetIds = props.multiple ? newVal : [newVal]
+  const missingIds = targetIds.filter(id => !knownOptionsMap.has(id))
+
+  if (missingIds.length > 0) {
+    try {
+      const response = await LookupService.getEmployees({
+        ids: missingIds.join(','),
+        is_active: true,
+        per_page: 50
+      })
+      const fetched = response.data
+        ? (Array.isArray(response.data) ? response.data : (response.data.data || response.data))
+        : []
+      if (Array.isArray(fetched)) {
+        rememberOptions(fetched)
+      }
+    } catch (err) {
+      console.error('Failed to hydrate selected employees', err)
+    }
   }
 
   if (props.multiple) {
-    const selected = []
-    newVal.forEach(id => {
-      const opt = options.value.find(o => o.id === id)
-      // Just a mock object if we don't find it in current page
-      if (opt) selected.push(opt)
-    })
-    // If some were not found in current list, we might miss displaying their names correctly here
-    // In complete implementation, we fetch /lookups/employees?ids[]=...
-    // For now we will rely on initial form hydration to pass full objects if needed, or assume they are in first 50.
-    selectedOptions.value = selected
+    selectedOptions.value = targetIds
+      .map(id => knownOptionsMap.get(id))
+      .filter(Boolean)
   } else {
-    const opt = options.value.find(o => o.id === newVal)
-    if (opt) selectedOptions.value = [opt]
+    const opt = knownOptionsMap.get(newVal)
+    selectedOptions.value = opt ? [opt] : []
   }
 }, { immediate: true })
 
 // Expose setOptions to allow parent to set initial selected data (for Edit form)
 const setInitialOptions = (initialData) => {
   if (Array.isArray(initialData)) {
+    rememberOptions(initialData)
     selectedOptions.value = initialData
   } else if (initialData) {
+    rememberOptions([initialData])
     selectedOptions.value = [initialData]
   }
 }
@@ -169,7 +228,7 @@ defineExpose({ setInitialOptions })
         class="tag"
         @click.stop
       >
-        {{ item.name }} &mdash; {{ item.profession }}
+        {{ formatOptionLabel(item) }}
         <button class="tag-remove" type="button" @click="removeOption(index)">×</button>
       </span>
     </div>
@@ -184,7 +243,7 @@ defineExpose({ setInitialOptions })
         {{ placeholder }}
       </span>
       <span v-else class="selected-text">
-        {{ selectedOptions[0].name }} &mdash; {{ selectedOptions[0].profession }}
+        {{ formatOptionLabel(selectedOptions[0]) }}
       </span>
       <svg class="chevron" :class="{ 'chevron-up': isOpen }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <polyline points="6 9 12 15 18 9"></polyline>
@@ -204,8 +263,8 @@ defineExpose({ setInitialOptions })
         >
       </div>
 
-      <div class="options-list">
-        <div v-if="loading" class="loading-state">
+      <div class="options-list" @scroll="onOptionsScroll">
+        <div v-if="loading && options.length === 0" class="loading-state">
           Memuat...
         </div>
         <div v-else-if="options.length === 0" class="empty-state">
@@ -220,7 +279,7 @@ defineExpose({ setInitialOptions })
             @click.stop="selectOption(option)"
           >
             <div class="option-content">
-              <span class="option-name">{{ option.code }} &mdash; {{ option.name }} &mdash; {{ option.profession }}</span>
+              <span class="option-name">{{ [option.code, option.name, option.profession].filter(Boolean).join(' — ') }}</span>
             </div>
             <div v-if="isSelected(option) && multiple" class="check-icon">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

@@ -1,6 +1,7 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { computed, ref, onMounted } from 'vue';
 import { useProcedureCategories } from '@/composables/useProcedureCategories';
+import { procedureCategoryService } from '@/services/procedureCategory';
 import ProcedureCategoryTable from '@/components/master-data/procedure-categories/ProcedureCategoryTable.vue';
 import ProcedureCategoryFilters from '@/components/master-data/procedure-categories/ProcedureCategoryFilters.vue';
 import ProcedureCategoryFormModal from '@/components/master-data/procedure-categories/ProcedureCategoryFormModal.vue';
@@ -22,6 +23,7 @@ const {
   fetchProcedureCategories,
   createProcedureCategory,
   updateProcedureCategory,
+  toggleStatus,
   archiveProcedureCategory,
   setPage,
   setSort
@@ -31,6 +33,14 @@ const formModalOpen = ref(false);
 const deleteDialogOpen = ref(false);
 const selectedCategory = ref(null);
 const formErrors = ref({});
+const statusLoadingId = ref(null);
+let latestEditRequest = 0;
+
+const hasActiveFilter = computed(() => Boolean(
+  filters.search
+  || (filters.is_active !== '' && filters.is_active !== null && filters.is_active !== undefined)
+));
+
 const toast = ref({
   show: false,
   type: 'success',
@@ -47,15 +57,30 @@ const closeToast = () => {
 };
 
 const openAddModal = () => {
+  latestEditRequest += 1;
   selectedCategory.value = null;
   formErrors.value = {};
   formModalOpen.value = true;
 };
 
-const openEditModal = (item) => {
-  selectedCategory.value = item;
+const openEditModal = async (item) => {
+  const requestId = ++latestEditRequest;
   formErrors.value = {};
+  selectedCategory.value = { ...item };
   formModalOpen.value = true;
+
+  try {
+    const response = await procedureCategoryService.getProcedureCategory(item.id);
+    if (requestId !== latestEditRequest) return;
+
+    const detail = response?.data?.data || response?.data || response;
+    if (detail?.id) {
+      selectedCategory.value = detail;
+    }
+  } catch (err) {
+    if (requestId !== latestEditRequest) return;
+    console.error('Failed to load procedure category detail:', err);
+  }
 };
 
 const openDeleteDialog = (item) => {
@@ -67,6 +92,35 @@ const handleFilter = ({ key, value }) => {
   filters[key] = value;
   pagination.current_page = 1;
   fetchProcedureCategories();
+};
+
+const handleResetFilters = () => {
+  filters.search = '';
+  filters.is_active = '';
+  pagination.current_page = 1;
+  fetchProcedureCategories();
+};
+
+const handleToggleStatus = async (item) => {
+  statusLoadingId.value = item.id;
+  const targetActive = item.is_active === false;
+  const result = await toggleStatus(item.id, targetActive);
+  statusLoadingId.value = null;
+
+  if (result.success) {
+    showToast({
+      type: 'success',
+      title: 'Berhasil',
+      message: targetActive ? 'Kategori tindakan diaktifkan.' : 'Kategori tindakan dinonaktifkan.'
+    });
+    fetchProcedureCategories();
+  } else {
+    showToast({
+      type: 'error',
+      title: 'Gagal Mengubah Status',
+      message: result.error?.response?.data?.message || 'Status kategori tindakan gagal diubah.'
+    });
+  }
 };
 
 const handleFormSubmit = async (payload) => {
@@ -187,6 +241,7 @@ onMounted(() => {
         :filters="filters"
         :loading="loading"
         @filter="handleFilter"
+        @reset="handleResetFilters"
         @refresh="fetchProcedureCategories"
       />
       
@@ -199,9 +254,9 @@ onMounted(() => {
       <template v-else>
         <MasterDataEmptyState 
           v-if="!loading && items.length === 0" 
-          :is-search="!!filters.search"
+          :is-search="hasActiveFilter"
         >
-          <template #action v-if="!filters.search">
+          <template #action v-if="!hasActiveFilter">
             <button class="btn-primary" @click="openAddModal">Tambah Kategori Tindakan</button>
           </template>
         </MasterDataEmptyState>
@@ -212,8 +267,10 @@ onMounted(() => {
             :pagination="pagination"
             :sort-config="sort"
             :loading="loading"
+            :status-loading-id="statusLoadingId"
             @sort="setSort"
             @edit="openEditModal"
+            @toggle-status="handleToggleStatus"
             @delete="openDeleteDialog"
           />
           

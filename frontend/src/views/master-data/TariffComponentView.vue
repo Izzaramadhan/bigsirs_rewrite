@@ -1,6 +1,7 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { computed, ref, onMounted } from 'vue';
 import { useTariffComponents } from '@/composables/useTariffComponents';
+import tariffComponentService from '@/services/tariffComponent';
 import TariffComponentTable from '@/components/master-data/tariff-components/TariffComponentTable.vue';
 import TariffComponentFilters from '@/components/master-data/tariff-components/TariffComponentFilters.vue';
 import TariffComponentFormModal from '@/components/master-data/tariff-components/TariffComponentFormModal.vue';
@@ -13,36 +14,38 @@ import AppToast from '@/components/common/AppToast.vue';
 
 const {
   tariffComponents,
-  totalItems,
-  currentPage,
-  perPage,
+  pagination,
+  filters,
+  sort,
   loading,
+  submitting,
   error,
   fetchTariffComponents,
   createTariffComponent,
   updateTariffComponent,
-  deleteTariffComponent
+  toggleStatus,
+  deleteTariffComponent,
+  setPage,
+  setSort
 } = useTariffComponents();
 
 const formModalOpen = ref(false);
 const deleteDialogOpen = ref(false);
 const selectedItem = ref(null);
 const formErrors = ref({});
-const isSubmitting = ref(false);
+const statusLoadingId = ref(null);
+let latestEditRequest = 0;
+
+const hasActiveFilter = computed(() => Boolean(
+  filters.search
+  || (filters.is_active !== '' && filters.is_active !== null && filters.is_active !== undefined)
+));
+
 const toast = ref({
   show: false,
   type: 'success',
   title: '',
   message: ''
-});
-
-const filters = ref({
-  search: ''
-});
-
-const sort = ref({
-  column: 'created_at',
-  direction: 'desc'
 });
 
 const showToast = ({ type = 'success', title, message }) => {
@@ -54,15 +57,30 @@ const closeToast = () => {
 };
 
 const openAddModal = () => {
+  latestEditRequest += 1;
   selectedItem.value = null;
   formErrors.value = {};
   formModalOpen.value = true;
 };
 
-const openEditModal = (item) => {
-  selectedItem.value = item;
+const openEditModal = async (item) => {
+  const requestId = ++latestEditRequest;
   formErrors.value = {};
+  selectedItem.value = { ...item };
   formModalOpen.value = true;
+
+  try {
+    const response = await tariffComponentService.getTariffComponent(item.id);
+    if (requestId !== latestEditRequest) return;
+
+    const detail = response?.data?.data || response?.data || response;
+    if (detail?.id) {
+      selectedItem.value = detail;
+    }
+  } catch (err) {
+    if (requestId !== latestEditRequest) return;
+    console.error('Failed to load tariff component detail:', err);
+  }
 };
 
 const openDeleteDialog = (item) => {
@@ -71,54 +89,60 @@ const openDeleteDialog = (item) => {
 };
 
 const handleFilter = ({ key, value }) => {
-  filters.value[key] = value;
-  currentPage.value = 1;
-  loadData();
+  filters[key] = value;
+  pagination.current_page = 1;
+  fetchTariffComponents();
 };
 
-const handleSort = ({ column, direction }) => {
-  sort.value.column = column;
-  sort.value.direction = direction;
-  loadData();
+const handleResetFilters = () => {
+  filters.search = '';
+  filters.is_active = '';
+  pagination.current_page = 1;
+  fetchTariffComponents();
 };
 
-const setPage = (page) => {
-  if (page >= 1 && page <= Math.ceil(totalItems.value / perPage.value)) {
-    currentPage.value = page;
-    loadData();
+const handleToggleStatus = async (item) => {
+  statusLoadingId.value = item.id;
+  const targetActive = item.is_active === false;
+  const result = await toggleStatus(item.id, targetActive);
+  statusLoadingId.value = null;
+
+  if (result.success) {
+    showToast({
+      type: 'success',
+      title: 'Berhasil',
+      message: targetActive ? 'Komponen diaktifkan.' : 'Komponen dinonaktifkan.'
+    });
+    fetchTariffComponents();
+  } else {
+    showToast({
+      type: 'error',
+      title: 'Gagal Mengubah Status',
+      message: result.error?.response?.data?.message || 'Status komponen gagal diubah.'
+    });
   }
-};
-
-const loadData = () => {
-  fetchTariffComponents({
-    search: filters.value.search,
-    sort_by: sort.value.column,
-    sort_dir: sort.value.direction
-  });
 };
 
 const handleFormSubmit = async (payload) => {
   formErrors.value = {};
-  isSubmitting.value = true;
-  
   const isEditing = Boolean(selectedItem.value);
-  
+
   try {
     if (isEditing) {
       await updateTariffComponent(selectedItem.value.id, payload);
     } else {
       await createTariffComponent(payload);
     }
-    
+
     formModalOpen.value = false;
     showToast({
       type: 'success',
       title: 'Berhasil',
-      message: isEditing 
-        ? 'Komponen berhasil diperbarui.' 
+      message: isEditing
+        ? 'Komponen berhasil diperbarui.'
         : 'Komponen berhasil ditambahkan.'
     });
-    loadData();
+    fetchTariffComponents();
   } catch (err) {
     if (err.response?.status === 422) {
       formErrors.value = err.response.data.errors || {};
@@ -134,50 +158,44 @@ const handleFormSubmit = async (payload) => {
         message: err.response?.data?.message || `Gagal ${isEditing ? 'memperbarui' : 'menambahkan'} komponen.`
       });
     }
-  } finally {
-    isSubmitting.value = false;
   }
 };
 
 const handleDeleteConfirm = async () => {
-  isSubmitting.value = true;
   try {
     await deleteTariffComponent(selectedItem.value.id);
     deleteDialogOpen.value = false;
-    
-    // Pagination adjustment
-    if (tariffComponents.value.length === 1 && currentPage.value > 1) {
-      currentPage.value--;
+
+    if (tariffComponents.value.length === 1 && pagination.current_page > 1) {
+      pagination.current_page--;
     }
-    
+
     showToast({
       type: 'success',
       title: 'Berhasil',
       message: 'Komponen berhasil dihapus.'
     });
-    loadData();
+    fetchTariffComponents();
   } catch (err) {
     let errorMessage = 'Gagal menghapus komponen.';
-    
+
     if (err.response?.status === 409 || err.response?.status === 422) {
       errorMessage = err.response?.data?.message || 'Komponen tarif tidak dapat dihapus karena masih digunakan.';
     } else if (err.response?.data?.message) {
       errorMessage = err.response.data.message;
     }
-    
+
     showToast({
       type: 'error',
       title: 'Gagal Menghapus',
       message: errorMessage
     });
     deleteDialogOpen.value = false;
-  } finally {
-    isSubmitting.value = false;
   }
 };
 
 onMounted(() => {
-  loadData();
+  fetchTariffComponents();
 });
 </script>
 
@@ -219,21 +237,22 @@ onMounted(() => {
         :filters="filters"
         :loading="loading"
         @filter="handleFilter"
-        @refresh="loadData"
+        @reset="handleResetFilters"
+        @refresh="fetchTariffComponents"
       />
       
       <MasterDataErrorState 
         v-if="error" 
         :error="error" 
-        @retry="loadData" 
+        @retry="fetchTariffComponents" 
       />
       
       <template v-else>
         <MasterDataEmptyState 
           v-if="!loading && tariffComponents.length === 0" 
-          :is-search="!!filters.search"
+          :is-search="hasActiveFilter"
         >
-          <template #action v-if="!filters.search">
+          <template #action v-if="!hasActiveFilter">
             <button class="btn-primary" @click="openAddModal">Tambah Komponen</button>
           </template>
         </MasterDataEmptyState>
@@ -241,16 +260,18 @@ onMounted(() => {
         <template v-else>
           <TariffComponentTable 
             :items="tariffComponents"
-            :pagination="{ current_page: currentPage, per_page: perPage, total: totalItems }"
+            :pagination="pagination"
             :sort-config="sort"
             :loading="loading"
-            @sort="handleSort"
+            :status-loading-id="statusLoadingId"
+            @sort="setSort"
             @edit="openEditModal"
+            @toggle-status="handleToggleStatus"
             @delete="openDeleteDialog"
           />
           
           <MasterDataPagination 
-            :pagination="{ current_page: currentPage, last_page: Math.ceil(totalItems / perPage), per_page: perPage, total: totalItems }"
+            :pagination="pagination"
             :loading="loading"
             :item-count="tariffComponents.length"
             @page-change="setPage"
@@ -263,7 +284,7 @@ onMounted(() => {
     <TariffComponentFormModal 
       :is-open="formModalOpen"
       :edit-data="selectedItem"
-      :is-submitting="isSubmitting"
+      :is-submitting="submitting"
       :errors="formErrors"
       @close="formModalOpen = false"
       @submit="handleFormSubmit"
@@ -274,7 +295,7 @@ onMounted(() => {
       title="Hapus Komponen Tindakan?"
       :item-name="selectedItem ? selectedItem.name : ''"
       warning-message="Tindakan ini tidak dapat dibatalkan. Pastikan komponen ini tidak terhubung dengan paket tindakan lain."
-      :is-submitting="isSubmitting"
+      :is-submitting="submitting"
       @close="deleteDialogOpen = false"
       @confirm="handleDeleteConfirm"
     />

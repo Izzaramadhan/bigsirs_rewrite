@@ -1,10 +1,6 @@
 <script setup>
 import { ref, watch, computed } from 'vue';
-import { useProcedureCategories } from '@/composables/useProcedureCategories';
-import { usePolyclinics } from '@/composables/usePolyclinics';
-import { useTariffTypes } from '@/composables/useTariffTypes';
-import { useIcd9s } from '@/composables/useIcd9s';
-import { useReportGroups } from '@/composables/useReportGroups';
+import lookupService from '@/services/lookup.service';
 import SearchableSelect from '@/components/common/SearchableSelect.vue';
 import SearchableMultiSelect from '@/components/common/SearchableMultiSelect.vue';
 import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue';
@@ -30,13 +26,15 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'submit']);
 
-const { items: procedureCategories, fetchProcedureCategories } = useProcedureCategories();
-const { items: polyclinics, fetchPolyclinics } = usePolyclinics();
-const { tariffTypes, fetchTariffTypes } = useTariffTypes();
-const { icd9s, fetchIcd9s } = useIcd9s();
-const { reportGroups, fetchReportGroups } = useReportGroups();
+const procedureCategories = ref([]);
+const polyclinics = ref([]);
+const tariffTypes = ref([]);
+const icd9s = ref([]);
+const reportGroups = ref([]);
+const loadingLookups = ref(false);
+const lookupError = ref('');
 
-const formData = ref({
+const createDefaultFormData = () => ({
   code: '',
   name: '',
   procedure_category_id: '',
@@ -47,17 +45,73 @@ const formData = ref({
   tariffs: []
 });
 
+const formData = ref(createDefaultFormData());
+
 const selectedTariffTypeId = ref('');
 
 const isEdit = computed(() => !!props.editData);
 
+let lookupRequestId = 0;
+
 watch(() => props.isOpen, async (newVal) => {
-  if (newVal) {
-    if (procedureCategories.value.length === 0) await fetchProcedureCategories({ per_page: 500 });
-    if (polyclinics.value.length === 0) await fetchPolyclinics({ per_page: 500 });
-    if (tariffTypes.value.length === 0) await fetchTariffTypes({ per_page: 500 });
-    if (icd9s.value.length === 0) await fetchIcd9s({ per_page: 500 });
-    if (reportGroups.value.length === 0) await fetchReportGroups({ per_page: 500 });
+  if (!newVal) {
+    lookupError.value = '';
+    loadingLookups.value = false;
+    return;
+  }
+
+  const requestId = ++lookupRequestId;
+  formData.value = createDefaultFormData();
+  selectedTariffTypeId.value = '';
+  loadingLookups.value = true;
+  lookupError.value = '';
+
+  const categoryLookupParams = { is_active: true };
+  if (props.editData?.procedure_category_id) {
+    categoryLookupParams.ids = String(props.editData.procedure_category_id);
+  }
+
+  const polyclinicLookupParams = { is_active: true };
+  const existingPolyclinicIds = (props.editData?.polyclinics || []).map(p => p.id).filter(Boolean);
+  if (existingPolyclinicIds.length > 0) {
+    polyclinicLookupParams.ids = Array.from(new Set(existingPolyclinicIds)).join(',');
+  }
+
+  const tariffTypeLookupParams = { is_active: true };
+  const existingTariffTypeIds = (props.editData?.tariffs || [])
+    .map(t => t.tariff_type_id)
+    .filter(Boolean);
+  if (existingTariffTypeIds.length > 0) {
+    tariffTypeLookupParams.ids = Array.from(new Set(existingTariffTypeIds)).join(',');
+  }
+
+  const icd9LookupParams = { is_active: true };
+  if (props.editData?.icd9_cm_id) {
+    icd9LookupParams.ids = String(props.editData.icd9_cm_id);
+  }
+
+  const reportGroupLookupParams = { is_active: true };
+  const existingReportGroupIds = (props.editData?.report_groups || []).map(r => r.id).filter(Boolean);
+  if (existingReportGroupIds.length > 0) {
+    reportGroupLookupParams.ids = Array.from(new Set(existingReportGroupIds)).join(',');
+  }
+
+  try {
+    const [categoriesRes, polyclinicsRes, tariffTypesRes, icd9sRes, reportGroupsRes] = await Promise.all([
+      lookupService.getProcedureCategories(categoryLookupParams),
+      lookupService.getPolyclinics(polyclinicLookupParams),
+      lookupService.getTariffTypes(tariffTypeLookupParams),
+      lookupService.getIcd9Cms(icd9LookupParams),
+      lookupService.getReportGroups(reportGroupLookupParams)
+    ]);
+
+    if (requestId !== lookupRequestId) return;
+
+    procedureCategories.value = categoriesRes;
+    polyclinics.value = polyclinicsRes;
+    tariffTypes.value = tariffTypesRes;
+    icd9s.value = icd9sRes;
+    reportGroups.value = reportGroupsRes;
 
     if (props.editData) {
       formData.value = {
@@ -83,7 +137,7 @@ watch(() => props.isOpen, async (newVal) => {
             if (masterType && masterType.components) {
               mappedComponents = masterType.components.map(comp => ({
                 tariff_component_id: comp.tariff_component_id,
-                amount: '', 
+                amount: '',
                 _name: comp.component?.name || 'Unknown',
                 _percentage: comp.percentage || 0
               }));
@@ -97,25 +151,18 @@ watch(() => props.isOpen, async (newVal) => {
           };
         }) || []
       };
-      
-      // Select the first available tariff type for editing
+
       if (formData.value.tariffs.length > 0) {
         selectedTariffTypeId.value = formData.value.tariffs[0].tariff_type_id;
-      } else {
-        selectedTariffTypeId.value = '';
       }
-    } else {
-      formData.value = {
-        code: '',
-        name: '',
-        procedure_category_id: '',
-        icd9_cm_id: '',
-        is_visible: true,
-        polyclinics: [],
-        report_groups: [],
-        tariffs: []
-      };
-      selectedTariffTypeId.value = '';
+    }
+  } catch (err) {
+    if (requestId !== lookupRequestId) return;
+    console.error('Gagal memuat referensi formulir tindakan:', err);
+    lookupError.value = 'Gagal memuat data referensi formulir. Tutup lalu buka kembali formulir.';
+  } finally {
+    if (requestId === lookupRequestId) {
+      loadingLookups.value = false;
     }
   }
 }, { immediate: true });
@@ -196,6 +243,8 @@ const isIncompleteTariffs = computed(() => {
 const handleSubmit = () => {
   const payload = {
     ...formData.value,
+    code: formData.value.code ? formData.value.code.trim() : null,
+    icd9_cm_id: formData.value.icd9_cm_id || null,
     tariffs: formData.value.tariffs.map(t => ({
       id: t.id,
       tariff_type_id: t.tariff_type_id,
@@ -217,12 +266,16 @@ const fieldError = (field) => props.errors?.[field] || null;
     :is-open="isOpen"
     :title="isEdit ? 'Edit Tindakan' : 'Tambah Tindakan'"
     :is-submitting="isSubmitting"
-    :is-submit-disabled="isIncompleteTariffs"
+    :is-submit-disabled="loadingLookups || Boolean(lookupError) || isIncompleteTariffs"
     size="xl"
     @close="$emit('close')"
     @submit="handleSubmit"
   >
     <div class="modal-form">
+      <div v-if="lookupError" class="alert-error mb-4">
+        {{ lookupError }}
+      </div>
+
       <div v-if="errors?.general" class="alert-error mb-4">
         {{ errors.general }}
       </div>
@@ -247,6 +300,8 @@ const fieldError = (field) => props.errors?.[field] || null;
             <SearchableSelect 
               v-model="formData.icd9_cm_id"
               :options="icd9s"
+              :loading="loadingLookups"
+              :clearable="true"
               placeholder="-- Pilih ICD-9 (Opsional) --"
               :class="{ 'is-invalid': fieldError('icd9_cm_id') }"
             />
@@ -271,6 +326,7 @@ const fieldError = (field) => props.errors?.[field] || null;
             <SearchableSelect 
               v-model="formData.procedure_category_id"
               :options="procedureCategories"
+              :loading="loadingLookups"
               placeholder="-- Pilih Kategori --"
               :class="{ 'is-invalid': fieldError('procedure_category_id') }"
             />
@@ -339,7 +395,7 @@ const fieldError = (field) => props.errors?.[field] || null;
                     v-model.number="comp.amount" 
                     class="form-control text-right"
                     min="0"
-                    step="0.01"
+                    step="1"
                     required
                   />
                 </td>

@@ -49,20 +49,20 @@ const formatCurrency = (val) => {
           <tr>
             <th class="col-no text-center">NO</th>
             <th class="col-category">KATEGORI</th>
-            <th @click="handleSort('name')" class="sortable col-code">
+            <th @click="handleSort('code')" class="sortable col-code">
               <div class="th-content">
                 KODE
-                <span class="sort-icon" v-if="sortConfig.column === 'name'">
+                <span class="sort-icon" v-if="sortConfig.column === 'code'">
                   <svg v-if="sortConfig.direction === 'asc'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"></polyline></svg>
                   <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
                 </span>
               </div>
             </th>
             <th class="col-icd9">ICD9CM</th>
-            <th @click="handleSort('code')" class="sortable col-name">
+            <th @click="handleSort('name')" class="sortable col-name">
               <div class="th-content">
                 TINDAKAN
-                <span class="sort-icon" v-if="sortConfig.column === 'code'">
+                <span class="sort-icon" v-if="sortConfig.column === 'name'">
                   <svg v-if="sortConfig.direction === 'asc'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"></polyline></svg>
                   <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
                 </span>
@@ -99,9 +99,9 @@ const formatCurrency = (val) => {
                 <div v-else class="text-muted">-</div>
               </td>
 
-              <!-- KODE (Mapped to item.name based on user requirement) -->
+              <!-- KODE -->
               <td class="col-code font-medium">
-                <span v-if="item.name" class="code-badge">{{ item.name }}</span>
+                <span v-if="item.code" class="code-badge">{{ item.code }}</span>
                 <span v-else class="text-muted">-</span>
               </td>
 
@@ -111,9 +111,9 @@ const formatCurrency = (val) => {
                 <span v-else class="text-muted">-</span>
               </td>
 
-              <!-- TINDAKAN (Mapped to item.code based on user requirement) -->
+              <!-- TINDAKAN -->
               <td class="col-name font-medium text-navy">
-                <div class="name-text" :title="item.code">{{ item.code }}</div>
+                <div class="name-text" :title="item.name">{{ item.name }}</div>
               </td>
 
               <!-- JENIS TARIF -->

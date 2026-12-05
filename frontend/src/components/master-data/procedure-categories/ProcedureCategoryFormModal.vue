@@ -24,39 +24,53 @@ const props = defineProps({
 const emit = defineEmits(['close', 'submit']);
 
 const form = reactive({
+  code: '',
   name: '',
   description: ''
 });
 
 const populateForm = (data) => {
+  form.code = data.code || '';
   form.name = data.name || '';
   form.description = data.description || '';
 };
 
 const resetForm = () => {
+  form.code = '';
   form.name = '';
   form.description = '';
 };
 
-watch(() => props.isOpen, (isOpen) => {
-  if (!isOpen) return;
+watch(
+  () => [props.isOpen, props.category],
+  ([isOpen, category]) => {
+    if (!isOpen) return;
 
-  if (props.category) {
-    populateForm(props.category);
-  } else {
-    resetForm();
-  }
-}, { immediate: true });
+    if (category) {
+      populateForm(category);
+    } else {
+      resetForm();
+    }
+  },
+  { immediate: true }
+);
 
 const handleSubmit = () => {
+  const trimmedCode = form.code ? form.code.trim() : '';
+  const trimmedDescription = form.description ? form.description.trim() : '';
   const payload = {
+    code: trimmedCode !== '' ? trimmedCode : null,
     name: form.name.trim(),
-    description: form.description ? form.description.trim() : null
+    description: trimmedDescription !== '' ? trimmedDescription : null
   };
   emit('submit', payload);
 };
 
-const fieldError = (field) => props.errors?.[field]?.[0] || null;
+const fieldError = (field) => {
+  const value = props.errors?.[field];
+  if (Array.isArray(value)) return value[0] || null;
+  return value || null;
+};
 </script>
 
 <template>
@@ -72,6 +86,21 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
       <!-- General error -->
       <div v-if="errors.general" class="alert-error">
         {{ errors.general }}
+      </div>
+
+      <div class="form-group">
+        <label for="code" class="form-label">Kode</label>
+        <input
+          id="code"
+          v-model="form.code"
+          type="text"
+          class="form-control"
+          :class="{ 'is-invalid': fieldError('code') }"
+          placeholder="Opsional, maks. 3 karakter (misal: KGA)"
+          maxlength="3"
+          autocomplete="off"
+        >
+        <div v-if="fieldError('code')" class="invalid-feedback">{{ fieldError('code') }}</div>
       </div>
 
       <div class="form-group">

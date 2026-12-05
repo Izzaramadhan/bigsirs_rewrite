@@ -1,8 +1,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue';
 import { useProcedures } from '@/composables/useProcedures';
-import { procedureCategoryService } from '@/services/procedureCategory';
-import tariffTypeService from '@/services/tariffType';
+import lookupService from '@/services/lookup.service';
 import ProcedureTable from '@/components/master-data/procedures/ProcedureTable.vue';
 import ProcedureFormModal from '@/components/master-data/procedures/ProcedureFormModal.vue';
 import ProcedureFilters from '@/components/master-data/procedures/ProcedureFilters.vue';
@@ -84,8 +83,8 @@ const loadCategories = async () => {
   categoriesLoading.value = true;
   categoriesError.value = null;
   try {
-    const res = await procedureCategoryService.getProcedureCategories({ all: true, per_page: 500, sort: 'name', direction: 'asc' });
-    const rawList = res.data?.data || res.data || [];
+    const res = await lookupService.getProcedureCategories({ is_active: true });
+    const rawList = Array.isArray(res) ? res : (res?.data?.data || res?.data || []);
     const uniqueMap = new Map();
     for (const item of rawList) {
       if (item && item.id && !uniqueMap.has(item.id)) {
@@ -109,8 +108,8 @@ const loadTariffTypes = async () => {
   tariffTypesLoading.value = true;
   tariffTypesError.value = null;
   try {
-    const res = await tariffTypeService.getTariffTypes({ all: true, per_page: 500, sort_by: 'name', sort_dir: 'asc' });
-    const rawList = res.data?.data || res.data || [];
+    const res = await lookupService.getTariffTypes({ is_active: true });
+    const rawList = Array.isArray(res) ? res : (res?.data?.data || res?.data || []);
     const uniqueMap = new Map();
     for (const item of rawList) {
       if (item && item.id && !uniqueMap.has(item.id)) {
@@ -195,10 +194,11 @@ const openAddModal = () => {
 };
 
 const openEditModal = async (item) => {
+  editingItem.value = null;
+  modalErrors.value = {};
   try {
     const detail = await getProcedure(item.id);
     editingItem.value = { ...detail };
-    modalErrors.value = {};
     isModalOpen.value = true;
   } catch (err) {
     console.error(err);

@@ -43,8 +43,10 @@ const form = ref({
 const initialProcedure = ref(null)
 const formErrors = ref({})
 const generalError = ref('')
+const detailError = ref('')
 const loadingDetail = ref(false)
 const employeeSelectRef = ref(null)
+let latestLoadId = 0
 
 const resetForm = () => {
   form.value = {
@@ -54,29 +56,43 @@ const resetForm = () => {
   initialProcedure.value = null
   formErrors.value = {}
   generalError.value = ''
+  detailError.value = ''
   if (employeeSelectRef.value) {
     employeeSelectRef.value.setInitialOptions([])
   }
 }
 
 const loadDetail = async (id) => {
+  const loadId = ++latestLoadId
   loadingDetail.value = true
   generalError.value = ''
+  detailError.value = ''
   try {
     const data = await ProcedureUserMappingService.getMapping(id)
+    if (loadId !== latestLoadId) return
+
     form.value.procedure_id = data.procedure?.id || id
     initialProcedure.value = data.procedure || null
     form.value.employee_ids = data.employees?.map(e => e.id) || []
-    
+
     await nextTick()
+    if (loadId !== latestLoadId) return
     if (employeeSelectRef.value && data.employees) {
       employeeSelectRef.value.setInitialOptions(data.employees)
     }
   } catch (err) {
+    if (loadId !== latestLoadId) return
     console.error('Error loading detail mapping:', err)
-    generalError.value = err.response?.data?.message || 'Gagal memuat detail mapping tindakan user.'
+    form.value = { procedure_id: '', employee_ids: [] }
+    initialProcedure.value = null
+    if (employeeSelectRef.value) {
+      employeeSelectRef.value.setInitialOptions([])
+    }
+    detailError.value = err.response?.data?.message || 'Gagal memuat detail mapping tindakan user.'
   } finally {
-    loadingDetail.value = false
+    if (loadId === latestLoadId) {
+      loadingDetail.value = false
+    }
   }
 }
 
@@ -86,18 +102,10 @@ watch(
     if (open) {
       resetForm()
       if (currentId) {
-        if (props.item && props.item.id === currentId) {
-          form.value.procedure_id = props.item.procedure?.id || currentId
-          initialProcedure.value = props.item.procedure || null
-          form.value.employee_ids = props.item.employees?.map(e => e.id) || []
-          await nextTick()
-          if (employeeSelectRef.value && props.item.employees) {
-            employeeSelectRef.value.setInitialOptions(props.item.employees)
-          }
-        }
         await loadDetail(currentId)
       }
     } else {
+      ++latestLoadId
       resetForm()
     }
   },
@@ -167,7 +175,7 @@ const handleSubmit = async () => {
     :is-open="isModalOpen"
     :title="isEditMode ? 'Edit Mapping Tindakan User' : 'Tambah Mapping Tindakan User'"
     :is-submitting="submitting"
-    :is-submit-disabled="loadingDetail || (!isEditMode && !form.procedure_id) || form.employee_ids.length === 0"
+    :is-submit-disabled="loadingDetail || Boolean(detailError) || (!isEditMode && !form.procedure_id) || form.employee_ids.length === 0"
     :submit-text="isEditMode ? 'Simpan Perubahan' : 'Simpan'"
     size="md"
     @close="handleClose"
@@ -175,6 +183,10 @@ const handleSubmit = async () => {
   >
     <div v-if="loadingDetail" class="text-center py-8 text-secondary">
       Memuat detail mapping...
+    </div>
+
+    <div v-else-if="detailError" class="alert alert-danger mb-4" role="alert">
+      <p>{{ detailError }}</p>
     </div>
 
     <div v-else class="modal-form-content">

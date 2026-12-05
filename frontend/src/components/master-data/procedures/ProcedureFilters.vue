@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch } from 'vue';
+import { ref, watch, onUnmounted } from 'vue';
 import MasterDataSearchInput from '@/components/master-data/shared/MasterDataSearchInput.vue';
 
 const props = defineProps({
@@ -39,6 +39,7 @@ const localSearch = ref(props.filters.search || '');
 let searchTimeout = null;
 
 watch(localSearch, (newVal) => {
+  if (newVal === (props.filters.search || '')) return;
   if (searchTimeout) clearTimeout(searchTimeout);
   searchTimeout = setTimeout(() => {
     emit('filter', { key: 'search', value: newVal });
@@ -49,6 +50,10 @@ watch(() => props.filters.search, (newVal) => {
   if (localSearch.value !== newVal) {
     localSearch.value = newVal || '';
   }
+});
+
+onUnmounted(() => {
+  if (searchTimeout) clearTimeout(searchTimeout);
 });
 </script>
 

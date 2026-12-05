@@ -19,20 +19,33 @@ use App\Http\Controllers\Api\V1\MasterData\EmployeeController;
 use App\Http\Controllers\Api\V1\MasterData\EmployeeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\GuarantorController;
 use App\Http\Controllers\Api\V1\MasterData\GuarantorOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\Icd9CmOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\LetterTypeController;
 use App\Http\Controllers\Api\V1\MasterData\LetterTypeOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\MedicalProcedureController;
+use App\Http\Controllers\Api\V1\MasterData\MedicalProcedureOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\OccupationController;
 use App\Http\Controllers\Api\V1\MasterData\OccupationOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\PolyclinicController;
 use App\Http\Controllers\Api\V1\MasterData\PolyclinicOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\PositionController;
 use App\Http\Controllers\Api\V1\MasterData\PositionOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\ProcedureCategoryController;
+use App\Http\Controllers\Api\V1\MasterData\ProcedureCategoryOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\ProcedurePackageController;
+use App\Http\Controllers\Api\V1\MasterData\ProcedurePackageOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\ProcedureUserMappingController;
 use App\Http\Controllers\Api\V1\MasterData\ProvinceOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\RegencyController;
 use App\Http\Controllers\Api\V1\MasterData\RegencyOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\ReportGroupOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\ServiceTypeController;
 use App\Http\Controllers\Api\V1\MasterData\ServiceTypeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\SpecializationOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\TariffComponentController;
+use App\Http\Controllers\Api\V1\MasterData\TariffComponentOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\TariffTypeController;
+use App\Http\Controllers\Api\V1\MasterData\TariffTypeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\VillageController;
 use App\Http\Controllers\Api\V1\MasterData\VillageOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\WarehouseOptionsController;
@@ -45,12 +58,18 @@ use App\Models\MasterData\Education;
 use App\Models\MasterData\Employee;
 use App\Models\MasterData\Guarantor;
 use App\Models\MasterData\LetterType;
+use App\Models\MasterData\MedicalProcedure;
 use App\Models\MasterData\Occupation;
 use App\Models\MasterData\Polyclinic;
 use App\Models\MasterData\Position;
+use App\Models\MasterData\ProcedureCategory;
+use App\Models\MasterData\ProcedurePackage;
+use App\Models\MasterData\ProcedureUserMapping;
 use App\Models\MasterData\Regency;
 use App\Models\MasterData\ServiceType;
 use App\Models\MasterData\Specialization;
+use App\Models\MasterData\TariffComponent;
+use App\Models\MasterData\TariffType;
 use App\Models\MasterData\Village;
 use Illuminate\Support\Facades\Route;
 
@@ -196,7 +215,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
         });
 
         Route::get('lookups/employees', EmployeeOptionsController::class)->name('lookups.employees')
-            ->middleware('menu:'.implode(',', [Employee::MENU_LINK, 'masterdata/tindakan_user/']));
+            ->middleware('menu:'.implode(',', [Employee::MENU_LINK, ProcedureUserMapping::MENU_LINK]));
 
         Route::get('lookups/positions', PositionOptionsController::class)->name('lookups.positions')
             ->middleware('menu:'.implode(',', [Employee::MENU_LINK, Position::MENU_LINK]));
@@ -205,6 +224,66 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['position' => '[0-9]+'])->group(function () {
                 Route::patch('positions/{position}/status', [PositionController::class, 'status'])->name('positions.status');
                 Route::apiResource('positions', PositionController::class);
+            });
+        });
+
+        Route::middleware('menu:'.ProcedureCategory::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['procedure_category' => '[0-9]+'])->group(function () {
+                Route::patch('procedure-categories/{procedure_category}/status', [ProcedureCategoryController::class, 'status'])->name('procedure-categories.status');
+                Route::apiResource('procedure-categories', ProcedureCategoryController::class);
+            });
+        });
+
+        Route::get('lookups/procedure-categories', ProcedureCategoryOptionsController::class)->name('lookups.procedure-categories')
+            ->middleware('menu:'.implode(',', [ProcedureCategory::MENU_LINK, MedicalProcedure::MENU_LINK, ProcedurePackage::MENU_LINK]));
+
+        Route::middleware('menu:'.TariffComponent::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['tariff_component' => '[0-9]+'])->group(function () {
+                Route::patch('tariff-components/{tariff_component}/status', [TariffComponentController::class, 'status'])->name('tariff-components.status');
+                Route::apiResource('tariff-components', TariffComponentController::class);
+            });
+        });
+
+        Route::get('lookups/tariff-components', TariffComponentOptionsController::class)->name('lookups.tariff-components')
+            ->middleware('menu:'.implode(',', [TariffComponent::MENU_LINK, 'masterdata/jenis_tarif/']));
+
+        Route::middleware('menu:'.TariffType::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['tariff_type' => '[0-9]+'])->group(function () {
+                Route::patch('tariff-types/{tariff_type}/status', [TariffTypeController::class, 'status'])->name('tariff-types.status');
+                Route::apiResource('tariff-types', TariffTypeController::class);
+            });
+        });
+
+        Route::get('lookups/tariff-types', TariffTypeOptionsController::class)->name('lookups.tariff-types')
+            ->middleware('menu:'.implode(',', [TariffType::MENU_LINK, MedicalProcedure::MENU_LINK, ProcedurePackage::MENU_LINK]));
+
+        Route::middleware('menu:'.MedicalProcedure::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['procedure' => '[0-9]+'])->group(function () {
+                Route::get('procedures/export', [MedicalProcedureController::class, 'export'])->name('procedures.export');
+                Route::patch('procedures/{procedure}/visibility', [MedicalProcedureController::class, 'status'])->name('procedures.visibility');
+                Route::apiResource('procedures', MedicalProcedureController::class);
+            });
+
+            Route::get('lookups/icd9-cms', Icd9CmOptionsController::class)->name('lookups.icd9-cms');
+            Route::get('lookups/report-groups', ReportGroupOptionsController::class)->name('lookups.report-groups');
+        });
+
+        Route::get('lookups/procedures', MedicalProcedureOptionsController::class)->name('lookups.procedures')
+            ->middleware('menu:'.implode(',', [MedicalProcedure::MENU_LINK, ProcedurePackage::MENU_LINK, ProcedureUserMapping::MENU_LINK]));
+
+        Route::middleware('menu:'.ProcedurePackage::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['procedure_package' => '[0-9]+'])->group(function () {
+                Route::patch('procedure-packages/{procedure_package}/status', [ProcedurePackageController::class, 'status'])->name('procedure-packages.status');
+                Route::apiResource('procedure-packages', ProcedurePackageController::class);
+            });
+
+            Route::get('lookups/procedure-packages', ProcedurePackageOptionsController::class)->name('lookups.procedure-packages');
+        });
+
+        Route::middleware('menu:'.ProcedureUserMapping::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['procedure' => '[0-9]+'])->group(function () {
+                Route::apiResource('procedure-user-mappings', ProcedureUserMappingController::class)
+                    ->parameters(['procedure-user-mappings' => 'procedure']);
             });
         });
     });

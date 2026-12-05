@@ -1,39 +1,31 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { mount } from '@vue/test-utils';
 import TariffComponentFormModal from '../TariffComponentFormModal.vue';
 
 describe('TariffComponentFormModal.vue', () => {
-  beforeEach(() => {
-    const el = document.createElement('div');
-    el.id = 'modal-target';
-    document.body.appendChild(el);
-  });
-
-  afterEach(() => {
-    document.body.innerHTML = '';
-  });
-
-  it('renders correctly when open for adding', async () => {
+  it('renders correctly when open for adding', () => {
     const wrapper = mount(TariffComponentFormModal, {
       props: {
         isOpen: true,
-        editData: null,
+        editData: null
       },
       global: {
         stubs: {
-          teleport: true
+          Teleport: true
         }
       }
     });
 
-    expect(wrapper.text()).toContain('Tambah Komponen');
+    expect(wrapper.text()).toContain('Tambah Komponen Tindakan');
+    expect(wrapper.find('#code').element.value).toBe('');
     expect(wrapper.find('#name').element.value).toBe('');
     expect(wrapper.find('#description').element.value).toBe('');
   });
 
-  it('renders correctly when open for editing', async () => {
+  it('renders correctly when open for editing', () => {
     const editData = {
       id: 1,
+      code: 'KMP-JMD',
       name: 'Test Component',
       description: 'Test Description',
       is_active: false
@@ -42,63 +34,77 @@ describe('TariffComponentFormModal.vue', () => {
     const wrapper = mount(TariffComponentFormModal, {
       props: {
         isOpen: true,
-        editData,
+        editData
       },
       global: {
         stubs: {
-          teleport: true
+          Teleport: true
         }
       }
     });
 
-    expect(wrapper.text()).toContain('Edit Komponen');
+    expect(wrapper.text()).toContain('Edit Komponen Tindakan');
+    expect(wrapper.find('#code').element.value).toBe('KMP-JMD');
     expect(wrapper.find('#name').element.value).toBe('Test Component');
     expect(wrapper.find('#description').element.value).toBe('Test Description');
   });
 
-  it('emits save event with correct data when form is submitted', async () => {
+  it('emits submit event with trimmed payload and null for blank optional fields', async () => {
     const wrapper = mount(TariffComponentFormModal, {
       props: {
         isOpen: true,
-        editData: null,
+        editData: null
       },
       global: {
         stubs: {
-          teleport: true
+          Teleport: true
         }
       }
     });
 
+    await wrapper.find('#code').setValue('  KMP-01  ');
     await wrapper.find('#name').setValue(' New Component ');
-    await wrapper.find('#description').setValue(' Description ');
-    
-    // trigger submit
+    await wrapper.find('#description').setValue('   ');
+
     await wrapper.find('form').trigger('submit.prevent');
 
-    expect(wrapper.emitted('save')).toBeTruthy();
-    expect(wrapper.emitted('save')[0][0]).toEqual({
-      name: 'New Component',
-      description: 'Description',
-      is_active: true
-    });
+    expect(wrapper.emitted('submit')).toEqual([
+      [
+        {
+          code: 'KMP-01',
+          name: 'New Component',
+          description: null
+        }
+      ]
+    ]);
   });
 
-  it('emits close event when batal is clicked', async () => {
+  it('maps validation errors to form fields and emits close on batal', async () => {
     const wrapper = mount(TariffComponentFormModal, {
       props: {
         isOpen: true,
         editData: null,
+        errors: {
+          code: ['Kode komponen maksimal 50 karakter.'],
+          name: ['Nama komponen tindakan wajib diisi.']
+        }
       },
       global: {
         stubs: {
-          teleport: true
+          Teleport: true
         }
       }
     });
 
-    // Click Batal button
-    await wrapper.findAll('button').filter(b => b.text() === 'Batal').at(0).trigger('click');
+    const feedbacks = wrapper.findAll('.invalid-feedback').map((node) => node.text());
+    expect(feedbacks).toEqual([
+      'Kode komponen maksimal 50 karakter.',
+      'Nama komponen tindakan wajib diisi.'
+    ]);
+    expect(wrapper.find('#code').classes()).toContain('is-invalid');
+    expect(wrapper.find('#name').classes()).toContain('is-invalid');
 
+    await wrapper.findAll('button').find((b) => b.text() === 'Batal').trigger('click');
     expect(wrapper.emitted('close')).toBeTruthy();
   });
 });
