@@ -15,6 +15,8 @@ use App\Http\Controllers\Api\V1\MasterData\DoctorOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\DoctorScheduleController;
 use App\Http\Controllers\Api\V1\MasterData\EducationController;
 use App\Http\Controllers\Api\V1\MasterData\EducationOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\EmployeeController;
+use App\Http\Controllers\Api\V1\MasterData\EmployeeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\GuarantorController;
 use App\Http\Controllers\Api\V1\MasterData\GuarantorOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\LetterTypeController;
@@ -23,6 +25,8 @@ use App\Http\Controllers\Api\V1\MasterData\OccupationController;
 use App\Http\Controllers\Api\V1\MasterData\OccupationOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\PolyclinicController;
 use App\Http\Controllers\Api\V1\MasterData\PolyclinicOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\PositionController;
+use App\Http\Controllers\Api\V1\MasterData\PositionOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\ProvinceOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\RegencyController;
 use App\Http\Controllers\Api\V1\MasterData\RegencyOptionsController;
@@ -38,10 +42,12 @@ use App\Models\MasterData\District;
 use App\Models\MasterData\Doctor;
 use App\Models\MasterData\DoctorSchedule;
 use App\Models\MasterData\Education;
+use App\Models\MasterData\Employee;
 use App\Models\MasterData\Guarantor;
 use App\Models\MasterData\LetterType;
 use App\Models\MasterData\Occupation;
 use App\Models\MasterData\Polyclinic;
+use App\Models\MasterData\Position;
 use App\Models\MasterData\Regency;
 use App\Models\MasterData\ServiceType;
 use App\Models\MasterData\Specialization;
@@ -179,6 +185,26 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['doctor_schedule' => '[0-9]+'])->group(function () {
                 Route::get('doctor-schedules/recap', [DoctorScheduleController::class, 'recap'])->name('doctor-schedules.recap');
                 Route::apiResource('doctor-schedules', DoctorScheduleController::class);
+            });
+        });
+
+        Route::middleware('menu:'.Employee::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['employee' => '[0-9]+'])->group(function () {
+                Route::patch('employees/{employee}/status', [EmployeeController::class, 'status'])->name('employees.status');
+                Route::apiResource('employees', EmployeeController::class);
+            });
+        });
+
+        Route::get('lookups/employees', EmployeeOptionsController::class)->name('lookups.employees')
+            ->middleware('menu:'.Employee::MENU_LINK);
+
+        Route::get('lookups/positions', PositionOptionsController::class)->name('lookups.positions')
+            ->middleware('menu:'.implode(',', [Employee::MENU_LINK, Position::MENU_LINK]));
+
+        Route::middleware('menu:'.Position::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['position' => '[0-9]+'])->group(function () {
+                Route::patch('positions/{position}/status', [PositionController::class, 'status'])->name('positions.status');
+                Route::apiResource('positions', PositionController::class);
             });
         });
     });

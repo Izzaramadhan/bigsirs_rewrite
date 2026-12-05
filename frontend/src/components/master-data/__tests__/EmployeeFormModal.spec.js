@@ -2,6 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import EmployeeFormModal from '../EmployeeFormModal.vue';
 import employeeService from '../../../services/employee.service';
+import lookupService from '../../../services/lookup.service';
 
 vi.mock('../../../services/employee.service', () => ({
   default: {
@@ -26,6 +27,13 @@ vi.mock('../../../services/lookup.service', () => ({
 describe('EmployeeFormModal.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    employeeService.getPositions.mockResolvedValue({ data: [] });
+    lookupService.getOccupations.mockResolvedValue([]);
+    lookupService.getEducations.mockResolvedValue([]);
+    lookupService.getProvinces.mockResolvedValue([]);
+    lookupService.getRegencies.mockResolvedValue([]);
+    lookupService.getDistricts.mockResolvedValue([]);
+    lookupService.getVillages.mockResolvedValue([]);
     document.body.innerHTML = '';
   });
 
@@ -195,5 +203,158 @@ describe('EmployeeFormModal.vue', () => {
     const btnClose = document.body.querySelector('.btn-close');
     if (btnClose) await btnClose.click();
     expect(wrapper.emitted('close')).toBeTruthy();
+  });
+
+  it('11. Memilih Provinsi -> Kabupaten -> Kecamatan bertingkat mereset turunan dan mengabaikan respons lama', async () => {
+    const deferred = () => {
+      let resolve;
+      const promise = new Promise((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    };
+
+    employeeService.getPositions.mockResolvedValue({ data: [{ id: 1, name: 'Perawat' }] });
+    lookupService.getProvinces.mockResolvedValue([
+      { id: '01', name: 'Jawa Tengah' },
+      { id: '02', name: 'DI Yogyakarta' }
+    ]);
+
+    const regSlow = deferred();
+    const regFast = deferred();
+    lookupService.getRegencies
+      .mockReturnValueOnce(regSlow.promise)
+      .mockReturnValueOnce(regFast.promise);
+
+    lookupService.getDistricts.mockImplementation(async ({ regency_id }) => {
+      if (regency_id === '0201') {
+        return [{ id: '0201001', name: 'Kecamatan Kembar' }];
+      }
+      return [{ id: '0101001', name: 'Kecamatan Kembar' }];
+    });
+    lookupService.getVillages.mockResolvedValue([{ id: 201, name: 'Kelurahan Kembar' }]);
+
+    const wrapper = mount(EmployeeFormModal, {
+      props: { isOpen: true, employee: null },
+      global: { stubs: { Teleport: true } },
+      attachTo: document.body
+    });
+    await flushPromises();
+
+    // Pilih provinsi 01 (lambat), lalu segera ganti ke provinsi 02 (cepat)
+    await wrapper.find('#province').setValue('01');
+    await wrapper.find('#province').setValue('02');
+
+    regFast.resolve([{ id: '0201', name: 'Kota Yogyakarta' }]);
+    await flushPromises();
+
+    // Respons lama provinsi 01 tiba belakangan -> harus diabaikan
+    regSlow.resolve([{ id: '0101', name: 'Kabupaten Jepara' }]);
+    await flushPromises();
+
+    const citySelect = wrapper.find('#city');
+    expect(citySelect.text()).toContain('Kota Yogyakarta');
+    expect(citySelect.text()).not.toContain('Kabupaten Jepara');
+
+    // Pilih kabupaten & kecamatan -> kemudian ganti provinsi -> semua turunan harus ter-reset
+    await wrapper.find('#city').setValue('0201');
+    await flushPromises();
+    expect(wrapper.find('#district').text()).toContain('Kecamatan Kembar');
+
+    await wrapper.find('#district').setValue('0201001');
+    await flushPromises();
+    await wrapper.find('#village').setValue('201');
+    await flushPromises();
+    expect(wrapper.vm.form.village_id).toBe(201);
+
+    lookupService.getRegencies.mockResolvedValueOnce([{ id: '0101', name: 'Kabupaten Jepara' }]);
+    await wrapper.find('#province').setValue('01');
+    await flushPromises();
+
+    expect(wrapper.vm.form.regency_id).toBe('');
+    expect(wrapper.vm.form.district_id).toBe('');
+    expect(wrapper.vm.form.village_id).toBe('');
+  });
+
+  it('12. Mode edit mengisi opsi lama nonaktif serta mengabaikan respons edit lama saat berpindah pegawai', async () => {
+    const deferred = () => {
+      let resolve;
+      const promise = new Promise((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    };
+
+    employeeService.getPositions.mockResolvedValue({ data: [{ id: 1, name: 'Perawat' }] });
+    lookupService.getProvinces.mockResolvedValue([{ id: '01', name: 'Jawa Tengah' }]);
+    lookupService.getRegencies.mockResolvedValue([{ id: '0101', name: 'Kabupaten Jepara' }]);
+    lookupService.getDistricts.mockResolvedValue([]);
+    lookupService.getVillages.mockResolvedValue([{ id: 101, name: 'Kelurahan Satu' }]);
+
+    const reqA = deferred();
+    const reqB = deferred();
+    employeeService.getEmployee.mockImplementation((id) => (id === 10 ? reqA.promise : reqB.promise));
+
+    const wrapper = createWrapper({ isOpen: true, employee: { id: 10 } });
+    // Tunggu initial lookups selesai agar getEmployee(10) sudah terkirim
+    await new Promise((r) => setTimeout(r, 0));
+    await wrapper.setProps({ employee: { id: 20 } });
+    await new Promise((r) => setTimeout(r, 0));
+
+    reqB.resolve({
+      data: {
+        id: 20,
+        code: 'NIP-20',
+        name: 'Pegawai B',
+        position_id: 99,
+        position: { id: 99, name: 'Jabatan Lama', is_active: false },
+        province_id: '01',
+        regency_id: '0101',
+        district_id: '0101099',
+        district: { id: '0101099', name: 'Kecamatan Lama', is_active: false },
+        village_id: 202,
+        village: { id: 202, name: 'Kelurahan Halaman Dua', is_active: true }
+      }
+    });
+    await flushPromises();
+
+    reqA.resolve({
+      data: {
+        id: 10,
+        code: 'NIP-10',
+        name: 'Pegawai A'
+      }
+    });
+    await flushPromises();
+
+    expect(wrapper.vm.form.name).toBe('Pegawai B');
+    expect(document.body.querySelector('#position').textContent).toContain('Jabatan Lama');
+    expect(document.body.querySelector('#district').textContent).toContain('Kecamatan Lama');
+    expect(document.body.querySelector('#village').textContent).toContain('Kelurahan Halaman Dua');
+    expect(wrapper.vm.form.village_id).toBe(202);
+  });
+
+  it('13. Menampilkan error validasi 422 per field saat simpan gagal', async () => {
+    employeeService.createEmployee.mockRejectedValueOnce({
+      response: {
+        status: 422,
+        data: {
+          errors: {
+            code: ['NIP pegawai sudah digunakan.'],
+            national_id: ['Nomor KTP (NIK) sudah terdaftar pada data person lain.']
+          }
+        }
+      }
+    });
+
+    const wrapper = createWrapper({ isOpen: true, employee: null });
+    await flushPromises();
+
+    wrapper.vm.form.name = 'Pegawai Uji';
+    await wrapper.vm.handleSubmit();
+    await flushPromises();
+
+    expect(wrapper.vm.fieldError('code')).toBe('NIP pegawai sudah digunakan.');
+    expect(wrapper.vm.fieldError('national_id')).toBe('Nomor KTP (NIK) sudah terdaftar pada data person lain.');
   });
 });

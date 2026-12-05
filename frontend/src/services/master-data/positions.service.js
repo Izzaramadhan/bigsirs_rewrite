@@ -21,6 +21,10 @@ class PositionsService {
     return response.data;
   }
 
+  async updateStatus(id, isActive) {
+    const response = await axios.patch(`/master-data/positions/${id}/status`, { is_active: isActive });
+    return response.data;
+  }
 
   async deletePosition(id) {
     const response = await axios.delete(`/master-data/positions/${id}`);

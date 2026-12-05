@@ -1,5 +1,4 @@
 <script setup>
-import { defineProps, defineEmits } from 'vue';
 import MasterDataActionButtons from '@/components/master-data/shared/MasterDataActionButtons.vue';
 import MasterDataSkeletonRow from '@/components/master-data/shared/MasterDataSkeletonRow.vue';
 
@@ -19,10 +18,14 @@ const props = defineProps({
   loading: {
     type: Boolean,
     default: false
+  },
+  statusLoadingId: {
+    type: [Number, String],
+    default: null
   }
 });
 
-const emit = defineEmits(['sort', 'edit', 'delete']);
+const emit = defineEmits(['sort', 'edit', 'delete', 'toggle-status']);
 
 const getRowNumber = (index, pagination) => {
   return (pagination.current_page - 1) * pagination.per_page + index + 1;
@@ -76,14 +79,26 @@ const handleSort = (column) => {
               <td class="col-no text-muted">{{ getRowNumber(index, pagination) }}</td>
               <td class="code-text">{{ item.code || '-' }}</td>
               <td class="col-name font-medium text-navy">{{ item.name || item.person?.name || '-' }}</td>
-              <td>{{ item.position?.name || '-' }}</td>
+              <td>{{ item.position?.name || item.profession || '-' }}</td>
               <td class="actions-cell">
-                <MasterDataActionButtons 
-                  :is-active="true"
-                  :show-toggle="false"
-                  @edit="emit('edit', item)"
-                  @delete="emit('delete', item)"
-                />
+                <div class="action-group">
+                  <button
+                    type="button"
+                    class="status-pill"
+                    :class="item.is_active !== false ? 'status-pill--active' : 'status-pill--inactive'"
+                    :disabled="statusLoadingId === item.id"
+                    :title="item.is_active !== false ? 'Nonaktifkan pegawai' : 'Aktifkan pegawai'"
+                    @click="emit('toggle-status', item)"
+                  >
+                    {{ statusLoadingId === item.id ? 'Memproses...' : (item.is_active !== false ? 'Aktif' : 'Nonaktif') }}
+                  </button>
+                  <MasterDataActionButtons 
+                    :is-active="item.is_active !== false"
+                    :show-toggle="false"
+                    @edit="emit('edit', item)"
+                    @delete="emit('delete', item)"
+                  />
+                </div>
               </td>
             </tr>
           </template>
@@ -94,6 +109,39 @@ const handleSort = (column) => {
 </template>
 
 <style scoped>
+.action-group {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.status-pill {
+  padding: 0.25rem 0.65rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.status-pill--active {
+  background: #dcfce7;
+  color: #166534;
+  border-color: #bbf7d0;
+}
+
+.status-pill--inactive {
+  background: #f1f5f9;
+  color: #475569;
+  border-color: #cbd5e1;
+}
+
+.status-pill:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 @media (max-width: 1200px) {
   .hide-md { display: none; }
 }

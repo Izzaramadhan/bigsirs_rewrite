@@ -24,32 +24,40 @@ const props = defineProps({
 const emit = defineEmits(['close', 'submit']);
 
 const form = reactive({
+  code: '',
   name: '',
   description: ''
 });
 
 const populateForm = (data) => {
+  form.code = data.code || '';
   form.name = data.name || '';
   form.description = data.description || '';
 };
 
 const resetForm = () => {
+  form.code = '';
   form.name = '';
   form.description = '';
 };
 
-watch(() => props.isOpen, (isOpen) => {
-  if (!isOpen) return;
+watch(
+  () => [props.isOpen, props.position],
+  ([isOpen, position]) => {
+    if (!isOpen) return;
 
-  if (props.position) {
-    populateForm(props.position);
-  } else {
-    resetForm();
-  }
-}, { immediate: true });
+    if (position) {
+      populateForm(position);
+    } else {
+      resetForm();
+    }
+  },
+  { immediate: true }
+);
 
 const handleSubmit = () => {
   const payload = {
+    code: form.code ? form.code.trim() : null,
     name: form.name.trim(),
     description: form.description ? form.description.trim() : null
   };
@@ -69,17 +77,33 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
     @submit="handleSubmit"
   >
     <div class="modal-form">
-      <!-- General error -->
       <div v-if="errors.general" class="alert-error">
         {{ errors.general }}
       </div>
 
       <div class="form-group">
+        <label for="code" class="form-label">Kode Jabatan</label>
+        <input
+          id="code"
+          v-model="form.code"
+          type="text"
+          autocomplete="off"
+          maxlength="20"
+          class="form-control"
+          :class="{ 'is-invalid': fieldError('code') }"
+          placeholder="Opsional, misal: JBT-ADM"
+        >
+        <div v-if="fieldError('code')" class="invalid-feedback">{{ fieldError('code') }}</div>
+      </div>
+
+      <div class="form-group">
         <label for="name" class="form-label required">Nama Jabatan</label>
-        <input autocomplete="off"
+        <input
           id="name"
           v-model="form.name"
           type="text"
+          autocomplete="off"
+          maxlength="50"
           class="form-control"
           :class="{ 'is-invalid': fieldError('name') }"
           placeholder="Misal: Administrator"
@@ -93,6 +117,7 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null;
         <textarea
           id="description"
           v-model="form.description"
+          maxlength="50"
           class="form-control form-textarea"
           :class="{ 'is-invalid': fieldError('description') }"
           placeholder="Misal: Deskripsi lengkap tentang jabatan ini..."

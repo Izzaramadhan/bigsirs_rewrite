@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { computed, ref, onMounted } from 'vue';
 import { useEmployees } from '@/composables/useEmployees';
 import EmployeeTable from '@/components/master-data/employees/EmployeeTable.vue';
 import EmployeeFilters from '@/components/master-data/employees/EmployeeFilters.vue';
@@ -19,6 +19,7 @@ const {
   loading,
   error,
   fetchEmployees,
+  toggleStatus,
   deleteEmployee,
   setPage,
   setSort
@@ -29,6 +30,13 @@ const deleteDialogOpen = ref(false);
 const formMode = ref('create');
 const selectedEmployee = ref(null);
 const detailLoading = ref(false);
+const statusLoadingId = ref(null);
+
+const hasActiveFilter = computed(() => Boolean(
+  filters.search
+  || filters.position_id
+  || (filters.is_active !== '' && filters.is_active !== null && filters.is_active !== undefined)
+));
 
 const toast = ref({
   show: false,
@@ -52,7 +60,7 @@ const openCreateEmployee = () => {
 };
 
 const openEditEmployee = (row) => {
-  selectedEmployee.value = row;
+  selectedEmployee.value = { ...row };
   formMode.value = 'edit';
   isEditOpen.value = true;
 };
@@ -67,6 +75,14 @@ const handleFilter = ({ key, value }) => {
   fetchEmployees();
 };
 
+const handleResetFilters = () => {
+  filters.search = '';
+  filters.position_id = '';
+  filters.is_active = '';
+  pagination.current_page = 1;
+  fetchEmployees();
+};
+
 const handleEmployeeSaved = () => {
   isEditOpen.value = false;
   showToast({
@@ -75,6 +91,28 @@ const handleEmployeeSaved = () => {
     message: formMode.value === 'edit' ? 'Data pegawai berhasil diperbarui.' : 'Data pegawai berhasil ditambahkan.'
   });
   fetchEmployees();
+};
+
+const handleToggleStatus = async (item) => {
+  statusLoadingId.value = item.id;
+  const targetActive = item.is_active === false;
+  const result = await toggleStatus(item.id, targetActive);
+  statusLoadingId.value = null;
+
+  if (result.success) {
+    showToast({
+      type: 'success',
+      title: 'Berhasil',
+      message: targetActive ? 'Pegawai diaktifkan.' : 'Pegawai dinonaktifkan.'
+    });
+    fetchEmployees();
+  } else {
+    showToast({
+      type: 'error',
+      title: 'Gagal Mengubah Status',
+      message: result.error?.response?.data?.message || 'Status pegawai gagal diubah.'
+    });
+  }
 };
 
 const openDeleteDialog = (item) => {
@@ -94,7 +132,6 @@ const handleDeleteConfirm = async () => {
       title: 'Berhasil',
       message: 'Data pegawai berhasil dihapus.'
     });
-    // Adjust pagination if needed
     if (items.value.length === 1 && pagination.current_page > 1) {
       pagination.current_page--;
     }
@@ -152,6 +189,7 @@ onMounted(() => {
         :filters="filters"
         :loading="loading"
         @filter="handleFilter"
+        @reset="handleResetFilters"
         @refresh="fetchEmployees"
       />
       
@@ -164,9 +202,9 @@ onMounted(() => {
       <template v-else>
         <MasterDataEmptyState 
           v-if="!loading && items.length === 0" 
-          :is-search="!!filters.search"
+          :is-search="hasActiveFilter"
         >
-          <template #action v-if="!filters.search">
+          <template #action v-if="!hasActiveFilter">
             <button class="btn-primary" @click="openCreateEmployee">Tambah Pegawai</button>
           </template>
         </MasterDataEmptyState>
@@ -177,8 +215,10 @@ onMounted(() => {
             :pagination="pagination"
             :sort="sort"
             :loading="loading"
+            :status-loading-id="statusLoadingId"
             @sort="setSort"
             @edit="openEditEmployee"
+            @toggle-status="handleToggleStatus"
             @delete="openDeleteDialog"
           />
           

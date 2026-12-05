@@ -1,6 +1,7 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { computed, ref, onMounted } from 'vue';
 import { usePositions } from '@/composables/usePositions';
+import { positionsService } from '@/services/master-data/positions.service';
 import PositionTable from '@/components/master-data/positions/PositionTable.vue';
 import PositionFilters from '@/components/master-data/positions/PositionFilters.vue';
 import PositionFormModal from '@/components/master-data/positions/PositionFormModal.vue';
@@ -15,20 +16,31 @@ const {
   items,
   pagination,
   filters,
+  sort,
   loading,
   submitting,
   error,
   fetchPositions,
   createPosition,
   updatePosition,
+  toggleStatus,
   deletePosition,
-  setPage
+  setPage,
+  setSort
 } = usePositions();
 
 const formModalOpen = ref(false);
 const deleteDialogOpen = ref(false);
 const selectedPosition = ref(null);
 const formErrors = ref({});
+const statusLoadingId = ref(null);
+let latestEditRequest = 0;
+
+const hasActiveFilter = computed(() => Boolean(
+  filters.search
+  || (filters.is_active !== '' && filters.is_active !== null && filters.is_active !== undefined)
+));
+
 const toast = ref({
   show: false,
   type: 'success',
@@ -45,15 +57,30 @@ const closeToast = () => {
 };
 
 const openAddModal = () => {
+  latestEditRequest += 1;
   selectedPosition.value = null;
   formErrors.value = {};
   formModalOpen.value = true;
 };
 
-const openEditModal = (item) => {
-  selectedPosition.value = item;
+const openEditModal = async (item) => {
+  const requestId = ++latestEditRequest;
   formErrors.value = {};
+  selectedPosition.value = { ...item };
   formModalOpen.value = true;
+
+  try {
+    const response = await positionsService.getPosition(item.id);
+    if (requestId !== latestEditRequest) return;
+
+    const detail = response?.data || response;
+    if (detail?.id) {
+      selectedPosition.value = detail;
+    }
+  } catch (err) {
+    if (requestId !== latestEditRequest) return;
+    console.error('Failed to load position detail:', err);
+  }
 };
 
 const openDeleteDialog = (item) => {
@@ -65,6 +92,35 @@ const handleFilter = ({ key, value }) => {
   filters[key] = value;
   pagination.current_page = 1;
   fetchPositions();
+};
+
+const handleResetFilters = () => {
+  filters.search = '';
+  filters.is_active = '';
+  pagination.current_page = 1;
+  fetchPositions();
+};
+
+const handleToggleStatus = async (item) => {
+  statusLoadingId.value = item.id;
+  const targetActive = item.is_active === false;
+  const result = await toggleStatus(item.id, targetActive);
+  statusLoadingId.value = null;
+
+  if (result.success) {
+    showToast({
+      type: 'success',
+      title: 'Berhasil',
+      message: targetActive ? 'Jabatan diaktifkan.' : 'Jabatan dinonaktifkan.'
+    });
+    fetchPositions();
+  } else {
+    showToast({
+      type: 'error',
+      title: 'Gagal Mengubah Status',
+      message: result.error?.response?.data?.message || 'Status jabatan gagal diubah.'
+    });
+  }
 };
 
 const handleFormSubmit = async (payload) => {
@@ -113,7 +169,6 @@ const handleDeleteConfirm = async () => {
   if (result.success) {
     deleteDialogOpen.value = false;
     
-    // Pagination adjustment
     if (items.value.length === 1 && pagination.current_page > 1) {
       pagination.current_page--;
     }
@@ -184,6 +239,7 @@ onMounted(() => {
         :filters="filters"
         :loading="loading"
         @filter="handleFilter"
+        @reset="handleResetFilters"
         @refresh="fetchPositions"
       />
       
@@ -196,9 +252,9 @@ onMounted(() => {
       <template v-else>
         <MasterDataEmptyState 
           v-if="!loading && items.length === 0" 
-          :is-search="!!filters.search"
+          :is-search="hasActiveFilter"
         >
-          <template #action v-if="!filters.search">
+          <template #action v-if="!hasActiveFilter">
             <button class="btn-primary" @click="openAddModal">Tambah Jabatan</button>
           </template>
         </MasterDataEmptyState>
@@ -207,8 +263,12 @@ onMounted(() => {
           <PositionTable 
             :items="items"
             :pagination="pagination"
+            :sort="sort"
             :loading="loading"
+            :status-loading-id="statusLoadingId"
+            @sort="setSort"
             @edit="openEditModal"
+            @toggle-status="handleToggleStatus"
             @delete="openDeleteDialog"
           />
           

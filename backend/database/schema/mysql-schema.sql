@@ -2304,27 +2304,6 @@ CREATE TABLE `ref_item_rad` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
--- Table structure for table `ref_jabatan`
---
-
-DROP TABLE IF EXISTS `ref_jabatan`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_jabatan` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `jabatan` varchar(50) NOT NULL,
-  `deskripsi` varchar(50) DEFAULT NULL,
-  `status` enum('0','1') NOT NULL DEFAULT '1',
-  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime DEFAULT NULL,
-  `deleted_at` datetime DEFAULT NULL,
-  `id_user` int(11) NOT NULL,
-  `kode` varchar(20) DEFAULT NULL,
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=50 DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
 -- Table structure for table `ref_jenis_diet`
 --
 --
@@ -2948,33 +2927,6 @@ CREATE TABLE `ref_pasien_dokumen` (
   `id_user` int(11) NOT NULL,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Table structure for table `ref_pegawai`
---
-
-DROP TABLE IF EXISTS `ref_pegawai`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_pegawai` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `id_mpi` int(11) DEFAULT NULL,
-  `nip` varchar(30) CHARACTER SET koi8r DEFAULT NULL,
-  `id_jabatan` int(11) DEFAULT NULL,
-  `status` enum('0','1') NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `id_user` int(11) DEFAULT NULL,
-  `ttd` text,
-  PRIMARY KEY (`id`),
-  KEY `id_jabatan` (`id_jabatan`) USING BTREE,
-  KEY `id_mpi` (`id_mpi`) USING BTREE,
-  KEY `id_user` (`id_user`) USING BTREE,
-  CONSTRAINT `ref_pegawai_ibfk_1` FOREIGN KEY (`id_mpi`) REFERENCES `master_person_index` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
-  CONSTRAINT `ref_pegawai_ibfk_2` FOREIGN KEY (`id_jabatan`) REFERENCES `ref_jabatan` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
-) ENGINE=InnoDB AUTO_INCREMENT=265 DEFAULT CHARSET=latin1;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --

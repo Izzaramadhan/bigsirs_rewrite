@@ -1,6 +1,7 @@
 <script setup>
-import { ref, reactive, watch, nextTick } from 'vue';
+import { ref, reactive, watch, computed, nextTick } from 'vue';
 import { useEmployees } from '@/composables/useEmployees';
+import { useRegionOptions } from '@/composables/useRegionOptions';
 import employeeService from '@/services/employee.service';
 import lookupService from '@/services/lookup.service';
 import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue';
@@ -34,29 +35,65 @@ const positionsError = ref('');
 const lookups = reactive({
   occupations: [],
   educations: [],
-  provinces: [],
-  regencies: [],
-  districts: [],
-  villages: []
+  provinces: []
 });
 
 const lookupLoading = reactive({
   occupations: false,
   educations: false,
-  provinces: false,
-  regencies: false,
-  districts: false,
-  villages: false
+  provinces: false
 });
 
 const lookupError = reactive({
   occupations: false,
   educations: false,
-  provinces: false,
-  regencies: false,
-  districts: false,
-  villages: false
+  provinces: false
 });
+
+const normalizeOptionList = (res) => (Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []));
+
+const regencyState = useRegionOptions(
+  (provinceId) => lookupService.getRegencies({ province_id: provinceId }).then(normalizeOptionList),
+  'Kabupaten/Kota'
+);
+const districtState = useRegionOptions(
+  (regencyId) => lookupService.getDistricts({ regency_id: regencyId }).then(normalizeOptionList),
+  'Kecamatan'
+);
+const villageState = useRegionOptions(
+  (districtId) => lookupService.getVillages({ district_id: districtId }).then(normalizeOptionList),
+  'Kelurahan'
+);
+
+const legacySelection = reactive({
+  position: null,
+  occupation: null,
+  education: null,
+  province: null,
+  regency: null,
+  district: null,
+  village: null,
+  provinceId: '',
+  regencyId: '',
+  districtId: ''
+});
+
+const withLegacyOption = (list, currentObj, currentId, fallbackPrefix) => {
+  if (currentId === '' || currentId === null || currentId === undefined) {
+    return list;
+  }
+  if (list.some((item) => String(item.id) === String(currentId))) {
+    return list;
+  }
+  return [
+    ...list,
+    {
+      id: currentId,
+      name: currentObj?.name || `${fallbackPrefix} ${currentId}`,
+      is_active: currentObj?.is_active ?? false
+    }
+  ];
+};
 
 const defaultForm = {
   national_id: '',
@@ -85,9 +122,41 @@ const defaultForm = {
 
 const form = reactive({ ...defaultForm });
 
+const positionOptions = computed(() =>
+  withLegacyOption(lookupPositions.value, legacySelection.position, form.position_id, 'Jabatan')
+);
+const occupationOptions = computed(() =>
+  withLegacyOption(lookups.occupations, legacySelection.occupation, form.occupation_id, 'Pekerjaan')
+);
+const educationOptions = computed(() =>
+  withLegacyOption(lookups.educations, legacySelection.education, form.education_id, 'Pendidikan')
+);
+const provinceOptions = computed(() =>
+  withLegacyOption(lookups.provinces, legacySelection.province, form.province_id, 'Provinsi')
+);
+const regencyOptions = computed(() => {
+  if (!isEditing.value || String(form.province_id) !== String(legacySelection.provinceId)) {
+    return regencyState.options.value;
+  }
+  return withLegacyOption(regencyState.options.value, legacySelection.regency, form.regency_id, 'Kabupaten/Kota');
+});
+const districtOptions = computed(() => {
+  if (!isEditing.value || String(form.regency_id) !== String(legacySelection.regencyId)) {
+    return districtState.options.value;
+  }
+  return withLegacyOption(districtState.options.value, legacySelection.district, form.district_id, 'Kecamatan');
+});
+const villageOptions = computed(() => {
+  if (!isEditing.value || String(form.district_id) !== String(legacySelection.districtId)) {
+    return villageState.options.value;
+  }
+  return withLegacyOption(villageState.options.value, legacySelection.village, form.village_id, 'Kelurahan');
+});
+
 const fileInput = ref(null);
 const previewImage = ref(null);
 const existingSignatureUrl = ref(null);
+let latestModalRequest = 0;
 
 const loadInitialLookups = async () => {
   isPositionsLoading.value = true;
@@ -106,7 +175,7 @@ const loadInitialLookups = async () => {
     lookupLoading[key] = true;
     lookupError[key] = false;
     try {
-      lookups[key] = await fetchFn();
+      lookups[key] = normalizeOptionList(await fetchFn());
     } catch (err) {
       console.error(`Gagal memuat ${key}:`, err);
       lookupError[key] = true;
@@ -123,99 +192,90 @@ const loadInitialLookups = async () => {
 };
 
 const onProvinceChange = async () => {
-  if (!isHydrating.value) {
-    form.regency_id = '';
-    form.district_id = '';
-    form.village_id = '';
-  }
-  lookups.regencies = [];
-  lookups.districts = [];
-  lookups.villages = [];
+  if (isHydrating.value) return;
+
+  form.regency_id = '';
+  form.district_id = '';
+  form.village_id = '';
+  regencyState.reset();
+  districtState.reset();
+  villageState.reset();
+
   if (form.province_id) {
-    lookupLoading.regencies = true;
-    lookupError.regencies = false;
-    try {
-      const res = await lookupService.getRegencies({ province_id: form.province_id });
-      lookups.regencies = res.data || res;
-    } catch (err) {
-      console.error(err);
-      lookupError.regencies = true;
-    } finally {
-      lookupLoading.regencies = false;
-    }
+    await regencyState.load(form.province_id);
   }
 };
 
 const onRegencyChange = async () => {
-  if (!isHydrating.value) {
-    form.district_id = '';
-    form.village_id = '';
-  }
-  lookups.districts = [];
-  lookups.villages = [];
+  if (isHydrating.value) return;
+
+  form.district_id = '';
+  form.village_id = '';
+  districtState.reset();
+  villageState.reset();
+
   if (form.regency_id) {
-    lookupLoading.districts = true;
-    lookupError.districts = false;
-    try {
-      const res = await lookupService.getDistricts({ regency_id: form.regency_id });
-      lookups.districts = res.data || res;
-    } catch (err) {
-      console.error(err);
-      lookupError.districts = true;
-    } finally {
-      lookupLoading.districts = false;
-    }
+    await districtState.load(form.regency_id);
   }
 };
 
 const onDistrictChange = async () => {
-  if (!isHydrating.value) {
-    form.village_id = '';
-  }
-  lookups.villages = [];
+  if (isHydrating.value) return;
+
+  form.village_id = '';
+  villageState.reset();
+
   if (form.district_id) {
-    lookupLoading.villages = true;
-    lookupError.villages = false;
-    try {
-      const res = await lookupService.getVillages({ district_id: form.district_id });
-      lookups.villages = res.data || res;
-    } catch (err) {
-      console.error(err);
-      lookupError.villages = true;
-    } finally {
-      lookupLoading.villages = false;
-    }
+    await villageState.load(form.district_id);
   }
 };
 
 watch(
   () => [props.isOpen, props.employee],
   async ([isOpen, employee]) => {
+    const requestId = ++latestModalRequest;
     if (!isOpen) return;
-    
+
     errors.value = {};
     submitError.value = null;
     isLoadingData.value = true;
     isHydrating.value = true;
-    
+
+    regencyState.reset();
+    districtState.reset();
+    villageState.reset();
+    legacySelection.position = null;
+    legacySelection.occupation = null;
+    legacySelection.education = null;
+    legacySelection.province = null;
+    legacySelection.regency = null;
+    legacySelection.district = null;
+    legacySelection.village = null;
+    legacySelection.provinceId = '';
+    legacySelection.regencyId = '';
+    legacySelection.districtId = '';
+
     try {
       if (lookupPositions.value.length === 0 || lookups.provinces.length === 0) {
         await loadInitialLookups();
+        if (requestId !== latestModalRequest || !props.isOpen) return;
       }
-      
+
       if (employee) {
         isEditing.value = true;
         const detail = await employeeService.getEmployee(employee.id);
+        if (requestId !== latestModalRequest || !props.isOpen) return;
+
         const data = detail.data || detail;
-        
+
         Object.assign(form, {
           national_id: data.national_id || '',
           code: data.code || '',
           name: data.name || '',
           birth_place: data.birth_place || '',
           birth_date: data.birth_date ? String(data.birth_date).substring(0, 10) : '',
-          blood_type: data.blood_type || '',
-          religion: data.religion || '',
+          blood_type: data.blood_type === 'Unknown' ? '-' : (data.blood_type || ''),
+          religion: data.religion === 'Buddha' ? 'Budha' : (data.religion === 'Khonghucu' ? 'Khong Hucu' : (data.religion || '')),
           marital_status: data.marital_status || '',
           nationality: data.nationality || 'WNI',
           address: data.address || '',
@@ -227,25 +287,28 @@ watch(
           phone: data.phone || ''
         });
 
+        legacySelection.position = data.position || null;
+        legacySelection.occupation = data.occupation || null;
+        legacySelection.education = data.education || null;
+        legacySelection.province = data.province || null;
+        legacySelection.regency = data.regency || null;
+        legacySelection.district = data.district || null;
+        legacySelection.village = data.village || null;
+        legacySelection.provinceId = data.province_id ? String(data.province_id) : '';
+        legacySelection.regencyId = data.regency_id ? String(data.regency_id) : '';
+        legacySelection.districtId = data.district_id ? String(data.district_id) : '';
+
         form.province_id = data.province_id ? String(data.province_id) : '';
-        if (form.province_id) {
-          const res = await lookupService.getRegencies({ province_id: form.province_id });
-          lookups.regencies = res.data || res;
-        }
-        
         form.regency_id = data.regency_id ? String(data.regency_id) : '';
-        if (form.regency_id) {
-          const res = await lookupService.getDistricts({ regency_id: form.regency_id });
-          lookups.districts = res.data || res;
-        }
-        
         form.district_id = data.district_id ? String(data.district_id) : '';
-        if (form.district_id) {
-          const res = await lookupService.getVillages({ district_id: form.district_id });
-          lookups.villages = res.data || res;
-        }
-        
-        form.village_id = data.village_id ? String(data.village_id) : '';
+        form.village_id = data.village_id ? Number(data.village_id) : '';
+
+        const regionTasks = [];
+        if (form.province_id) regionTasks.push(regencyState.load(form.province_id));
+        if (form.regency_id) regionTasks.push(districtState.load(form.regency_id));
+        if (form.district_id) regionTasks.push(villageState.load(form.district_id));
+        await Promise.all(regionTasks);
+        if (requestId !== latestModalRequest || !props.isOpen) return;
 
         existingSignatureUrl.value = data.signature_url || null;
         previewImage.value = data.signature_url || null;
@@ -254,7 +317,6 @@ watch(
         if (fileInput.value) {
           fileInput.value.value = '';
         }
-
       } else {
         isEditing.value = false;
         Object.assign(form, { ...defaultForm });
@@ -265,16 +327,17 @@ watch(
         if (fileInput.value) {
           fileInput.value.value = '';
         }
-        lookups.regencies = [];
-        lookups.districts = [];
-        lookups.villages = [];
       }
     } catch (err) {
-      console.error('Failed to load employee details', err);
-      submitError.value = 'Gagal memuat detail pegawai.';
+      if (requestId === latestModalRequest) {
+        console.error('Failed to load employee details', err);
+        submitError.value = 'Gagal memuat detail pegawai.';
+      }
     } finally {
-      isLoadingData.value = false;
-      isHydrating.value = false;
+      if (requestId === latestModalRequest) {
+        isLoadingData.value = false;
+        isHydrating.value = false;
+      }
     }
   },
   { immediate: true }
@@ -347,7 +410,9 @@ const focusFirstInvalidField = () => {
   nextTick(() => {
     const errorEl = document.querySelector('.has-error');
     if (errorEl) {
-      errorEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (typeof errorEl.scrollIntoView === 'function') {
+        errorEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
       if (typeof errorEl.focus === 'function') {
         errorEl.focus();
       }
@@ -390,7 +455,7 @@ const handleSubmit = async () => {
     province_id: toNullableString(form.province_id),
     regency_id: toNullableString(form.regency_id),
     district_id: toNullableString(form.district_id),
-    village_id: toNullableString(form.village_id),
+    village_id: toNullableNumber(form.village_id),
     phone: toNullableString(form.phone)
   };
 
@@ -413,7 +478,7 @@ const handleSubmit = async () => {
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     }
-  } catch (err) {
+  } catch {
     submitError.value = 'Terjadi kesalahan sistem.';
   } finally {
     isSubmitting.value = false;
@@ -480,7 +545,7 @@ const handleSubmit = async () => {
             <label class="form-label">Golongan Darah</label>
             <select v-model="form.blood_type" class="form-select" :class="{ 'has-error': fieldError('blood_type') }">
               <option value="">Pilih Golongan Darah</option>
-              <option value="Unknown">Tidak Diketahui</option>
+              <option value="-">Tidak Diketahui</option>
               <option value="A">A</option>
               <option value="B">B</option>
               <option value="AB">AB</option>
@@ -499,8 +564,8 @@ const handleSubmit = async () => {
               <option value="Kristen">Kristen</option>
               <option value="Katolik">Katolik</option>
               <option value="Hindu">Hindu</option>
-              <option value="Buddha">Buddha</option>
-              <option value="Khonghucu">Khonghucu</option>
+              <option value="Budha">Buddha</option>
+              <option value="Khong Hucu">Khonghucu</option>
             </select>
             <div v-if="fieldError('religion')" class="error-message">{{ fieldError('religion') }}</div>
           </div>
@@ -537,7 +602,7 @@ const handleSubmit = async () => {
             <BaseSelect 
               id="education" 
               v-model="form.education_id" 
-              :options="lookups.educations" 
+              :options="educationOptions" 
               :loading="lookupLoading.educations" 
               :hasError="lookupError.educations || !!fieldError('education_id')"
               placeholder="Pilih Pendidikan"
@@ -550,7 +615,7 @@ const handleSubmit = async () => {
             <BaseSelect 
               id="occupation" 
               v-model="form.occupation_id" 
-              :options="lookups.occupations" 
+              :options="occupationOptions" 
               :loading="lookupLoading.occupations" 
               :hasError="lookupError.occupations || !!fieldError('occupation_id')"
               placeholder="Pilih Pekerjaan"
@@ -577,8 +642,8 @@ const handleSubmit = async () => {
             <BaseSelect 
               id="province" 
               v-model="form.province_id" 
-              @change="onProvinceChange"
-              :options="lookups.provinces" 
+              @update:model-value="onProvinceChange"
+              :options="provinceOptions" 
               :loading="lookupLoading.provinces" 
               :hasError="lookupError.provinces || !!fieldError('province_id')"
               placeholder="Pilih Provinsi"
@@ -591,11 +656,11 @@ const handleSubmit = async () => {
             <BaseSelect 
               id="city" 
               v-model="form.regency_id" 
-              @change="onRegencyChange"
+              @update:model-value="onRegencyChange"
               :disabled="!form.province_id"
-              :options="lookups.regencies" 
-              :loading="lookupLoading.regencies" 
-              :hasError="lookupError.regencies || !!fieldError('regency_id')"
+              :options="regencyOptions" 
+              :loading="regencyState.loading.value" 
+              :hasError="Boolean(regencyState.error.value) || !!fieldError('regency_id')"
               placeholder="Pilih Kota/Kab"
               emptyMessage="Data Kota/Kab belum tersedia"
             />
@@ -606,11 +671,11 @@ const handleSubmit = async () => {
             <BaseSelect 
               id="district" 
               v-model="form.district_id" 
-              @change="onDistrictChange"
+              @update:model-value="onDistrictChange"
               :disabled="!form.regency_id"
-              :options="lookups.districts" 
-              :loading="lookupLoading.districts" 
-              :hasError="lookupError.districts || !!fieldError('district_id')"
+              :options="districtOptions" 
+              :loading="districtState.loading.value" 
+              :hasError="Boolean(districtState.error.value) || !!fieldError('district_id')"
               placeholder="Pilih Kecamatan"
               emptyMessage="Data Kecamatan belum tersedia"
             />
@@ -622,9 +687,9 @@ const handleSubmit = async () => {
               id="village" 
               v-model="form.village_id" 
               :disabled="!form.district_id"
-              :options="lookups.villages" 
-              :loading="lookupLoading.villages" 
-              :hasError="lookupError.villages || !!fieldError('village_id')"
+              :options="villageOptions" 
+              :loading="villageState.loading.value" 
+              :hasError="Boolean(villageState.error.value) || !!fieldError('village_id')"
               placeholder="Pilih Kelurahan"
               emptyMessage="Data Kelurahan belum tersedia"
             />
@@ -661,7 +726,7 @@ const handleSubmit = async () => {
             <BaseSelect 
               id="position" 
               v-model="form.position_id" 
-              :options="lookupPositions" 
+              :options="positionOptions" 
               :loading="isPositionsLoading" 
               :hasError="!!positionsError || !!fieldError('position_id')"
               placeholder="Pilih jabatan"

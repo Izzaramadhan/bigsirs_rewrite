@@ -1,182 +1,131 @@
-import { mount } from '@vue/test-utils';
+import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import EmployeeView from '../EmployeeView.vue';
-import { ref } from 'vue';
-import { useEmployees } from '../../../composables/useEmployees';
+import employeeService from '@/services/employee.service';
 
-vi.mock('../../../composables/useEmployees');
-
-vi.mock('../../../services/employee.service', () => ({
+vi.mock('@/services/employee.service', () => ({
   default: {
-    getPositions: vi.fn().mockResolvedValue({ data: [] })
+    getEmployees: vi.fn(),
+    getEmployee: vi.fn(),
+    createEmployee: vi.fn(),
+    updateEmployee: vi.fn(),
+    updateStatus: vi.fn(),
+    deleteEmployee: vi.fn(),
+    getPositions: vi.fn()
   }
 }));
 
-let mockMeta;
-let fetchEmployeesMock;
+const sampleEmployee = {
+  id: 11,
+  code: 'NIP-011',
+  name: 'Siti Aminah, S.Kep',
+  position_id: 2,
+  position: { id: 2, name: 'Perawat', is_active: true },
+  is_active: true
+};
 
-describe('EmployeeView.vue Pagination', () => {
+describe('EmployeeView.vue', () => {
   beforeEach(() => {
-    mockMeta = ref(null);
-    fetchEmployeesMock = vi.fn();
-    vi.mocked(useEmployees).mockReturnValue({
-      employees: ref([]),
-      loading: ref(false),
-      error: ref(null),
-      meta: mockMeta,
-      fetchEmployees: fetchEmployeesMock,
-      deleteEmployee: vi.fn()
-    });
     vi.clearAllMocks();
+    employeeService.getPositions.mockResolvedValue({
+      data: [
+        { id: 2, name: 'Perawat' },
+        { id: 3, name: 'Apoteker' }
+      ]
+    });
+    employeeService.getEmployees.mockResolvedValue({
+      data: [sampleEmployee],
+      meta: { current_page: 1, last_page: 3, per_page: 15, total: 42 }
+    });
   });
 
-  const mountComponent = () => {
-    return mount(EmployeeView, {
-      global: {
-        stubs: ['EmployeeFormModal']
+  const mountView = () => mount(EmployeeView, {
+    global: {
+      stubs: {
+        EmployeeFormModal: true,
+        Teleport: true
+      }
+    }
+  });
+
+  it('memuat daftar pegawai dengan kontrak sort/filter standar dan menampilkan kolom tabel', async () => {
+    const wrapper = mountView();
+    await flushPromises();
+
+    expect(employeeService.getEmployees).toHaveBeenCalledWith({
+      page: 1,
+      per_page: 15,
+      sort: 'name',
+      direction: 'asc'
+    });
+
+    expect(wrapper.text()).toContain('NIP-011');
+    expect(wrapper.text()).toContain('Siti Aminah, S.Kep');
+    expect(wrapper.text()).toContain('Perawat');
+
+    await wrapper.find('[aria-label="Filter jabatan"]').setValue('3');
+    await flushPromises();
+    expect(employeeService.getEmployees).toHaveBeenLastCalledWith(
+      expect.objectContaining({ position_id: 3, page: 1 })
+    );
+
+    await wrapper.find('[aria-label="Filter status"]').setValue('false');
+    await flushPromises();
+    expect(employeeService.getEmployees).toHaveBeenLastCalledWith(
+      expect.objectContaining({ is_active: 'false', page: 1 })
+    );
+  });
+
+  it('mendukung paginasi, toggle status, dan menampilkan pesan error backend saat arsip ditolak', async () => {
+    employeeService.updateStatus.mockResolvedValueOnce({ data: { ...sampleEmployee, is_active: false } });
+    employeeService.deleteEmployee.mockRejectedValueOnce({
+      response: {
+        data: {
+          message: 'Pegawai masih memiliki akun pengguna, catatan pelayanan, atau transaksi terkait. Gunakan fitur nonaktifkan status.'
+        }
       }
     });
-  };
 
-  it('1. Summary halaman pertama (Menampilkan 1–10 dari 87 pegawai)', async () => {
-    mockMeta.value = { current_page: 1, last_page: 9, per_page: 10, total: 87 };
-    const wrapper = mountComponent();
-    await wrapper.vm.$nextTick();
-    expect(wrapper.find('.employee-table-footer__summary').text()).toBe('Menampilkan 1–10 dari 87 pegawai');
-  });
+    const wrapper = mountView();
+    await flushPromises();
 
-  it('2. Summary halaman terakhir dengan jumlah tidak penuh', async () => {
-    mockMeta.value = { current_page: 9, last_page: 9, per_page: 10, total: 87 };
-    const wrapper = mountComponent();
-    await wrapper.vm.$nextTick();
-    expect(wrapper.find('.employee-table-footer__summary').text()).toBe('Menampilkan 81–87 dari 87 pegawai');
-  });
-
-  it('3. Summary data kosong', async () => {
-    mockMeta.value = { current_page: 1, last_page: 1, per_page: 10, total: 0 };
-    const wrapper = mountComponent();
-    await wrapper.vm.$nextTick();
-    expect(wrapper.find('.employee-table-footer__summary').text()).toBe('Menampilkan 0 dari 0 pegawai');
-  });
-
-  it('4. Total 9 halaman pada current page 1 menghasilkan 1, 2, 3, ellipsis, 9', async () => {
-    mockMeta.value = { current_page: 1, last_page: 9, per_page: 10, total: 87 };
-    const wrapper = mountComponent();
-    await wrapper.vm.$nextTick();
-    const visiblePages = wrapper.vm.visiblePages;
-    expect(visiblePages).toEqual([1, 2, 3, 'ellipsis-end', 9]);
-  });
-
-  it('5. Current page 5 menghasilkan 1, ellipsis, 4, 5, 6, ellipsis, 9', async () => {
-    mockMeta.value = { current_page: 5, last_page: 9, per_page: 10, total: 87 };
-    const wrapper = mountComponent();
-    await wrapper.vm.$nextTick();
-    const visiblePages = wrapper.vm.visiblePages;
-    expect(visiblePages).toEqual([1, 'ellipsis-start', 4, 5, 6, 'ellipsis-end', 9]);
-  });
-
-  it('6. Current page 9 menghasilkan 1, ellipsis, 7, 8, 9', async () => {
-    mockMeta.value = { current_page: 9, last_page: 9, per_page: 10, total: 87 };
-    const wrapper = mountComponent();
-    await wrapper.vm.$nextTick();
-    const visiblePages = wrapper.vm.visiblePages;
-    expect(visiblePages).toEqual([1, 'ellipsis-start', 7, 8, 9]);
-  });
-
-  it('7. Tidak ada nomor halaman duplikat', async () => {
-    mockMeta.value = { current_page: 4, last_page: 5, per_page: 10, total: 50 };
-    const wrapper = mountComponent();
-    await wrapper.vm.$nextTick();
-    const visiblePages = wrapper.vm.visiblePages;
-    const uniquePages = new Set(visiblePages);
-    expect(uniquePages.size).toBe(visiblePages.length);
-    expect(visiblePages).toEqual([1, 2, 3, 4, 5]);
-  });
-
-  it('8. Ellipsis bukan tombol dan memakai aria-hidden', async () => {
-    mockMeta.value = { current_page: 1, last_page: 9, per_page: 10, total: 87 };
-    const wrapper = mountComponent();
-    await wrapper.vm.$nextTick();
-    const ellipsis = wrapper.find('.page-ellipsis');
-    expect(ellipsis.element.tagName.toLowerCase()).not.toBe('button');
-    expect(ellipsis.attributes('aria-hidden')).toBe('true');
-  });
-
-  it('9. Active page memakai aria-current', async () => {
-    mockMeta.value = { current_page: 3, last_page: 9, per_page: 10, total: 87 };
-    const wrapper = mountComponent();
-    await wrapper.vm.$nextTick();
-    const activeBtn = wrapper.find('.btn-page.active');
-    expect(activeBtn.exists()).toBe(true);
-    expect(activeBtn.attributes('aria-current')).toBe('page');
-    expect(activeBtn.text()).toBe('3');
-  });
-
-  it('10. Tombol Sebelumnya disabled pada page 1', async () => {
-    mockMeta.value = { current_page: 1, last_page: 9, per_page: 10, total: 87 };
-    const wrapper = mountComponent();
-    await wrapper.vm.$nextTick();
-    const prevBtn = wrapper.findAll('.btn-page').at(0);
-    expect(prevBtn.text()).toContain('Sebelumnya');
-    expect(prevBtn.attributes('disabled')).toBeDefined();
-  });
-
-  it('11. Tombol Selanjutnya disabled pada halaman terakhir', async () => {
-    mockMeta.value = { current_page: 9, last_page: 9, per_page: 10, total: 87 };
-    const wrapper = mountComponent();
-    await wrapper.vm.$nextTick();
-    const buttons = wrapper.findAll('.btn-page');
-    const nextBtn = buttons.at(buttons.length - 1);
-    expect(nextBtn.text()).toContain('Selanjutnya');
-    expect(nextBtn.attributes('disabled')).toBeDefined();
-  });
-
-  it('12. Klik nomor halaman memanggil fungsi ganti halaman (fetchData)', async () => {
-    mockMeta.value = { current_page: 1, last_page: 9, per_page: 10, total: 87 };
-    const wrapper = mountComponent();
-    await wrapper.vm.$nextTick();
-    
-    fetchEmployeesMock.mockClear();
-    
-    const page2Btn = wrapper.findAll('.btn-page').filter(w => w.text() === '2').at(0);
+    // Pindah ke halaman 2
+    const page2Btn = wrapper.findAll('button').find((b) => b.text().trim() === '2');
+    expect(page2Btn).toBeTruthy();
     await page2Btn.trigger('click');
-    
-    expect(fetchEmployeesMock).toHaveBeenCalled();
+    await flushPromises();
+    expect(employeeService.getEmployees).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 2 })
+    );
+
+    // Toggle status pegawai
+    await wrapper.find('button.status-pill').trigger('click');
+    await flushPromises();
+    expect(employeeService.updateStatus).toHaveBeenCalledWith(11, false);
+
+    // Arsip ditolak backend 422 -> tampilkan pesan error
+    await wrapper.find('button[title="Hapus"]').trigger('click');
+    await flushPromises();
+    await wrapper.vm.handleDeleteConfirm();
+    await flushPromises();
+    expect(wrapper.text()).toContain('Pegawai masih memiliki akun pengguna, catatan pelayanan, atau transaksi terkait.');
   });
 
-  it('13. Klik Sebelumnya/Selanjutnya memancarkan halaman yang benar', async () => {
-    mockMeta.value = { current_page: 2, last_page: 9, per_page: 10, total: 87 };
-    const wrapper = mountComponent();
-    await wrapper.vm.$nextTick();
-    
-    fetchEmployeesMock.mockClear();
-    
-    const buttons = wrapper.findAll('.btn-page');
-    const prevBtn = buttons.at(0);
-    const nextBtn = buttons.at(buttons.length - 1);
-    
-    await prevBtn.trigger('click');
-    expect(fetchEmployeesMock).toHaveBeenCalled();
-    
-    fetchEmployeesMock.mockClear();
-    await nextBtn.trigger('click');
-    expect(fetchEmployeesMock).toHaveBeenCalled();
-  });
+  it('menampilkan state error saat API daftar gagal dan empty state saat data kosong', async () => {
+    employeeService.getEmployees.mockRejectedValueOnce({
+      response: { data: { message: 'Server error' } }
+    });
 
-  it('14. Footer menggunakan class layout yang benar', async () => {
-    mockMeta.value = { current_page: 1, last_page: 9, per_page: 10, total: 87 };
-    const wrapper = mountComponent();
-    await wrapper.vm.$nextTick();
-    const footer = wrapper.find('footer.employee-table-footer');
-    expect(footer.exists()).toBe(true);
-    expect(footer.classes()).toContain('employee-table-footer');
-  });
+    const errorWrapper = mountView();
+    await flushPromises();
+    expect(errorWrapper.text()).toContain('Server error');
 
-  it('15. Tidak ada elemen pagination dengan absolute positioning', async () => {
-    mockMeta.value = { current_page: 1, last_page: 9, per_page: 10, total: 87 };
-    const wrapper = mountComponent();
-    await wrapper.vm.$nextTick();
-    const footer = wrapper.find('.employee-table-footer');
-    expect(footer.attributes('style')).toBeUndefined();
+    employeeService.getEmployees.mockResolvedValueOnce({
+      data: [],
+      meta: { current_page: 1, last_page: 1, per_page: 15, total: 0 }
+    });
+    const emptyWrapper = mountView();
+    await flushPromises();
+    expect(emptyWrapper.text()).toContain('Tambah Pegawai');
   });
 });

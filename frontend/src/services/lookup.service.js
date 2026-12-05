@@ -49,6 +49,10 @@ class LookupService {
   async getSpecializations(params = {}) {
     return this.fetchAllPages('/lookups/specializations', params)
   }
+
+  async getPositions(params = {}) {
+    return this.fetchAllPages('/lookups/positions', params)
+  }
   
   async getProvinces(params = {}) {
     const response = await axios.get('/lookups/provinces', { params })

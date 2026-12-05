@@ -73,9 +73,25 @@ class EmployeeService {
     return response.data;
   }
 
-  async getPositions(params) {
+  async getPositions(params = {}) {
     const response = await axios.get('/lookups/positions', { params });
-    return response.data;
+    const items = Array.isArray(response.data?.data)
+      ? [...response.data.data]
+      : (Array.isArray(response.data) ? [...response.data] : []);
+    const meta = response.data?.meta;
+
+    if (meta && !params.page && meta.current_page < meta.last_page) {
+      for (let page = meta.current_page + 1; page <= meta.last_page; page++) {
+        const next = await axios.get('/lookups/positions', { params: { ...params, page } });
+        const nextItems = Array.isArray(next.data?.data) ? next.data.data : [];
+        items.push(...nextItems);
+      }
+    }
+
+    return {
+      ...response.data,
+      data: items
+    };
   }
 }
 

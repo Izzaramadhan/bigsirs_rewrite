@@ -7,10 +7,12 @@ use App\Models\MasterData\District;
 use App\Models\MasterData\Doctor;
 use App\Models\MasterData\DoctorSchedule;
 use App\Models\MasterData\Education;
+use App\Models\MasterData\Employee;
 use App\Models\MasterData\Guarantor;
 use App\Models\MasterData\LetterType;
 use App\Models\MasterData\Occupation;
 use App\Models\MasterData\Polyclinic;
+use App\Models\MasterData\Position;
 use App\Models\MasterData\Province;
 use App\Models\MasterData\Regency;
 use App\Models\MasterData\ServiceType;
@@ -26,7 +28,7 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
     $this->seed(DevelopmentSeeder::class);
 
     expect(User::query()->count())->toBe(1)
-        ->and(GroupMenu::query()->count())->toBe(13)
+        ->and(GroupMenu::query()->count())->toBe(15)
         ->and(Polyclinic::query()->count())->toBe(4)
         ->and(Province::query()->count())->toBe(1)
         ->and(Regency::query()->count())->toBe(2)
@@ -41,7 +43,9 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->and(LetterType::query()->count())->toBe(5)
         ->and(Specialization::query()->count())->toBe(5)
         ->and(Doctor::query()->count())->toBe(2)
-        ->and(DoctorSchedule::query()->count())->toBe(3);
+        ->and(DoctorSchedule::query()->count())->toBe(3)
+        ->and(Position::query()->count())->toBe(4)
+        ->and(Employee::query()->count())->toBe(2);
 
     Polyclinic::query()->where('kode', 'DEMO-UMUM')->firstOrFail()->delete();
     $this->seed(DevelopmentSeeder::class);
@@ -61,7 +65,9 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->assertJsonFragment(['link' => ActivityType::MENU_LINK])
         ->assertJsonFragment(['link' => LetterType::MENU_LINK])
         ->assertJsonFragment(['link' => Doctor::MENU_LINK])
-        ->assertJsonFragment(['link' => DoctorSchedule::MENU_LINK]);
+        ->assertJsonFragment(['link' => DoctorSchedule::MENU_LINK])
+        ->assertJsonFragment(['link' => Employee::MENU_LINK])
+        ->assertJsonFragment(['link' => Position::MENU_LINK]);
 });
 
 it('melewati database yang berisi akun SIMRS dan tidak memiliki akun demo', function () {
