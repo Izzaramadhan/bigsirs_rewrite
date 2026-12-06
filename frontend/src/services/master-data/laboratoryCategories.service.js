@@ -6,6 +6,11 @@ class LaboratoryCategoriesService {
     return response.data;
   }
 
+  async getOptions(params) {
+    const response = await axios.get('/lookups/laboratory-categories', { params });
+    return response.data;
+  }
+
   async getLaboratoryCategory(id) {
     const response = await axios.get(`/master-data/laboratory-categories/${id}`);
     return response.data;

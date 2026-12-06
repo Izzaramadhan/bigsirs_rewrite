@@ -20,6 +20,9 @@ let searchTimeout = null;
 
 watch(localSearch, (newVal) => {
   if (searchTimeout) clearTimeout(searchTimeout);
+  if (newVal === (props.filters.search || '')) {
+    return;
+  }
   searchTimeout = setTimeout(() => {
     emit('filter', { key: 'search', value: newVal });
   }, 400);
@@ -28,8 +31,13 @@ watch(localSearch, (newVal) => {
 watch(
   () => props.filters.search,
   (newVal) => {
-    if (localSearch.value !== newVal) {
-      localSearch.value = newVal || '';
+    const normalized = newVal || '';
+    if (searchTimeout) {
+      clearTimeout(searchTimeout);
+      searchTimeout = null;
+    }
+    if (localSearch.value !== normalized) {
+      localSearch.value = normalized;
     }
   }
 );

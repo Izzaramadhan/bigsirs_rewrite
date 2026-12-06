@@ -1,6 +1,7 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { computed, ref, onMounted } from 'vue';
 import { useLaboratoryCategories } from '@/composables/useLaboratoryCategories';
+import { laboratoryCategoriesService } from '@/services/master-data/laboratoryCategories.service';
 import LaboratoryCategoryTable from '@/components/master-data/laboratory-categories/LaboratoryCategoryTable.vue';
 import LaboratoryCategoryFilters from '@/components/master-data/laboratory-categories/LaboratoryCategoryFilters.vue';
 import LaboratoryCategoryFormModal from '@/components/master-data/laboratory-categories/LaboratoryCategoryFormModal.vue';
@@ -27,11 +28,19 @@ const {
   setSort
 } = useLaboratoryCategories();
 
+const hasFilters = computed(
+  () => Boolean(filters.search) || filters.is_active !== null || Boolean(filters.type)
+);
+const showEmptyState = computed(() => !loading.value && !error.value && items.value.length === 0);
+
 const formModalOpen = ref(false);
 const deleteDialogOpen = ref(false);
 const selectedCategory = ref(null);
 const categoryToDelete = ref(null);
 const formErrors = ref({});
+const isLoadingDetail = ref(false);
+const detailError = ref(null);
+let latestEditRequest = 0;
 
 const toast = ref({
   show: false,
@@ -49,15 +58,55 @@ const closeToast = () => {
 };
 
 const openAddModal = () => {
+  latestEditRequest += 1;
   selectedCategory.value = null;
   formErrors.value = {};
+  isLoadingDetail.value = false;
+  detailError.value = null;
   formModalOpen.value = true;
 };
 
-const openEditModal = (item) => {
-  selectedCategory.value = { ...item };
+const openEditModal = async (item) => {
+  const requestId = ++latestEditRequest;
+  selectedCategory.value = null;
   formErrors.value = {};
+  detailError.value = null;
+  isLoadingDetail.value = true;
   formModalOpen.value = true;
+
+  try {
+    const response = await laboratoryCategoriesService.getLaboratoryCategory(item.id);
+    if (requestId !== latestEditRequest) return;
+
+    const detail = response?.data ?? response;
+    if (detail?.id) {
+      selectedCategory.value = detail;
+    } else {
+      detailError.value = 'Detail kategori lab tidak ditemukan.';
+    }
+  } catch (err) {
+    if (requestId !== latestEditRequest) return;
+    detailError.value = err.response?.data?.message || 'Gagal memuat detail kategori lab. Silakan tutup dan coba lagi.';
+    showToast({
+      type: 'error',
+      title: 'Gagal Memuat Detail',
+      message: detailError.value
+    });
+  } finally {
+    if (requestId === latestEditRequest) {
+      isLoadingDetail.value = false;
+    }
+  }
+};
+
+const closeFormModal = () => {
+  if (submitting.value) return;
+  latestEditRequest += 1;
+  formModalOpen.value = false;
+  selectedCategory.value = null;
+  formErrors.value = {};
+  isLoadingDetail.value = false;
+  detailError.value = null;
 };
 
 const openDeleteDialog = (item) => {
@@ -72,30 +121,41 @@ const closeDeleteDialog = () => {
 };
 
 const handleFilter = ({ key, value }) => {
+  if (filters[key] === value) return;
   filters[key] = value;
   pagination.current_page = 1;
   fetchLaboratoryCategories();
 };
 
+const resetFilters = () => {
+  filters.search = '';
+  filters.is_active = null;
+  filters.type = '';
+  pagination.current_page = 1;
+  fetchLaboratoryCategories();
+};
+
 const handleFormSubmit = async (payload) => {
+  if (isLoadingDetail.value || detailError.value) return;
   formErrors.value = {};
-  
+
   const isEditing = Boolean(selectedCategory.value);
   let result;
-  
+
   if (isEditing) {
     result = await updateLaboratoryCategory(selectedCategory.value.id, payload);
   } else {
     result = await createLaboratoryCategory(payload);
   }
-  
+
   if (result.success) {
     formModalOpen.value = false;
+    selectedCategory.value = null;
     showToast({
       type: 'success',
       title: 'Berhasil',
-      message: isEditing 
-        ? 'Kategori lab berhasil diperbarui.' 
+      message: isEditing
+        ? 'Kategori lab berhasil diperbarui.'
         : 'Kategori lab berhasil ditambahkan.'
     });
     fetchLaboratoryCategories();
@@ -108,6 +168,7 @@ const handleFormSubmit = async (payload) => {
         message: result.error.response.data.message || 'Silakan periksa kembali data yang dimasukkan.'
       });
     } else {
+      formErrors.value = { general: result.error?.response?.data?.message || 'Terjadi kesalahan sistem. Silakan coba lagi.' };
       showToast({
         type: 'error',
         title: isEditing ? 'Gagal Memperbarui' : 'Gagal Menambahkan',
@@ -121,31 +182,29 @@ const handleDeleteConfirm = async () => {
   if (!categoryToDelete.value) return;
 
   const result = await deleteLaboratoryCategory(categoryToDelete.value.id);
-  
+
   if (result.success) {
     deleteDialogOpen.value = false;
     categoryToDelete.value = null;
     showToast({
       type: 'success',
       title: 'Berhasil',
-      message: 'Kategori lab berhasil dihapus.'
+      message: 'Kategori lab berhasil diarsipkan.'
     });
-    
-    // Adjust pagination if deleting the only record on later page
+
     if (items.value.length === 1 && pagination.current_page > 1) {
       pagination.current_page--;
     }
-    
+
     fetchLaboratoryCategories();
   } else {
-    let errorMessage = 'Kategori lab gagal dihapus. Silakan coba lagi.';
-    if (result.error?.response?.data?.message) {
-      errorMessage = result.error.response.data.message;
-    }
-    
+    const errorMessage = result.error?.response?.data?.message || 'Kategori lab gagal diarsipkan. Silakan coba lagi.';
+    deleteDialogOpen.value = false;
+    categoryToDelete.value = null;
+
     showToast({
       type: 'error',
-      title: 'Gagal Menghapus',
+      title: 'Gagal Mengarsipkan',
       message: errorMessage
     });
   }
@@ -158,7 +217,7 @@ onMounted(() => {
 
 <template>
   <div class="page-container">
-    <AppToast 
+    <AppToast
       :show="toast.show"
       :type="toast.type"
       :title="toast.title"
@@ -167,7 +226,7 @@ onMounted(() => {
     />
 
     <!-- Header -->
-    <MasterDataPageHeader 
+    <MasterDataPageHeader
       title="Kategori Lab"
       subtitle="Kelola master data kategori laboratorium."
       :breadcrumbs="[
@@ -177,7 +236,7 @@ onMounted(() => {
         { label: 'Kategori Lab', active: true }
       ]"
     >
-      <template #actions>
+      <template v-if="!showEmptyState || hasFilters" #actions>
         <button type="button" class="btn-primary" @click="openAddModal">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="12" y1="5" x2="12" y2="19"></line>
@@ -190,31 +249,39 @@ onMounted(() => {
 
     <!-- Content -->
     <div class="page-content">
-      <LaboratoryCategoryFilters 
+      <LaboratoryCategoryFilters
         :filters="filters"
         :loading="loading"
         @filter="handleFilter"
         @refresh="fetchLaboratoryCategories"
       />
-      
-      <MasterDataErrorState 
-        v-if="error" 
-        :error="error" 
-        @retry="fetchLaboratoryCategories" 
+
+      <MasterDataErrorState
+        v-if="error"
+        :error="error"
+        @retry="fetchLaboratoryCategories"
       />
-      
+
       <template v-else>
-        <MasterDataEmptyState 
-          v-if="!loading && items.length === 0" 
-          :is-search="!!filters.search || filters.is_active !== null"
+        <MasterDataEmptyState
+          v-if="showEmptyState"
+          :is-search="hasFilters"
+          title="Belum ada kategori lab"
+          message="Tambahkan kategori lab pertama untuk mengisi daftar ini."
+          search-message="Tidak ada kategori lab yang cocok. Ubah kata kunci atau atur ulang filter."
         >
-          <template #action v-if="!filters.search && filters.is_active === null">
-            <button class="btn-primary" @click="openAddModal">Tambah Kategori Lab</button>
+          <template #action>
+            <button v-if="hasFilters" type="button" class="btn-outline" @click="resetFilters">
+              Atur Ulang Filter
+            </button>
+            <button v-else type="button" class="btn-primary" @click="openAddModal">
+              Tambah Kategori Lab
+            </button>
           </template>
         </MasterDataEmptyState>
-        
+
         <template v-else>
-          <LaboratoryCategoryTable 
+          <LaboratoryCategoryTable
             :items="items"
             :pagination="pagination"
             :sort="sort"
@@ -223,8 +290,8 @@ onMounted(() => {
             @edit="openEditModal"
             @delete="openDeleteDialog"
           />
-          
-          <MasterDataPagination 
+
+          <MasterDataPagination
             :pagination="pagination"
             :loading="loading"
             :item-count="items.length"
@@ -235,20 +302,23 @@ onMounted(() => {
     </div>
 
     <!-- Modals -->
-    <LaboratoryCategoryFormModal 
+    <LaboratoryCategoryFormModal
       :is-open="formModalOpen"
       :category="selectedCategory"
+      :is-loading-detail="isLoadingDetail"
+      :detail-error="detailError"
       :is-submitting="submitting"
       :errors="formErrors"
-      @close="formModalOpen = false"
+      @close="closeFormModal"
       @submit="handleFormSubmit"
     />
-    
-    <MasterDataDeleteDialog 
+
+    <MasterDataDeleteDialog
       :is-open="deleteDialogOpen"
-      title="Hapus Kategori Lab"
+      title="Arsipkan Kategori Lab"
       :item-name="categoryToDelete ? categoryToDelete.name : ''"
-      warning-message="Pastikan data yang dipilih sudah benar. Data yang dihapus tidak dapat dikembalikan."
+      warning-message="Kategori yang sedang dipakai grup atau master lab tidak dapat diarsipkan."
+      confirm-text="Arsipkan"
       :is-submitting="submitting"
       @close="closeDeleteDialog"
       @confirm="handleDeleteConfirm"

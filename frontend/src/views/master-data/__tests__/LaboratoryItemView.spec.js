@@ -165,4 +165,49 @@ describe('LaboratoryItemView.vue', () => {
     });
     expect(wrapper.text()).toContain('Item lab berhasil ditambahkan.');
   });
+
+  it('mengambil detail saat edit, mengunci submit jika detail gagal, dan menampilkan pesan 422 saat arsip ditolak', async () => {
+    laboratoryItemsService.detail
+      .mockResolvedValueOnce({
+        data: { id: 1, name: 'KOLESTEROL TOTAL', reference_value: '<200', unit: 'mg/dL', is_active: true }
+      })
+      .mockRejectedValueOnce({
+        response: { status: 500, data: { message: 'Gagal memuat detail item lab.' } }
+      });
+
+    laboratoryItemsService.remove.mockRejectedValueOnce({
+      response: {
+        status: 422,
+        data: { message: 'Item lab masih digunakan oleh grup lab atau transaksi pemeriksaan.' }
+      }
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    // Edit record 1 (sukses)
+    const editButtons = wrapper.findAll('.btn-action.edit');
+    await editButtons[0].trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('input#name').element.value).toBe('KOLESTEROL TOTAL');
+    await wrapper.find('.btn-cancel').trigger('click');
+
+    // Edit record 2 (gagal) -> form dikosongkan dan submit dikunci
+    await editButtons[1].trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('input#name').element.value).toBe('');
+    expect(wrapper.text()).toContain('Gagal memuat detail item lab.');
+    await wrapper.find('form').trigger('submit.prevent');
+    expect(laboratoryItemsService.update).not.toHaveBeenCalled();
+    await wrapper.find('.btn-cancel').trigger('click');
+
+    // Arsip ditolak 422 -> pesan backend ditampilkan
+    await wrapper.find('.btn-action.delete').trigger('click');
+    await wrapper.find('.modal-footer .btn-danger').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Item lab masih digunakan oleh grup lab atau transaksi pemeriksaan.');
+  });
 });

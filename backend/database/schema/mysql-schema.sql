@@ -16,6 +16,9 @@
 --   ref_jenis_surat
 --   master_person_index, ref_spesialisasi, ref_dokter
 --   trx_jadwal_dokter
+--   ref_kategori_lab
+--   ref_item_lab
+--   ref_grup_lab, map_grup_item_lab
 
 -- MySQL dump 10.13  Distrib 5.7.44, for Linux (x86_64)
 --
@@ -1531,26 +1534,6 @@ CREATE TABLE `map_form_item` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
--- Table structure for table `map_grup_item_lab`
---
-
-DROP TABLE IF EXISTS `map_grup_item_lab`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `map_grup_item_lab` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `id_grup` int(11) DEFAULT NULL,
-  `id_item` int(11) DEFAULT NULL,
-  `status` enum('0','1') NOT NULL DEFAULT '1',
-  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` timestamp NOT NULL DEFAULT '0000-00-00 00:00:00',
-  PRIMARY KEY (`id`),
-  KEY `id_grup` (`id_grup`),
-  KEY `id_item` (`id_item`)
-) ENGINE=InnoDB AUTO_INCREMENT=517 DEFAULT CHARSET=utf8mb4;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
 -- Table structure for table `map_grup_kelompok_rad`
 --
 
@@ -1962,34 +1945,6 @@ CREATE TABLE `ref_generik` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
--- Table structure for table `ref_grup_lab`
---
-
-DROP TABLE IF EXISTS `ref_grup_lab`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_grup_lab` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `nama` varchar(50) DEFAULT NULL,
-  `id_kategori_lab` int(11) DEFAULT NULL,
-  `deskripsi` text,
-  `harga` float DEFAULT NULL,
-  `diskon` float DEFAULT NULL,
-  `status` enum('0','1','2') DEFAULT '1',
-  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime DEFAULT NULL,
-  `deleted_at` datetime DEFAULT NULL,
-  `id_user` int(11) DEFAULT NULL,
-  `harga_jaspel` float DEFAULT NULL,
-  `loinc_code` text,
-  `loinc_url` text,
-  `snomed_code` text,
-  `snomed_url` text,
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=302 DEFAULT CHARSET=utf8mb4;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
 -- Table structure for table `ref_grup_rad`
 --
 
@@ -2104,30 +2059,6 @@ CREATE TABLE `ref_interaksi_obat` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
--- Table structure for table `ref_item_lab`
---
-
-DROP TABLE IF EXISTS `ref_item_lab`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_item_lab` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `nama` varchar(255) DEFAULT NULL,
-  `standar_normal` varchar(255) CHARACTER SET utf8 COLLATE utf8_unicode_ci DEFAULT NULL,
-  `satuan` varchar(255) DEFAULT NULL,
-  `status` enum('0','1','2') DEFAULT '1',
-  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  `id_user` varchar(25) DEFAULT NULL,
-  `deleted_at` datetime DEFAULT NULL,
-  `updated_at` datetime DEFAULT NULL,
-  `lionic_code` varchar(10) DEFAULT NULL,
-  `lionic_name` varchar(255) DEFAULT NULL,
-  `lionic_link` text,
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=316 DEFAULT CHARSET=utf8mb4;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
 -- Table structure for table `ref_item_rad`
 --
 
@@ -2200,31 +2131,6 @@ CREATE TABLE `ref_kamar` (
   KEY `id_kelas` (`id_kelas`) USING BTREE,
   KEY `id_user` (`id_user`) USING BTREE
 ) ENGINE=InnoDB AUTO_INCREMENT=197 DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Table structure for table `ref_kategori_lab`
---
-
-DROP TABLE IF EXISTS `ref_kategori_lab`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_kategori_lab` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `nama` varchar(255) DEFAULT NULL,
-  `deskripsi` text,
-  `tipe` enum('lab klinik','lab gigi') DEFAULT NULL,
-  `status` enum('0','1','2') DEFAULT '1',
-  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime DEFAULT NULL,
-  `deleted_at` datetime DEFAULT NULL,
-  `id_user` int(11) DEFAULT NULL,
-  `loinc_code` text,
-  `loinc_url` text,
-  `snomed_code` text,
-  `snomed_url` text,
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=30 DEFAULT CHARSET=utf8mb4;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
@@ -4244,16 +4150,25 @@ CREATE TABLE `trx_billing_detail` (
 /*!50003 SET sql_mode              = 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION' */ ;
 DELIMITER ;;
 /*!50003 CREATE*/ /*!50003 TRIGGER `INSERTJASPELTDK` BEFORE INSERT ON `trx_billing_detail` FOR EACH ROW BEGIN 
- BEGIN
      IF NEW.jenis = 'TDK' THEN
        SET NEW.harga_jaspel = 
        (
 	SELECT map_tarif_tindakan_komponen.harga 
 	FROM map_tarif_tindakan_komponen
-	JOIN map_jenis_tarif_komponen ON map_tarif_tindakan_komponen.id_map_jenis_tarif_komponen =  map_jenis_tarif_komponen.id
+	JOIN ref_tarif_tindakan ON ref_tarif_tindakan.id = map_tarif_tindakan_komponen.id_tarif_tindakan
+	JOIN map_jenis_tarif_komponen ON map_tarif_tindakan_komponen.id_map_jenis_tarif_komponen = map_jenis_tarif_komponen.id
 	JOIN ref_komponen ON map_jenis_tarif_komponen.id_komponen = ref_komponen.id
 	WHERE map_tarif_tindakan_komponen.`id_tarif_tindakan` = NEW.ref_id
-	AND ref_komponen.kode = "jaspel" LIMIT 1
+	AND ref_tarif_tindakan.deleted_at = '0000-00-00 00:00:00'
+	AND (ref_tarif_tindakan.id_jenis_tarif IS NULL OR map_jenis_tarif_komponen.id_jenis_tarif = ref_tarif_tindakan.id_jenis_tarif)
+	AND map_tarif_tindakan_komponen.deleted_at IS NULL
+	AND map_tarif_tindakan_komponen.status = '1'
+	AND map_jenis_tarif_komponen.deleted_at IS NULL
+	AND map_jenis_tarif_komponen.status = '1'
+	AND ref_komponen.deleted_at IS NULL
+	AND ref_komponen.kode = 'jaspel'
+	ORDER BY map_tarif_tindakan_komponen.id DESC
+	LIMIT 1
 	);
      ELSE 
 	IF NEW.jenis = 'LAB' THEN
@@ -4292,8 +4207,6 @@ SET NEW.harga_jaspel=0;
 	   END IF;
 	END IF;	
      END IF;
-END;
-
 END */;;
 DELIMITER ;
 /*!50003 SET sql_mode              = @saved_sql_mode */ ;

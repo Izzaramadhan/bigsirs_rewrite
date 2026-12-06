@@ -10,6 +10,10 @@ use App\Models\MasterData\Education;
 use App\Models\MasterData\Employee;
 use App\Models\MasterData\Guarantor;
 use App\Models\MasterData\Icd9Cm;
+use App\Models\MasterData\LaboratoryCategory;
+use App\Models\MasterData\LaboratoryGroup;
+use App\Models\MasterData\LaboratoryGroupItem;
+use App\Models\MasterData\LaboratoryItem;
 use App\Models\MasterData\LetterType;
 use App\Models\MasterData\MedicalProcedure;
 use App\Models\MasterData\MedicalProcedurePolyclinic;
@@ -41,7 +45,7 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
     $this->seed(DevelopmentSeeder::class);
 
     expect(User::query()->count())->toBe(1)
-        ->and(GroupMenu::query()->count())->toBe(21)
+        ->and(GroupMenu::query()->count())->toBe(24)
         ->and(Polyclinic::query()->count())->toBe(4)
         ->and(Province::query()->count())->toBe(1)
         ->and(Regency::query()->count())->toBe(2)
@@ -71,7 +75,11 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->and(MedicalProcedureReportGroup::query()->count())->toBe(2)
         ->and(ProcedurePackage::query()->count())->toBe(2)
         ->and(ProcedurePackageItem::query()->count())->toBe(3)
-        ->and(ProcedureUserMapping::query()->count())->toBe(2);
+        ->and(ProcedureUserMapping::query()->count())->toBe(2)
+        ->and(LaboratoryCategory::query()->count())->toBe(5)
+        ->and(LaboratoryItem::query()->count())->toBe(5)
+        ->and(LaboratoryGroup::query()->count())->toBe(3)
+        ->and(LaboratoryGroupItem::query()->count())->toBe(4);
 
     Polyclinic::query()->where('kode', 'DEMO-UMUM')->firstOrFail()->delete();
     $this->seed(DevelopmentSeeder::class);
@@ -99,7 +107,10 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->assertJsonFragment(['link' => TariffType::MENU_LINK])
         ->assertJsonFragment(['link' => MedicalProcedure::MENU_LINK])
         ->assertJsonFragment(['link' => ProcedurePackage::MENU_LINK])
-        ->assertJsonFragment(['link' => ProcedureUserMapping::MENU_LINK]);
+        ->assertJsonFragment(['link' => ProcedureUserMapping::MENU_LINK])
+        ->assertJsonFragment(['link' => LaboratoryCategory::MENU_LINK])
+        ->assertJsonFragment(['link' => LaboratoryItem::MENU_LINK])
+        ->assertJsonFragment(['link' => LaboratoryGroup::MENU_LINK]);
 });
 
 it('melewati database yang berisi akun SIMRS dan tidak memiliki akun demo', function () {

@@ -20,14 +20,22 @@ let searchTimeout = null;
 
 watch(localSearch, (newVal) => {
   if (searchTimeout) clearTimeout(searchTimeout);
+  if (newVal === (props.filters.search ?? '')) {
+    return;
+  }
   searchTimeout = setTimeout(() => {
     emit('filter', { key: 'search', value: newVal });
   }, 400);
 });
 
 watch(() => props.filters.search, (newVal) => {
-  if (localSearch.value !== newVal) {
-    localSearch.value = newVal;
+  const normalized = newVal ?? '';
+  if (searchTimeout) {
+    clearTimeout(searchTimeout);
+    searchTimeout = null;
+  }
+  if (localSearch.value !== normalized) {
+    localSearch.value = normalized;
   }
 });
 </script>
@@ -39,6 +47,21 @@ watch(() => props.filters.search, (newVal) => {
       placeholder="Cari kategori lab..." 
     />
     <div class="filter-controls">
+      <select
+        :value="filters.type || ''"
+        @change="emit('filter', {
+          key: 'type',
+          value: $event.target.value
+        })"
+        class="filter-select"
+        :disabled="loading"
+        aria-label="Filter tipe lab"
+      >
+        <option value="">Semua Tipe</option>
+        <option value="lab klinik">Lab Klinik</option>
+        <option value="lab gigi">Lab Gigi</option>
+      </select>
+
       <select 
         :value="filters.is_active === null ? '' : String(filters.is_active)" 
         @change="emit('filter', { 

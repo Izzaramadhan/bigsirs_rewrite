@@ -6,6 +6,11 @@ export const laboratoryItemsService = {
     return response.data
   },
 
+  async getOptions(params = {}) {
+    const response = await axios.get('/lookups/laboratory-items', { params })
+    return response.data
+  },
+
   async detail(id) {
     const response = await axios.get(`/master-data/laboratory-items/${id}`)
     return response.data

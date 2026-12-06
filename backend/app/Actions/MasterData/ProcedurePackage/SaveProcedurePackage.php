@@ -126,18 +126,33 @@ final class SaveProcedurePackage
 
         $existingByProcId = $existingPivots->keyBy('id_ref_tarif_tindakan');
         $keptIds = [];
+        $pendingCreates = [];
 
         foreach ($items as $item) {
-            $target = $item['id'] !== null
-                ? $existingPivots->get($item['id'])
-                : $existingByProcId->get($item['medical_procedure_id']);
-
-            if ($target !== null) {
+            if ($item['id'] !== null) {
+                /** @var ProcedurePackageItem $target */
+                $target = $existingPivots->get($item['id']);
                 $target->update([
                     'id_ref_tarif_tindakan' => $item['medical_procedure_id'],
                     'status' => ActiveFlag::Active,
                 ]);
                 $keptIds[] = $target->id;
+
+                continue;
+            }
+
+            $pendingCreates[] = $item;
+        }
+
+        foreach ($pendingCreates as $item) {
+            $candidate = $existingByProcId->get($item['medical_procedure_id']);
+
+            if ($candidate !== null && ! in_array($candidate->id, $keptIds, true)) {
+                $candidate->update([
+                    'id_ref_tarif_tindakan' => $item['medical_procedure_id'],
+                    'status' => ActiveFlag::Active,
+                ]);
+                $keptIds[] = $candidate->id;
 
                 continue;
             }

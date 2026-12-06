@@ -22,8 +22,10 @@ export function useLaboratoryItems() {
   const loading = ref(false);
   const submitting = ref(false);
   const error = ref(null);
+  let latestListRequest = 0;
 
   const fetchLaboratoryItems = async (params = {}) => {
+    const requestId = ++latestListRequest;
     loading.value = true;
     error.value = null;
 
@@ -31,8 +33,8 @@ export function useLaboratoryItems() {
       const queryParams = {
         page: pagination.current_page,
         per_page: pagination.per_page,
-        sort_by: sort.column,
-        sort_direction: sort.direction,
+        sort: sort.column,
+        direction: sort.direction,
         ...params
       };
 
@@ -41,6 +43,7 @@ export function useLaboratoryItems() {
       }
 
       const response = await laboratoryItemsService.list(queryParams);
+      if (requestId !== latestListRequest) return { success: true, stale: true };
 
       items.value = response.data || [];
 
@@ -53,10 +56,14 @@ export function useLaboratoryItems() {
 
       return { success: true, data: response };
     } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal memuat data item lab.';
+      if (requestId === latestListRequest) {
+        error.value = err.response?.data?.message || 'Gagal memuat data item lab.';
+      }
       return { success: false, error: err };
     } finally {
-      loading.value = false;
+      if (requestId === latestListRequest) {
+        loading.value = false;
+      }
     }
   };
 
@@ -97,8 +104,10 @@ export function useLaboratoryItems() {
   };
 
   const setPage = (page) => {
-    pagination.current_page = page;
-    fetchLaboratoryItems();
+    if (page >= 1 && page <= pagination.last_page) {
+      pagination.current_page = page;
+      fetchLaboratoryItems();
+    }
   };
 
   const setSort = (column) => {

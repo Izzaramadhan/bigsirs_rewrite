@@ -4,6 +4,7 @@ namespace App\Http\Requests\MasterData\MedicalProcedure;
 
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Validator;
 
 final class SaveMedicalProcedureRequest extends FormRequest
 {
@@ -67,8 +68,50 @@ final class SaveMedicalProcedureRequest extends FormRequest
             'tariffs.*.tariff_type_id' => ['required', 'integer', 'min:1', 'distinct'],
             'tariffs.*.components' => ['required', 'array', 'min:1'],
             'tariffs.*.components.*.id' => ['nullable', 'integer', 'min:1'],
-            'tariffs.*.components.*.tariff_component_id' => ['required', 'integer', 'min:1', 'distinct'],
+            'tariffs.*.components.*.tariff_component_id' => ['required', 'integer', 'min:1'],
             'tariffs.*.components.*.amount' => ['required', 'integer', 'min:0', 'max:2147483647'],
+        ];
+    }
+
+    /** @return array<int, Closure(Validator): void> */
+    public function after(): array
+    {
+        return [
+            function (Validator $validator): void {
+                $tariffs = $this->input('tariffs');
+                if (! is_array($tariffs)) {
+                    return;
+                }
+
+                foreach ($tariffs as $tIndex => $tariff) {
+                    if (! is_array($tariff) || ! is_array($tariff['components'] ?? null)) {
+                        continue;
+                    }
+
+                    $seenComponents = [];
+                    foreach ($tariff['components'] as $cIndex => $component) {
+                        if (! is_array($component) || ! array_key_exists('tariff_component_id', $component)) {
+                            continue;
+                        }
+
+                        $componentId = (string) $component['tariff_component_id'];
+                        if ($componentId === '') {
+                            continue;
+                        }
+
+                        if (in_array($componentId, $seenComponents, true)) {
+                            $validator->errors()->add(
+                                "tariffs.{$tIndex}.components.{$cIndex}.tariff_component_id",
+                                'Komponen tarif tidak boleh duplikat dalam satu jenis tarif.',
+                            );
+
+                            continue;
+                        }
+
+                        $seenComponents[] = $componentId;
+                    }
+                }
+            },
         ];
     }
 

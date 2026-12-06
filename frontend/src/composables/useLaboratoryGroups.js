@@ -25,8 +25,10 @@ export function useLaboratoryGroups() {
   const loading = ref(false);
   const submitting = ref(false);
   const error = ref(null);
+  let latestListRequest = 0;
 
   const fetchLaboratoryGroups = async (customParams = {}) => {
+    const requestId = ++latestListRequest;
     loading.value = true;
     error.value = null;
 
@@ -34,8 +36,8 @@ export function useLaboratoryGroups() {
       const params = {
         page: pagination.current_page,
         per_page: pagination.per_page,
-        sort_by: sort.column,
-        sort_desc: sort.direction === 'desc',
+        sort: sort.column,
+        direction: sort.direction,
         ...customParams
       };
 
@@ -48,6 +50,8 @@ export function useLaboratoryGroups() {
       }
 
       const response = await laboratoryGroupsService.list(params);
+      if (requestId !== latestListRequest) return { success: true, stale: true };
+
       items.value = response.data || [];
 
       if (response.meta) {
@@ -61,10 +65,14 @@ export function useLaboratoryGroups() {
 
       return { success: true, data: response };
     } catch (err) {
-      error.value = err.response?.data?.message || 'Gagal memuat data grup lab.';
+      if (requestId === latestListRequest) {
+        error.value = err.response?.data?.message || 'Gagal memuat data grup lab.';
+      }
       return { success: false, error: err };
     } finally {
-      loading.value = false;
+      if (requestId === latestListRequest) {
+        loading.value = false;
+      }
     }
   };
 
@@ -126,8 +134,10 @@ export function useLaboratoryGroups() {
   };
 
   const setPage = (page) => {
-    pagination.current_page = page;
-    fetchLaboratoryGroups();
+    if (page >= 1 && page <= pagination.last_page) {
+      pagination.current_page = page;
+      fetchLaboratoryGroups();
+    }
   };
 
   const setSort = ({ column, direction }) => {

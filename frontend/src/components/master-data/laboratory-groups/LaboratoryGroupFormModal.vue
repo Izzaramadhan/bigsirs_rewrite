@@ -11,6 +11,14 @@ const props = defineProps({
     type: Object,
     default: null
   },
+  isLoadingDetail: {
+    type: Boolean,
+    default: false
+  },
+  detailError: {
+    type: String,
+    default: null
+  },
   categories: {
     type: Array,
     default: () => []
@@ -164,6 +172,10 @@ const handleCategoryChange = () => {
 };
 
 const handleSubmit = () => {
+  if (props.isLoadingDetail || props.detailError) {
+    return;
+  }
+
   Object.keys(clientErrors).forEach((k) => delete clientErrors[k]);
 
   let hasError = false;
@@ -171,6 +183,9 @@ const handleSubmit = () => {
   // Validate Name
   if (!form.name || !form.name.trim()) {
     clientErrors.name = 'Nama grup lab wajib diisi.';
+    hasError = true;
+  } else if (form.name.trim().length > 50) {
+    clientErrors.name = 'Nama grup lab maksimal 50 karakter.';
     hasError = true;
   }
 
@@ -235,14 +250,23 @@ const handleSubmit = () => {
 <template>
   <MasterDataFormModal
     :is-open="isOpen"
-    :title="group ? 'Edit Grup Lab' : 'Tambah Grup Lab'"
-    :submit-text="group ? 'Simpan Perubahan' : 'Simpan'"
+    :title="group || isLoadingDetail || detailError ? 'Edit Grup Lab' : 'Tambah Grup Lab'"
+    :submit-text="isLoadingDetail ? 'Memuat...' : (group ? 'Simpan Perubahan' : 'Simpan')"
     :is-submitting="isSubmitting"
+    :is-submit-disabled="isLoadingDetail || Boolean(detailError)"
     size="lg"
     @close="emit('close')"
     @submit="handleSubmit"
   >
     <div class="modal-form-container">
+      <div v-if="isLoadingDetail" class="helper-loading" role="status">
+        Memuat detail grup lab...
+      </div>
+
+      <div v-if="detailError" class="alert-error" role="alert">
+        {{ detailError }}
+      </div>
+
       <!-- General Error Alert -->
       <div v-if="errors.general" class="alert-error">
         {{ errors.general }}
@@ -259,9 +283,9 @@ const handleSubmit = () => {
             class="form-control"
             :class="{ 'is-invalid': fieldError('name') }"
             placeholder="Masukkan nama grup lab"
-            maxlength="255"
+            maxlength="50"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('name')"
             required
           />
@@ -438,7 +462,7 @@ const handleSubmit = () => {
             class="form-control"
             :class="{ 'is-invalid': fieldError('loinc_url') }"
             placeholder="https://loinc.org/..."
-            maxlength="255"
+            maxlength="2048"
             autocomplete="off"
             :disabled="isSubmitting"
             @input="clearFieldError('loinc_url')"
@@ -478,7 +502,7 @@ const handleSubmit = () => {
             class="form-control"
             :class="{ 'is-invalid': fieldError('snomed_url') }"
             placeholder="https://..."
-            maxlength="255"
+            maxlength="2048"
             autocomplete="off"
             :disabled="isSubmitting"
             @input="clearFieldError('snomed_url')"
@@ -506,6 +530,15 @@ const handleSubmit = () => {
   border: 1px solid var(--color-danger-border, #fecaca);
   border-radius: 6px;
   color: var(--color-danger, #ef4444);
+  font-size: 0.875rem;
+}
+
+.helper-loading {
+  padding: 0.65rem 1rem;
+  background-color: #f0fdfa;
+  border: 1px solid #99f6e4;
+  border-radius: 6px;
+  color: #0f766e;
   font-size: 0.875rem;
 }
 

@@ -197,4 +197,30 @@ describe('LaboratoryGroupFormModal.vue', () => {
     await cancelBtn.trigger('click');
     expect(wrapper.emitted('close')).toBeTruthy();
   });
+
+  it('membatasi nama maksimal 50 karakter dan mengunci submit saat detail sedang dimuat atau gagal', async () => {
+    const wrapper = mountModal();
+
+    expect(wrapper.find('#name').attributes('maxlength')).toBe('50');
+    await wrapper.find('#name').setValue('G'.repeat(51));
+    await wrapper.find('#laboratory_category_id').setValue('1');
+    await wrapper.find('#laboratory_item_id').setValue('6');
+    await wrapper.find('form').trigger('submit');
+
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.text()).toContain('Nama grup lab maksimal 50 karakter.');
+
+    await wrapper.setProps({ isLoadingDetail: true });
+    expect(wrapper.text()).toContain('Memuat detail grup lab...');
+    await wrapper.find('form').trigger('submit');
+    expect(wrapper.emitted('submit')).toBeFalsy();
+
+    await wrapper.setProps({
+      isLoadingDetail: false,
+      detailError: 'Gagal memuat detail grup lab.'
+    });
+    expect(wrapper.text()).toContain('Gagal memuat detail grup lab.');
+    await wrapper.find('form').trigger('submit');
+    expect(wrapper.emitted('submit')).toBeFalsy();
+  });
 });

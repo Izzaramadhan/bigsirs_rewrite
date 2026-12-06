@@ -58,6 +58,14 @@ class LookupService {
     return this.fetchAllPages('/lookups/procedure-categories', params)
   }
 
+  async getLaboratoryCategories(params = {}) {
+    return this.fetchAllPages('/lookups/laboratory-categories', params)
+  }
+
+  async getLaboratoryItems(params = {}) {
+    return this.fetchAllPages('/lookups/laboratory-items', params)
+  }
+
   async getTariffComponentsPage(params = {}) {
     const response = await axios.get('/lookups/tariff-components', { params })
     return response.data

@@ -15,6 +15,14 @@ const props = defineProps({
     type: Object,
     default: null
   },
+  isLoadingDetail: {
+    type: Boolean,
+    default: false
+  },
+  detailError: {
+    type: String,
+    default: null
+  },
   isSubmitting: {
     type: Boolean,
     default: false
@@ -37,6 +45,19 @@ const unitPreview = ref('');
 const unitNotice = ref('');
 const referenceValuePreview = ref('');
 const referenceValueNotice = ref('');
+const clientErrors = reactive({});
+
+const clearClientError = (field) => {
+  if (clientErrors[field]) {
+    delete clientErrors[field];
+  }
+};
+
+const fieldError = (field) => {
+  if (clientErrors[field]) return clientErrors[field];
+  if (!props.errors || !props.errors[field]) return null;
+  return Array.isArray(props.errors[field]) ? props.errors[field][0] : props.errors[field];
+};
 
 const resetForm = () => {
   form.name = '';
@@ -46,6 +67,7 @@ const resetForm = () => {
   unitNotice.value = '';
   referenceValuePreview.value = '';
   referenceValueNotice.value = '';
+  Object.keys(clientErrors).forEach((k) => delete clientErrors[k]);
 };
 
 const populateForm = (data) => {
@@ -56,6 +78,7 @@ const populateForm = (data) => {
   unitNotice.value = '';
   referenceValuePreview.value = '';
   referenceValueNotice.value = '';
+  Object.keys(clientErrors).forEach((k) => delete clientErrors[k]);
 };
 
 watch(
@@ -140,6 +163,17 @@ const handleConvertReferenceValue = () => {
 };
 
 const handleSubmit = () => {
+  if (props.isLoadingDetail || props.detailError) {
+    return;
+  }
+
+  Object.keys(clientErrors).forEach((k) => delete clientErrors[k]);
+
+  if (!form.name || !form.name.trim()) {
+    clientErrors.name = 'Nama item lab wajib diisi.';
+    return;
+  }
+
   const payload = {
     name: form.name.trim(),
     reference_value: form.reference_value.trim() || null,
@@ -154,14 +188,27 @@ const handleSubmit = () => {
 <template>
   <MasterDataFormModal
     :is-open="isOpen"
-    :title="item ? 'Edit Item Lab' : 'Tambah Item Lab'"
-    :submit-text="item ? 'Simpan Perubahan' : 'Simpan'"
+    :title="item || isLoadingDetail || detailError ? 'Edit Item Lab' : 'Tambah Item Lab'"
+    :submit-text="isLoadingDetail ? 'Memuat...' : (item ? 'Simpan Perubahan' : 'Simpan')"
     :is-submitting="isSubmitting"
+    :is-submit-disabled="isLoadingDetail || Boolean(detailError)"
     size="md"
     @close="emit('close')"
     @submit="handleSubmit"
   >
     <div class="form-layout">
+      <div v-if="isLoadingDetail" class="helper-loading" role="status">
+        Memuat detail item lab...
+      </div>
+
+      <div v-if="detailError" class="alert-error" role="alert">
+        {{ detailError }}
+      </div>
+
+      <div v-if="errors?.general" class="alert-error" role="alert">
+        {{ errors.general }}
+      </div>
+
       <!-- Nama Item Lab -->
       <div class="form-group">
         <label for="name">
@@ -172,15 +219,16 @@ const handleSubmit = () => {
           v-model="form.name"
           type="text"
           class="form-input"
-          :class="{ 'is-invalid': errors.name }"
+          :class="{ 'is-invalid': fieldError('name') }"
           placeholder="Contoh: KOLESTEROL TOTAL, HBSAG, HEMOGLOBIN"
           maxlength="255"
           autocomplete="off"
-          :disabled="isSubmitting"
+          :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
+          @input="clearClientError('name')"
           required
         />
-        <span v-if="errors.name" class="error-text">
-          {{ errors.name[0] }}
+        <span v-if="fieldError('name')" class="error-text">
+          {{ fieldError('name') }}
         </span>
       </div>
 
@@ -193,7 +241,7 @@ const handleSubmit = () => {
           <button
             type="button"
             class="btn-convert-pangkat"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             title="Convert notasi ^ menjadi pangkat (superscript)"
             @click="handleConvertReferenceValue"
           >
@@ -205,10 +253,11 @@ const handleSubmit = () => {
           id="reference_value"
           v-model="form.reference_value"
           class="form-textarea"
-          :class="{ 'is-invalid': errors.reference_value }"
+          :class="{ 'is-invalid': fieldError('reference_value') }"
           rows="3"
+          maxlength="255"
           placeholder="Contoh: <200, Negatif, 30-70, L: 13-17, P: 12-15"
-          :disabled="isSubmitting"
+          :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
           @input="clearReferenceValueFeedback"
         ></textarea>
         <div v-if="referenceValuePreview" class="conversion-preview">
@@ -218,8 +267,8 @@ const handleSubmit = () => {
         <p v-if="referenceValueNotice" class="conversion-notice">
           {{ referenceValueNotice }}
         </p>
-        <span v-if="errors.reference_value" class="error-text">
-          {{ errors.reference_value[0] }}
+        <span v-if="fieldError('reference_value')" class="error-text">
+          {{ fieldError('reference_value') }}
         </span>
       </div>
 
@@ -232,7 +281,7 @@ const handleSubmit = () => {
           <button
             type="button"
             class="btn-convert-pangkat"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             title="Convert notasi ^ menjadi pangkat (superscript)"
             @click="handleConvertUnit"
           >
@@ -245,11 +294,11 @@ const handleSubmit = () => {
           v-model="form.unit"
           type="text"
           class="form-input"
-          :class="{ 'is-invalid': errors.unit }"
+          :class="{ 'is-invalid': fieldError('unit') }"
           placeholder="Contoh: mg/dL, g/dL, %, mm^3, x10^3/uL (boleh kosong)"
           maxlength="255"
           autocomplete="off"
-          :disabled="isSubmitting"
+          :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
           @input="clearUnitFeedback"
         />
         <div v-if="unitPreview" class="conversion-preview">
@@ -259,8 +308,8 @@ const handleSubmit = () => {
         <p v-if="unitNotice" class="conversion-notice">
           {{ unitNotice }}
         </p>
-        <span v-if="errors.unit" class="error-text">
-          {{ errors.unit[0] }}
+        <span v-if="fieldError('unit')" class="error-text">
+          {{ fieldError('unit') }}
         </span>
       </div>
     </div>
@@ -336,6 +385,24 @@ const handleSubmit = () => {
   padding: 0.05rem 0.25rem;
   border-radius: 3px;
   line-height: 1;
+}
+
+.alert-error {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #dc2626;
+  padding: 0.65rem 0.875rem;
+  border-radius: 6px;
+  font-size: 0.85rem;
+}
+
+.helper-loading {
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  color: #0f766e;
+  padding: 0.65rem 0.875rem;
+  border-radius: 6px;
+  font-size: 0.85rem;
 }
 
 .conversion-preview {

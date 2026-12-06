@@ -119,4 +119,26 @@ describe('LaboratoryCategoryFormModal.vue', () => {
 
     expect(wrapper.emitted('close')).toBeTruthy();
   });
+
+  it('hanya menawarkan opsi tipe sesuai skema SIMRS dan mengunci submit saat detail sedang dimuat atau gagal', async () => {
+    const wrapper = mountModal();
+    const typeOptions = wrapper.findAll('select#type option').map((opt) => opt.element.value);
+
+    expect(typeOptions).toEqual(['', 'lab klinik', 'lab gigi']);
+
+    await wrapper.setProps({ isLoadingDetail: true });
+    expect(wrapper.text()).toContain('Memuat detail kategori lab...');
+    expect(wrapper.find('input#name').attributes('disabled')).toBeDefined();
+
+    await wrapper.find('form').trigger('submit.prevent');
+    expect(wrapper.emitted('submit')).toBeFalsy();
+
+    await wrapper.setProps({
+      isLoadingDetail: false,
+      detailError: 'Gagal memuat detail kategori lab.'
+    });
+    expect(wrapper.text()).toContain('Gagal memuat detail kategori lab.');
+    await wrapper.find('form').trigger('submit.prevent');
+    expect(wrapper.emitted('submit')).toBeFalsy();
+  });
 });

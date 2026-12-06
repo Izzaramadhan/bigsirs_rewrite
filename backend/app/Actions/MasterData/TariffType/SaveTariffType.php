@@ -118,6 +118,23 @@ final class SaveTariffType
             throw new BusinessRuleException('Komponen yang dihapus masih digunakan pada rincian tarif tindakan.');
         }
 
+        $reassignedIds = [];
+        foreach ($components as $item) {
+            if ($item['id'] === null) {
+                continue;
+            }
+
+            /** @var TariffTypeComponent $pivot */
+            $pivot = $existingPivots->get($item['id']);
+            if ($pivot->id_komponen !== $item['tariff_component_id']) {
+                $reassignedIds[] = $pivot->id;
+            }
+        }
+
+        if ($this->references->pivotsInUse($reassignedIds)) {
+            throw new BusinessRuleException('Komponen yang masih digunakan pada rincian tarif tindakan tidak dapat diganti.');
+        }
+
         foreach ($removedPivots as $pivot) {
             $pivot->update(['status' => ActiveFlag::Inactive]);
             $pivot->delete();

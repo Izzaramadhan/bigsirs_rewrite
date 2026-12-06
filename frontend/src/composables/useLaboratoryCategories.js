@@ -6,7 +6,7 @@ export function useLaboratoryCategories() {
   const pagination = reactive({
     current_page: 1,
     last_page: 1,
-    per_page: 10,
+    per_page: 15,
     total: 0,
     from: 0,
     to: 0
@@ -14,7 +14,8 @@ export function useLaboratoryCategories() {
 
   const filters = reactive({
     search: '',
-    is_active: null
+    is_active: null,
+    type: ''
   });
 
   const sort = reactive({
@@ -25,8 +26,10 @@ export function useLaboratoryCategories() {
   const loading = ref(false);
   const submitting = ref(false);
   const error = ref(null);
+  let latestListRequest = 0;
 
   const fetchLaboratoryCategories = async (customParams = {}) => {
+    const requestId = ++latestListRequest;
     loading.value = true;
     error.value = null;
 
@@ -34,8 +37,8 @@ export function useLaboratoryCategories() {
       const params = {
         page: pagination.current_page,
         per_page: pagination.per_page,
-        sortBy: sort.column,
-        sortDesc: sort.direction === 'desc',
+        sort: sort.column,
+        direction: sort.direction,
         ...customParams
       };
 
@@ -47,7 +50,13 @@ export function useLaboratoryCategories() {
         params.is_active = filters.is_active;
       }
 
+      if (filters.type) {
+        params.type = filters.type;
+      }
+
       const response = await laboratoryCategoriesService.getLaboratoryCategories(params);
+      if (requestId !== latestListRequest) return null;
+
       items.value = response.data || [];
 
       if (response.meta) {
@@ -61,21 +70,23 @@ export function useLaboratoryCategories() {
 
       return response;
     } catch (err) {
-      error.value = err.response?.data?.message || err.message || 'Gagal memuat data kategori lab.';
-      throw err;
+      if (requestId === latestListRequest) {
+        error.value = err.response?.data?.message || err.message || 'Gagal memuat data kategori lab.';
+      }
+      return null;
     } finally {
-      loading.value = false;
+      if (requestId === latestListRequest) {
+        loading.value = false;
+      }
     }
   };
 
   const createLaboratoryCategory = async (payload) => {
     submitting.value = true;
-    error.value = null;
     try {
       const response = await laboratoryCategoriesService.createLaboratoryCategory(payload);
       return { success: true, data: response };
     } catch (err) {
-      error.value = err.response?.data?.message || err.message || 'Gagal menambahkan kategori lab.';
       return { success: false, error: err };
     } finally {
       submitting.value = false;
@@ -84,12 +95,10 @@ export function useLaboratoryCategories() {
 
   const updateLaboratoryCategory = async (id, payload) => {
     submitting.value = true;
-    error.value = null;
     try {
       const response = await laboratoryCategoriesService.updateLaboratoryCategory(id, payload);
       return { success: true, data: response };
     } catch (err) {
-      error.value = err.response?.data?.message || err.message || 'Gagal memperbarui kategori lab.';
       return { success: false, error: err };
     } finally {
       submitting.value = false;
@@ -98,12 +107,10 @@ export function useLaboratoryCategories() {
 
   const updateStatus = async (id, isActive) => {
     submitting.value = true;
-    error.value = null;
     try {
       const response = await laboratoryCategoriesService.updateStatus(id, isActive);
       return { success: true, data: response };
     } catch (err) {
-      error.value = err.response?.data?.message || err.message || 'Gagal memperbarui status kategori lab.';
       return { success: false, error: err };
     } finally {
       submitting.value = false;
@@ -112,12 +119,10 @@ export function useLaboratoryCategories() {
 
   const deleteLaboratoryCategory = async (id) => {
     submitting.value = true;
-    error.value = null;
     try {
       await laboratoryCategoriesService.deleteLaboratoryCategory(id);
       return { success: true };
     } catch (err) {
-      error.value = err.response?.data?.message || err.message || 'Gagal menghapus kategori lab.';
       return { success: false, error: err };
     } finally {
       submitting.value = false;
@@ -138,6 +143,7 @@ export function useLaboratoryCategories() {
       sort.column = column;
       sort.direction = 'asc';
     }
+    pagination.current_page = 1;
     fetchLaboratoryCategories();
   };
 

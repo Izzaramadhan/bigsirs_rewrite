@@ -20,6 +20,12 @@ use App\Http\Controllers\Api\V1\MasterData\EmployeeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\GuarantorController;
 use App\Http\Controllers\Api\V1\MasterData\GuarantorOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\Icd9CmOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\LaboratoryCategoryController;
+use App\Http\Controllers\Api\V1\MasterData\LaboratoryCategoryOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\LaboratoryGroupController;
+use App\Http\Controllers\Api\V1\MasterData\LaboratoryGroupOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\LaboratoryItemController;
+use App\Http\Controllers\Api\V1\MasterData\LaboratoryItemOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\LetterTypeController;
 use App\Http\Controllers\Api\V1\MasterData\LetterTypeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\MedicalProcedureController;
@@ -57,6 +63,9 @@ use App\Models\MasterData\DoctorSchedule;
 use App\Models\MasterData\Education;
 use App\Models\MasterData\Employee;
 use App\Models\MasterData\Guarantor;
+use App\Models\MasterData\LaboratoryCategory;
+use App\Models\MasterData\LaboratoryGroup;
+use App\Models\MasterData\LaboratoryItem;
 use App\Models\MasterData\LetterType;
 use App\Models\MasterData\MedicalProcedure;
 use App\Models\MasterData\Occupation;
@@ -285,6 +294,41 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::apiResource('procedure-user-mappings', ProcedureUserMappingController::class)
                     ->parameters(['procedure-user-mappings' => 'procedure']);
             });
+        });
+
+        Route::middleware('menu:'.LaboratoryCategory::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['laboratory_category' => '[0-9]+'])->group(function () {
+                Route::patch('laboratory-categories/{laboratory_category}/status', [LaboratoryCategoryController::class, 'status'])
+                    ->name('laboratory-categories.status');
+                Route::apiResource('laboratory-categories', LaboratoryCategoryController::class);
+            });
+        });
+
+        Route::get('lookups/laboratory-categories', LaboratoryCategoryOptionsController::class)
+            ->name('lookups.laboratory-categories')
+            ->middleware('menu:'.implode(',', [LaboratoryCategory::MENU_LINK, LaboratoryGroup::MENU_LINK]));
+
+        Route::middleware('menu:'.LaboratoryItem::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['laboratory_item' => '[0-9]+'])->group(function () {
+                Route::patch('laboratory-items/{laboratory_item}/status', [LaboratoryItemController::class, 'status'])
+                    ->name('laboratory-items.status');
+                Route::apiResource('laboratory-items', LaboratoryItemController::class);
+            });
+        });
+
+        Route::get('lookups/laboratory-items', LaboratoryItemOptionsController::class)
+            ->name('lookups.laboratory-items')
+            ->middleware('menu:'.implode(',', [LaboratoryItem::MENU_LINK, LaboratoryGroup::MENU_LINK]));
+
+        Route::middleware('menu:'.LaboratoryGroup::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['laboratory_group' => '[0-9]+'])->group(function () {
+                Route::patch('laboratory-groups/{laboratory_group}/status', [LaboratoryGroupController::class, 'status'])
+                    ->name('laboratory-groups.status');
+                Route::apiResource('laboratory-groups', LaboratoryGroupController::class);
+            });
+
+            Route::get('lookups/laboratory-groups', LaboratoryGroupOptionsController::class)
+                ->name('lookups.laboratory-groups');
         });
     });
 });

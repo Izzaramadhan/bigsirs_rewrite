@@ -11,6 +11,14 @@ const props = defineProps({
     type: Object,
     default: null
   },
+  isLoadingDetail: {
+    type: Boolean,
+    default: false
+  },
+  detailError: {
+    type: String,
+    default: null
+  },
   isSubmitting: {
     type: Boolean,
     default: false
@@ -89,11 +97,22 @@ watch(
 watch(
   () => props.category,
   (cat) => {
-    if (props.isOpen && cat) {
+    if (!props.isOpen) {
+      return;
+    }
+    if (cat) {
       populateForm(cat);
+    } else {
+      resetForm();
     }
   }
 );
+
+const clearClientError = (field) => {
+  if (clientErrors[field]) {
+    delete clientErrors[field];
+  }
+};
 
 const fieldError = (field) => {
   if (clientErrors[field]) return clientErrors[field];
@@ -102,7 +121,15 @@ const fieldError = (field) => {
 };
 
 const handleSubmit = () => {
+  if (props.isLoadingDetail || props.detailError) {
+    return;
+  }
+
   Object.keys(clientErrors).forEach(key => delete clientErrors[key]);
+
+  if (!form.name || !form.name.trim()) {
+    clientErrors.name = 'Nama kategori lab wajib diisi.';
+  }
 
   if (form.loinc_url && form.loinc_url.trim() && !isValidHttpUrl(form.loinc_url.trim())) {
     clientErrors.loinc_url = 'Format LOINC URL tidak valid.';
@@ -134,14 +161,23 @@ const handleSubmit = () => {
 <template>
   <MasterDataFormModal
     :is-open="isOpen"
-    :title="category ? 'Edit Kategori Lab' : 'Tambah Kategori Lab'"
+    :title="category || isLoadingDetail || detailError ? 'Edit Kategori Lab' : 'Tambah Kategori Lab'"
     :is-submitting="isSubmitting"
-    :submit-text="category ? 'Simpan Perubahan' : 'Simpan'"
+    :is-submit-disabled="isLoadingDetail || Boolean(detailError)"
+    :submit-text="isLoadingDetail ? 'Memuat...' : (category ? 'Simpan Perubahan' : 'Simpan')"
     size="lg"
     @close="emit('close')"
     @submit="handleSubmit"
   >
     <div class="modal-form">
+      <div v-if="isLoadingDetail" class="helper-loading" role="status">
+        Memuat detail kategori lab...
+      </div>
+
+      <div v-if="detailError" class="alert-error" role="alert">
+        {{ detailError }}
+      </div>
+
       <div v-if="errors?.general" class="alert-error" role="alert">
         {{ errors.general }}
       </div>
@@ -159,7 +195,8 @@ const handleSubmit = () => {
             placeholder="Contoh: Hematologi Rutin"
             maxlength="255"
             required
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
+            @input="clearClientError('name')"
           />
           <div v-if="fieldError('name')" class="invalid-feedback">
             {{ fieldError('name') }}
@@ -174,12 +211,12 @@ const handleSubmit = () => {
             v-model="form.type"
             class="form-control form-select"
             :class="{ 'is-invalid': fieldError('type') }"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
+            @change="clearClientError('type')"
           >
             <option value="">-- Pilih Tipe Lab --</option>
             <option value="lab klinik">Lab Klinik</option>
             <option value="lab gigi">Lab Gigi</option>
-            <option value="lab mikrobakteri">Lab Mikrobakteri</option>
           </select>
           <div v-if="fieldError('type')" class="invalid-feedback">
             {{ fieldError('type') }}
@@ -197,7 +234,8 @@ const handleSubmit = () => {
             :class="{ 'is-invalid': fieldError('loinc_code') }"
             placeholder="Kode LOINC (opsional)"
             maxlength="255"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
+            @input="clearClientError('loinc_code')"
           />
           <div v-if="fieldError('loinc_code')" class="invalid-feedback">
             {{ fieldError('loinc_code') }}
@@ -214,8 +252,9 @@ const handleSubmit = () => {
             class="form-control"
             :class="{ 'is-invalid': fieldError('loinc_url') }"
             placeholder="https://loinc.org/... (opsional)"
-            maxlength="255"
-            :disabled="isSubmitting"
+            maxlength="2048"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
+            @input="clearClientError('loinc_url')"
           />
           <div v-if="fieldError('loinc_url')" class="invalid-feedback">
             {{ fieldError('loinc_url') }}
@@ -233,7 +272,8 @@ const handleSubmit = () => {
             :class="{ 'is-invalid': fieldError('snomed_code') }"
             placeholder="Kode SNOMED (opsional)"
             maxlength="255"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
+            @input="clearClientError('snomed_code')"
           />
           <div v-if="fieldError('snomed_code')" class="invalid-feedback">
             {{ fieldError('snomed_code') }}
@@ -250,9 +290,9 @@ const handleSubmit = () => {
             class="form-control"
             :class="{ 'is-invalid': fieldError('snomed_url') }"
             placeholder="https://..."
-            maxlength="255"
-            :disabled="isSubmitting"
-            @input="delete clientErrors.snomed_url"
+            maxlength="2048"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
+            @input="clearClientError('snomed_url')"
           />
           <div v-if="fieldError('snomed_url')" class="invalid-feedback">
             {{ fieldError('snomed_url') }}
@@ -269,7 +309,7 @@ const handleSubmit = () => {
                 type="checkbox"
                 v-model="form.is_active"
                 class="toggle-input"
-                :disabled="isSubmitting"
+                :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
               />
               <span class="toggle-track"></span>
               <span class="toggle-label-text">
@@ -290,7 +330,8 @@ const handleSubmit = () => {
             placeholder="Deskripsi kategori laboratorium (opsional)"
             rows="3"
             maxlength="1000"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
+            @input="clearClientError('description')"
           ></textarea>
           <div v-if="fieldError('description')" class="invalid-feedback">
             {{ fieldError('description') }}
@@ -312,6 +353,16 @@ const handleSubmit = () => {
   border: 1px solid #fecaca;
   color: #dc2626;
   padding: 0.75rem 1rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
+  margin-bottom: 1rem;
+}
+
+.helper-loading {
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  color: #0f766e;
+  padding: 0.65rem 1rem;
   border-radius: 6px;
   font-size: 0.875rem;
   margin-bottom: 1rem;

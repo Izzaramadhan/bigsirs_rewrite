@@ -2,8 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import LaboratoryGroupView from '../LaboratoryGroupView.vue';
 import { laboratoryGroupsService } from '@/services/master-data/laboratoryGroups.service';
-import { laboratoryCategoriesService } from '@/services/master-data/laboratoryCategories.service';
-import { laboratoryItemsService } from '@/services/master-data/laboratoryItems.service';
+import lookupService from '@/services/lookup.service';
 
 vi.mock('@/services/master-data/laboratoryGroups.service', () => ({
   laboratoryGroupsService: {
@@ -15,18 +14,10 @@ vi.mock('@/services/master-data/laboratoryGroups.service', () => ({
   },
 }));
 
-vi.mock('@/services/master-data/laboratoryCategories.service', () => ({
-  laboratoryCategoriesService: {
-    all: vi.fn(),
-    list: vi.fn(),
+vi.mock('@/services/lookup.service', () => ({
+  default: {
     getLaboratoryCategories: vi.fn(),
-  },
-}));
-
-vi.mock('@/services/master-data/laboratoryItems.service', () => ({
-  laboratoryItemsService: {
-    all: vi.fn(),
-    list: vi.fn(),
+    getLaboratoryItems: vi.fn(),
   },
 }));
 
@@ -70,30 +61,21 @@ describe('LaboratoryGroupView.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     laboratoryGroupsService.list.mockResolvedValue(paginatedGroupsResponse);
-    laboratoryCategoriesService.getLaboratoryCategories.mockResolvedValue({
-      data: [
-        { id: 1, name: 'Hematologi Rutin' },
-        { id: 2, name: 'Kimia Darah' }
-      ]
+    laboratoryGroupsService.detail.mockResolvedValue({
+      data: {
+        ...paginatedGroupsResponse.data[0],
+        laboratory_category_id: 1,
+        laboratory_item_id: 6,
+      }
     });
-    laboratoryCategoriesService.all.mockResolvedValue({
-      data: [
-        { id: 1, name: 'Hematologi Rutin' },
-        { id: 2, name: 'Kimia Darah' }
-      ]
-    });
-    laboratoryItemsService.list.mockResolvedValue({
-      data: [
-        { id: 6, name: 'HEMOGLOBIN', unit: 'g/dL' },
-        { id: 7, name: 'HITUNG LEKOSIT', unit: '10³/uL' }
-      ]
-    });
-    laboratoryItemsService.all.mockResolvedValue({
-      data: [
-        { id: 6, name: 'HEMOGLOBIN', unit: 'g/dL' },
-        { id: 7, name: 'HITUNG LEKOSIT', unit: '10³/uL' }
-      ]
-    });
+    lookupService.getLaboratoryCategories.mockResolvedValue([
+      { id: 1, name: 'Hematologi Rutin' },
+      { id: 2, name: 'Kimia Darah' }
+    ]);
+    lookupService.getLaboratoryItems.mockResolvedValue([
+      { id: 6, name: 'HEMOGLOBIN', unit: 'g/dL' },
+      { id: 7, name: 'HITUNG LEKOSIT', unit: '10³/uL' }
+    ]);
   });
 
   const mountView = () => mount(LaboratoryGroupView, {
@@ -209,5 +191,61 @@ describe('LaboratoryGroupView.vue', () => {
 
     expect(laboratoryGroupsService.remove).toHaveBeenCalledWith(1);
     expect(wrapper.text()).toContain('Grup lab berhasil dihapus.');
+  });
+
+  it('mengabaikan respons daftar lama yang datang terlambat', async () => {
+    vi.useFakeTimers();
+    let resolveFirst;
+    let resolveSecond;
+    laboratoryGroupsService.list
+      .mockReturnValueOnce(new Promise((res) => { resolveFirst = res; }))
+      .mockReturnValueOnce(new Promise((res) => { resolveSecond = res; }));
+
+    const wrapper = mountView();
+    const searchInput = wrapper.find('.search-input');
+    await searchInput.setValue('Lipid');
+    await vi.advanceTimersByTimeAsync(450);
+
+    resolveSecond({
+      data: [paginatedGroupsResponse.data[1]],
+      meta: { current_page: 1, last_page: 1, per_page: 10, total: 1 }
+    });
+    await flushPromises();
+
+    resolveFirst(paginatedGroupsResponse);
+    await flushPromises();
+    vi.useRealTimers();
+
+    expect(wrapper.text()).toContain('Profil Lipid');
+    expect(wrapper.text()).not.toContain('Complete Blood Count + LED');
+  });
+
+  it('mengunci simpan jika detail edit gagal dan menutup dialog saat arsip 422', async () => {
+    laboratoryGroupsService.detail.mockRejectedValueOnce({
+      response: { status: 500, data: { message: 'Gagal memuat detail grup lab.' } }
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    await wrapper.find('.btn-action.edit').trigger('click');
+    await flushPromises();
+
+    expect(laboratoryGroupsService.detail).toHaveBeenCalledWith(1);
+    expect(wrapper.find('#name').element.value).toBe('');
+    expect(wrapper.text()).toContain('Gagal memuat detail grup lab.');
+    await wrapper.find('form').trigger('submit');
+    expect(laboratoryGroupsService.update).not.toHaveBeenCalled();
+    await wrapper.find('.btn-cancel').trigger('click');
+
+    // Simulasikan delete ditolak 422
+    laboratoryGroupsService.remove.mockRejectedValueOnce({
+      response: { status: 422, data: { message: 'Grup lab masih digunakan oleh transaksi pemeriksaan.' } }
+    });
+    await wrapper.find('.btn-action.delete').trigger('click');
+    await wrapper.find('.modal-footer .btn-danger').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Grup lab masih digunakan oleh transaksi pemeriksaan.');
   });
 });

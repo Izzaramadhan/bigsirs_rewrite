@@ -125,12 +125,42 @@ it('menambah, membaca rincian lengkap, memperbarui item, mempertahankan data saa
     expect(ProcedurePackageItem::query()->count())->toBe(2)
         ->and(ProcedurePackageItem::query()->withDeleted()->count())->toBe(3);
 
+    // Tukar item pertama ke proc2 sekaligus tambah kembali proc3 dalam satu simpan: kedua item tetap tersimpan
+    $currentItems = $this->getJson(route('v1.master-data.procedure-packages.show', $id))
+        ->assertOk()
+        ->json('data.items');
+
+    $firstId = $currentItems[0]['id'];
+    $firstProcId = $currentItems[0]['medical_procedure_id'];
+    $secondProcId = $currentItems[1]['medical_procedure_id'];
+    $thirdProcId = $this->fixtures['proc2']->id;
+
+    $this->putJson(route('v1.master-data.procedure-packages.update', $id), [
+        'name' => 'Paket Tukar Item',
+        'items' => [
+            ['id' => $firstId, 'medical_procedure_id' => $thirdProcId],
+            ['medical_procedure_id' => $firstProcId],
+        ],
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.total_amount', 350000)
+        ->assertJsonCount(2, 'data.items');
+
+    $updatedProcIds = collect($this->getJson(route('v1.master-data.procedure-packages.show', $id))->json('data.items'))
+        ->pluck('medical_procedure_id')
+        ->sort()
+        ->values()
+        ->all();
+
+    expect($updatedProcIds)->toBe(collect([$firstProcId, $thirdProcId])->sort()->values()->all())
+        ->and($updatedProcIds)->not->toContain($secondProcId);
+
     $this->patchJson(route('v1.master-data.procedure-packages.update', $id), [
         'name' => 'Paket Parsial',
     ])
         ->assertOk()
         ->assertJsonPath('data.name', 'Paket Parsial')
-        ->assertJsonPath('data.total_amount', 225000)
+        ->assertJsonPath('data.total_amount', 350000)
         ->assertJsonCount(2, 'data.items');
 
     $this->patchJson(route('v1.master-data.procedure-packages.status', $id), [

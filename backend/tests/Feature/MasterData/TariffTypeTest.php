@@ -406,6 +406,26 @@ it('menjaga jumlah query daftar konstan, menolak penghapusan pivot atau jenis ta
             ->assertUnprocessable()
             ->assertJsonPath('message', 'Komponen yang dihapus masih digunakan pada rincian tarif tindakan.');
 
+        // Mengganti referensi komponen pada pivot yang masih dipakai rincian tarif juga ditolak 422
+        $compExtra = Editor::actAs($this->staff->id, fn (): TariffComponent => TariffComponent::create([
+            'kode' => 'KMP-EXT',
+            'nama' => 'Komponen Pengganti',
+            'status' => ActiveFlag::Active,
+        ]));
+
+        $this->putJson(route('v1.master-data.tariff-types.update', $targetType), [
+            'code' => $targetType->kode,
+            'name' => $targetType->nama,
+            'components' => [
+                ['id' => $pivotToKeep->id, 'tariff_component_id' => $compA->id, 'percentage' => 60],
+                ['id' => $pivotToDrop->id, 'tariff_component_id' => $compExtra->id, 'percentage' => 40],
+            ],
+        ])
+            ->assertUnprocessable()
+            ->assertJsonPath('message', 'Komponen yang masih digunakan pada rincian tarif tindakan tidak dapat diganti.');
+
+        expect(TariffTypeComponent::query()->findOrFail($pivotToDrop->id)->id_komponen)->toBe($compB->id);
+
         DB::table('map_tarif_tindakan_komponen')->where('id', $breakdownId)->update(['deleted_at' => $now]);
 
         // Cek penolakan hapus jenis tarif bila dipakai ref_tarif_tindakan

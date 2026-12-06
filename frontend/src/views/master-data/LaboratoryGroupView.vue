@@ -1,8 +1,8 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { computed, ref, onMounted } from 'vue';
 import { useLaboratoryGroups } from '@/composables/useLaboratoryGroups';
-import { laboratoryCategoriesService } from '@/services/master-data/laboratoryCategories.service';
-import { laboratoryItemsService } from '@/services/master-data/laboratoryItems.service';
+import { laboratoryGroupsService } from '@/services/master-data/laboratoryGroups.service';
+import lookupService from '@/services/lookup.service';
 import LaboratoryGroupTable from '@/components/master-data/laboratory-groups/LaboratoryGroupTable.vue';
 import LaboratoryGroupFilters from '@/components/master-data/laboratory-groups/LaboratoryGroupFilters.vue';
 import LaboratoryGroupFormModal from '@/components/master-data/laboratory-groups/LaboratoryGroupFormModal.vue';
@@ -39,6 +39,12 @@ const deleteDialogOpen = ref(false);
 const selectedGroup = ref(null);
 const groupToDelete = ref(null);
 const formErrors = ref({});
+const isLoadingDetail = ref(false);
+const detailError = ref(null);
+let latestEditRequest = 0;
+
+const hasFilters = computed(() => Boolean(filters.search) || filters.is_active !== null);
+const showEmptyState = computed(() => !loading.value && !error.value && items.value.length === 0);
 
 const toast = ref({
   show: false,
@@ -59,17 +65,13 @@ const loadLookupData = async () => {
   isLoadingCategories.value = true;
   isLoadingItems.value = true;
   try {
-    const fetchCats = typeof laboratoryCategoriesService.getLaboratoryCategories === 'function'
-      ? laboratoryCategoriesService.getLaboratoryCategories({ per_page: 100 })
-      : (typeof laboratoryCategoriesService.list === 'function'
-        ? laboratoryCategoriesService.list({ per_page: 100 })
-        : (typeof laboratoryCategoriesService.all === 'function' ? laboratoryCategoriesService.all() : Promise.resolve({ data: [] })));
+    const fetchCats = typeof lookupService.getLaboratoryCategories === 'function'
+      ? lookupService.getLaboratoryCategories()
+      : Promise.resolve([]);
 
-    const fetchItems = typeof laboratoryItemsService.list === 'function'
-      ? laboratoryItemsService.list({ per_page: 500 })
-      : (typeof laboratoryItemsService.all === 'function'
-        ? laboratoryItemsService.all()
-        : Promise.resolve({ data: [] }));
+    const fetchItems = typeof lookupService.getLaboratoryItems === 'function'
+      ? lookupService.getLaboratoryItems()
+      : Promise.resolve([]);
 
     const [catRes, itemsRes] = await Promise.all([fetchCats, fetchItems]);
     categories.value = catRes?.data || catRes || [];
@@ -83,15 +85,92 @@ const loadLookupData = async () => {
 };
 
 const openAddModal = () => {
+  latestEditRequest += 1;
   selectedGroup.value = null;
   formErrors.value = {};
+  isLoadingDetail.value = false;
+  detailError.value = null;
   formModalOpen.value = true;
 };
 
-const openEditModal = (item) => {
-  selectedGroup.value = { ...item };
+const openEditModal = async (item) => {
+  const requestId = ++latestEditRequest;
+  selectedGroup.value = null;
   formErrors.value = {};
+  detailError.value = null;
+  isLoadingDetail.value = true;
   formModalOpen.value = true;
+
+  try {
+    const response = await laboratoryGroupsService.detail(item.id);
+    if (requestId !== latestEditRequest) return;
+
+    const detail = response?.data ?? response;
+    if (!detail?.id) {
+      detailError.value = 'Detail grup lab tidak ditemukan.';
+      return;
+    }
+
+    const catId = detail.laboratory_category_id;
+    if (catId && !categories.value.some((c) => Number(c.id) === Number(catId)) && typeof lookupService.getLaboratoryCategories === 'function') {
+      try {
+        const mergedCats = await lookupService.getLaboratoryCategories({ ids: String(catId) });
+        if (requestId !== latestEditRequest) return;
+        if (Array.isArray(mergedCats) && mergedCats.length > 0) {
+          categories.value = mergedCats;
+        }
+      } catch (err) {
+        console.error('Gagal memuat kategori lab terpilih:', err);
+      }
+    }
+
+    const itemIds = [];
+    if (detail.laboratory_item_id) {
+      itemIds.push(Number(detail.laboratory_item_id));
+    } else if (Array.isArray(detail.items)) {
+      detail.items.forEach((entry) => {
+        if (entry?.id) itemIds.push(Number(entry.id));
+      });
+    }
+    const missingItemIds = itemIds.filter(
+      (id) => !availableItems.value.some((entry) => Number(entry.id) === id)
+    );
+    if (missingItemIds.length > 0 && typeof lookupService.getLaboratoryItems === 'function') {
+      try {
+        const mergedItems = await lookupService.getLaboratoryItems({ ids: missingItemIds.join(',') });
+        if (requestId !== latestEditRequest) return;
+        if (Array.isArray(mergedItems) && mergedItems.length > 0) {
+          availableItems.value = mergedItems;
+        }
+      } catch (err) {
+        console.error('Gagal memuat item lab terpilih:', err);
+      }
+    }
+
+    selectedGroup.value = detail;
+  } catch (err) {
+    if (requestId !== latestEditRequest) return;
+    detailError.value = err.response?.data?.message || 'Gagal memuat detail grup lab. Silakan tutup dan coba lagi.';
+    showToast({
+      type: 'error',
+      title: 'Gagal Memuat Detail',
+      message: detailError.value
+    });
+  } finally {
+    if (requestId === latestEditRequest) {
+      isLoadingDetail.value = false;
+    }
+  }
+};
+
+const closeFormModal = () => {
+  if (submitting.value) return;
+  latestEditRequest += 1;
+  formModalOpen.value = false;
+  selectedGroup.value = null;
+  formErrors.value = {};
+  isLoadingDetail.value = false;
+  detailError.value = null;
 };
 
 const openDeleteDialog = (item) => {
@@ -106,12 +185,21 @@ const closeDeleteDialog = () => {
 };
 
 const handleFilter = ({ key, value }) => {
+  if (filters[key] === value) return;
   filters[key] = value;
   pagination.current_page = 1;
   fetchLaboratoryGroups();
 };
 
+const resetFilters = () => {
+  filters.search = '';
+  filters.is_active = null;
+  pagination.current_page = 1;
+  fetchLaboratoryGroups();
+};
+
 const handleFormSubmit = async (payload) => {
+  if (isLoadingDetail.value || detailError.value) return;
   formErrors.value = {};
 
   const isEditing = Boolean(selectedGroup.value);
@@ -175,6 +263,8 @@ const handleDeleteConfirm = async () => {
     fetchLaboratoryGroups();
   } else {
     const errorMsg = result.error?.response?.data?.message || 'Grup lab gagal dihapus. Silakan coba lagi.';
+    deleteDialogOpen.value = false;
+    groupToDelete.value = null;
     showToast({
       type: 'error',
       title: 'Gagal Menghapus',
@@ -246,14 +336,14 @@ onMounted(() => {
 
       <template v-else>
         <MasterDataEmptyState
-          v-if="!loading && items.length === 0"
-          :is-search="!!filters.search || filters.is_active !== null"
+          v-if="showEmptyState"
+          :is-search="hasFilters"
         >
-          <template
-            #action
-            v-if="!filters.search && filters.is_active === null"
-          >
-            <button class="btn-primary" @click="openAddModal">
+          <template #action>
+            <button v-if="hasFilters" type="button" class="btn-outline" @click="resetFilters">
+              Atur Ulang Filter
+            </button>
+            <button v-else class="btn-primary" @click="openAddModal">
               Tambah Grup Lab
             </button>
           </template>
@@ -284,13 +374,15 @@ onMounted(() => {
     <LaboratoryGroupFormModal
       :is-open="formModalOpen"
       :group="selectedGroup"
+      :is-loading-detail="isLoadingDetail"
+      :detail-error="detailError"
       :categories="categories"
       :available-items="availableItems"
       :is-loading-categories="isLoadingCategories"
       :is-loading-items="isLoadingItems"
       :is-submitting="submitting"
       :errors="formErrors"
-      @close="formModalOpen = false"
+      @close="closeFormModal"
       @submit="handleFormSubmit"
     />
 

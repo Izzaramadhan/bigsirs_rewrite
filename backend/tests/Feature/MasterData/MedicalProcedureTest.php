@@ -478,3 +478,126 @@ it('menghapus tindakan yang tidak dipakai dengan penanda hapus masing-masing tab
 
     $this->getJson(route('v1.master-data.procedures.show', $referenced))->assertOk();
 });
+
+it('mengizinkan komponen yang sama pada jenis tarif berbeda namun menolak duplikasi di dalam satu jenis tarif', function () {
+    Auth::signIn($this->staff, menus: [MedicalProcedure::MENU_LINK]);
+
+    $ttIgd = Editor::actAs($this->staff->id, function (): TariffType {
+        $type = TariffType::create(['kode' => 'IGD', 'nama' => 'Tarif IGD', 'deskripsi' => 'IGD', 'status' => 1]);
+        TariffTypeComponent::create([
+            'id_jenis_tarif' => $type->id,
+            'id_komponen' => $this->fixtures['jmd']->id,
+            'persen' => 100,
+            'status' => ActiveFlag::Active,
+        ]);
+
+        return $type;
+    });
+
+    $this->postJson(route('v1.master-data.procedures.store'), [
+        'code' => 'DUAL-JMD',
+        'name' => 'Tindakan Dua Tarif Sama Komponen',
+        'procedure_category_id' => $this->fixtures['catKon']->id,
+        'tariffs' => [
+            [
+                'tariff_type_id' => $this->fixtures['ttUmum']->id,
+                'components' => [
+                    ['tariff_component_id' => $this->fixtures['jmd']->id, 'amount' => 60000],
+                    ['tariff_component_id' => $this->fixtures['srp']->id, 'amount' => 40000],
+                ],
+            ],
+            [
+                'tariff_type_id' => $ttIgd->id,
+                'components' => [
+                    ['tariff_component_id' => $this->fixtures['jmd']->id, 'amount' => 80000],
+                ],
+            ],
+        ],
+    ])
+        ->assertCreated()
+        ->assertJsonCount(2, 'data.tariffs')
+        ->assertJsonPath('data.tariffs.0.components.0.tariff_component_id', $this->fixtures['jmd']->id)
+        ->assertJsonPath('data.tariffs.1.components.0.tariff_component_id', $this->fixtures['jmd']->id);
+
+    // Duplikasi komponen dalam jenis tarif yang sama tetap ditolak 422
+    $this->postJson(route('v1.master-data.procedures.store'), [
+        'code' => 'SAME-DUP',
+        'name' => 'Tindakan Duplikat Komponen Internal',
+        'procedure_category_id' => $this->fixtures['catKon']->id,
+        'tariffs' => [[
+            'tariff_type_id' => $this->fixtures['ttUmum']->id,
+            'components' => [
+                ['tariff_component_id' => $this->fixtures['jmd']->id, 'amount' => 60000],
+                ['tariff_component_id' => $this->fixtures['jmd']->id, 'amount' => 40000],
+            ],
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['tariffs.0.components.1.tariff_component_id']);
+});
+
+it('mengisi harga_jaspel trigger billing dari rincian aktif jenis tarif berlaku setelah penggantian tarif pada MySQL', function () {
+    if (DB::getDriverName() !== 'mysql' || ! Schema::hasTable('trx_billing_detail')) {
+        expect(true)->toBeTrue();
+
+        return;
+    }
+
+    Auth::signIn($this->staff, menus: [MedicalProcedure::MENU_LINK]);
+
+    $setup = Editor::actAs($this->staff->id, function (): array {
+        $jaspel = TariffComponent::create(['kode' => 'jaspel', 'nama' => 'Jasa Pelayanan', 'status' => ActiveFlag::Active]);
+
+        $ttLama = TariffType::create(['kode' => 'TL1', 'nama' => 'Tarif Lama', 'deskripsi' => '-', 'status' => 1]);
+        TariffTypeComponent::create(['id_jenis_tarif' => $ttLama->id, 'id_komponen' => $jaspel->id, 'persen' => 100, 'status' => ActiveFlag::Active]);
+
+        $ttBaru = TariffType::create(['kode' => 'TB1', 'nama' => 'Tarif Baru', 'deskripsi' => '-', 'status' => 1]);
+        TariffTypeComponent::create(['id_jenis_tarif' => $ttBaru->id, 'id_komponen' => $jaspel->id, 'persen' => 100, 'status' => ActiveFlag::Active]);
+
+        $ttLain = TariffType::create(['kode' => 'TL2', 'nama' => 'Tarif Sekunder', 'deskripsi' => '-', 'status' => 1]);
+        TariffTypeComponent::create(['id_jenis_tarif' => $ttLain->id, 'id_komponen' => $jaspel->id, 'persen' => 100, 'status' => ActiveFlag::Active]);
+
+        return compact('jaspel', 'ttLama', 'ttBaru', 'ttLain');
+    });
+
+    $created = $this->postJson(route('v1.master-data.procedures.store'), [
+        'code' => 'TRG-01',
+        'name' => 'Tindakan Uji Trigger Billing',
+        'procedure_category_id' => $this->fixtures['catKon']->id,
+        'tariffs' => [[
+            'tariff_type_id' => $setup['ttLama']->id,
+            'components' => [['tariff_component_id' => $setup['jaspel']->id, 'amount' => 40000]],
+        ]],
+    ])->assertCreated();
+
+    $procedureId = $created->json('data.id');
+
+    $firstDetailId = DB::table('trx_billing_detail')->insertGetId([
+        'jenis' => 'TDK',
+        'ref_id' => $procedureId,
+        'sub_total' => 40000,
+    ]);
+    expect((int) DB::table('trx_billing_detail')->where('id', $firstDetailId)->value('harga_jaspel'))->toBe(40000);
+
+    // Ganti tarif lama Rp40.000 menjadi tarif berlaku baru Rp90.000 (+ tarif sekunder Rp55.000)
+    $this->putJson(route('v1.master-data.procedures.update', $procedureId), [
+        'code' => 'TRG-01',
+        'name' => 'Tindakan Uji Trigger Billing',
+        'procedure_category_id' => $this->fixtures['catKon']->id,
+        'tariffs' => [
+            [
+                'tariff_type_id' => $setup['ttBaru']->id,
+                'components' => [['tariff_component_id' => $setup['jaspel']->id, 'amount' => 90000]],
+            ],
+            [
+                'tariff_type_id' => $setup['ttLain']->id,
+                'components' => [['tariff_component_id' => $setup['jaspel']->id, 'amount' => 55000]],
+            ],
+        ],
+    ])->assertOk();
+
+    $secondDetailId = DB::table('trx_billing_detail')->insertGetId([
+        'jenis' => 'TDK',
+        'ref_id' => $procedureId,
+        'sub_total' => 90000,
+    ]);
+    expect((int) DB::table('trx_billing_detail')->where('id', $secondDetailId)->value('harga_jaspel'))->toBe(90000);
+});
