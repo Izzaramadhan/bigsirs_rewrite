@@ -405,4 +405,75 @@ describe('MedicinePackageFormModal.vue', () => {
     await errorWrapper.find('form').trigger('submit');
     expect(errorWrapper.emitted('submit')).toBeFalsy();
   });
+
+  it('preserves null quantity and existing item id when editing only package name', async () => {
+    const wrapper = mountModal({
+      packageData: {
+        id: 12,
+        name: 'Paket Awal',
+        price: 10000,
+        quantity: null,
+        description: null,
+        items: [
+          {
+            id: 77,
+            medicine_id: 1,
+            medicine: { id: 1, name: 'Paracetamol' },
+            quantity: 2,
+            unit_price: 5000,
+            subtotal: 10000,
+            is_active: false
+          }
+        ]
+      }
+    });
+
+    expect(wrapper.find('input#quantity').element.value).toBe('');
+    await wrapper.find('input#name').setValue('Paket Diubah');
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+
+    expect(wrapper.emitted('submit')).toBeTruthy();
+    expect(wrapper.emitted('submit')[0][0]).toEqual({
+      name: 'Paket Diubah',
+      price: 10000,
+      quantity: null,
+      description: null,
+      items: [
+        {
+          id: 77,
+          medicine_id: 1,
+          quantity: 2,
+          unit_price: 5000,
+          subtotal: 10000
+        }
+      ]
+    });
+  });
+
+  it('displays backend subtotal overflow validation error per item row', () => {
+    const wrapper = mountModal({
+      packageData: {
+        id: 1,
+        name: 'Paket Besar',
+        price: 10000,
+        quantity: null,
+        items: [
+          {
+            id: 5,
+            medicine_id: 1,
+            medicine: { id: 1, name: 'Paracetamol' },
+            quantity: 100000,
+            unit_price: 30000,
+            subtotal: 3000000000
+          }
+        ]
+      },
+      errors: {
+        'items.0.subtotal': ['Subtotal item melebihi batas maksimum kapasitas kolom.']
+      }
+    });
+
+    expect(wrapper.text()).toContain('Subtotal item melebihi batas maksimum kapasitas kolom.');
+  });
 });

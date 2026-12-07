@@ -125,7 +125,6 @@ final class SaveMedicinePackage
                     'id_ref_obat' => $item['medicine_id'],
                     'jumlah' => $item['quantity'],
                     'sub_total' => $item['subtotal'],
-                    'status' => ActiveFlag::Active,
                 ]);
                 $keptIds[] = $target->id;
 
@@ -143,7 +142,6 @@ final class SaveMedicinePackage
                     'id_ref_obat' => $item['medicine_id'],
                     'jumlah' => $item['quantity'],
                     'sub_total' => $item['subtotal'],
-                    'status' => ActiveFlag::Active,
                 ]);
                 $keptIds[] = $candidate->id;
 

@@ -345,6 +345,20 @@ it('menjaga query daftar konstan dengan eager loading dan menolak arsip jika oba
         });
     }
 
+    $createdLogStok = ! Schema::hasTable('lgs_log_stok');
+    if ($createdLogStok) {
+        Schema::create('lgs_log_stok', function (Blueprint $table): void {
+            $table->integer('id', true);
+            $table->integer('id_lgs_faktur_detail');
+            $table->integer('id_gudang');
+            $table->integer('qty');
+            $table->dateTime('tanggal_transaksi');
+            $table->double('harga_jual');
+            $table->date('deleted_at')->nullable();
+            $table->integer('id_user');
+        });
+    }
+
     $createdPackageMap = ! Schema::hasTable('map_paket_obat');
     if ($createdPackageMap) {
         Schema::create('map_paket_obat', function (Blueprint $table): void {
@@ -396,6 +410,15 @@ it('menjaga query daftar konstan dengan eager loading dan menolak arsip jika oba
         'deleted_at' => null,
         'id_user' => $this->staff->id,
     ]);
+    $stokId = DB::table('lgs_log_stok')->insertGetId([
+        'id_lgs_faktur_detail' => $fakturId,
+        'id_gudang' => 1,
+        'qty' => 25,
+        'tanggal_transaksi' => $now,
+        'harga_jual' => 1500,
+        'deleted_at' => null,
+        'id_user' => $this->staff->id,
+    ]);
     $packageId = DB::table('map_paket_obat')->insertGetId([
         'id_ref_paket_obat' => 1,
         'id_ref_obat' => $medicine->id,
@@ -438,10 +461,20 @@ it('menjaga query daftar konstan dengan eager loading dan menolak arsip jika oba
 
         DB::table('trx_resep_surveilans')->where('id', $surveilansId)->update(['deleted_at' => $now]);
 
+        // Meski detail faktur sudah diarsipkan, stok aktif lgs_log_stok tetap mencegah arsip obat
+        $this->deleteJson(route('v1.master-data.medicines.destroy', $medicine))
+            ->assertUnprocessable()
+            ->assertJsonPath('message', 'Obat masih digunakan pada data faktur, paket obat, atau transaksi resep. Arsipkan data terkait terlebih dahulu.');
+
+        DB::table('lgs_log_stok')->where('id', $stokId)->update(['deleted_at' => '2026-12-07']);
+
         $this->deleteJson(route('v1.master-data.medicines.destroy', $medicine))->assertNoContent();
         expect(Medicine::query()->find($medicine->id))->toBeNull()
             ->and(Medicine::query()->withDeleted()->find($medicine->id)?->status)->toBe('0');
     } finally {
+        if ($createdLogStok) {
+            Schema::dropIfExists('lgs_log_stok');
+        }
         if ($createdFakturDetail) {
             Schema::dropIfExists('lgs_faktur_detail');
         }

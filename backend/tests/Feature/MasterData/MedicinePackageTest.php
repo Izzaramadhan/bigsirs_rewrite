@@ -323,6 +323,98 @@ it('memvalidasi batas kolom, karakter utf8 BMP, duplikasi item/nama, dan soft-de
     ])->assertCreated();
 });
 
+it('menghitung subtotal di backend, menolak overflow int32 dengan 422, dan menjaga jumlah NULL serta status item saat edit nama', function () {
+    $med = createTestMedicine($this->staff->id, [
+        'kode' => 'OBT-SUB',
+        'nama' => 'Cetirizine 10mg',
+        'status' => '1',
+    ], 10000);
+
+    Auth::signIn($this->staff, menus: [MedicinePackage::MENU_LINK]);
+
+    // 1. Subtotal yang dimanipulasi klien diabaikan dan dihitung ulang di backend (2 * 10000 = 20000)
+    $created = $this->postJson(route('v1.master-data.medicine-packages.store'), [
+        'name' => 'Paket Hitung Subtotal',
+        'price' => 20000,
+        'items' => [
+            ['medicine_id' => $med->id, 'quantity' => 2, 'unit_price' => 10000, 'subtotal' => 1],
+        ],
+    ])
+        ->assertCreated()
+        ->assertJsonPath('data.items.0.subtotal', 20000)
+        ->assertJsonPath('data.items.0.unit_price', 10000);
+
+    $this->assertDatabaseHas('map_paket_obat', [
+        'id_ref_paket_obat' => $created->json('data.id'),
+        'id_ref_obat' => $med->id,
+        'jumlah' => 2,
+        'sub_total' => 20000,
+    ]);
+
+    // 2. Hasil perkalian quantity * unit_price yang melebihi kapasitas int(11) mengembalikan 422, bukan 500
+    $this->postJson(route('v1.master-data.medicine-packages.store'), [
+        'name' => 'Paket Overflow',
+        'price' => 10000,
+        'items' => [
+            ['medicine_id' => $med->id, 'quantity' => 100000, 'unit_price' => 30000],
+        ],
+    ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['items.0.subtotal']);
+
+    // 3. Paket dengan jumlah NULL dan 1 item berstatus nonaktif ('0') mempertahankan keduanya saat edit nama via PUT
+    $legacyPackage = Editor::actAs($this->staff->id, function () use ($med): array {
+        $pkg = MedicinePackage::create([
+            'nama' => 'Paket Legacy',
+            'harga' => 10000,
+            'jumlah' => null,
+            'deskripsi' => null,
+            'status' => ActiveFlag::Active,
+            'created_at' => (float) now()->timestamp,
+        ]);
+
+        $item = MedicinePackageItem::create([
+            'id_ref_paket_obat' => $pkg->id,
+            'id_ref_obat' => $med->id,
+            'jumlah' => 1,
+            'sub_total' => 10000,
+            'status' => ActiveFlag::Inactive,
+        ]);
+
+        return ['package' => $pkg, 'item' => $item];
+    });
+
+    $this->putJson(route('v1.master-data.medicine-packages.update', $legacyPackage['package']), [
+        'name' => 'Paket Legacy Revisi',
+        'price' => 10000,
+        'quantity' => null,
+        'description' => null,
+        'items' => [
+            [
+                'id' => $legacyPackage['item']->id,
+                'medicine_id' => $med->id,
+                'quantity' => 1,
+                'unit_price' => 10000,
+                'subtotal' => 10000,
+            ],
+        ],
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.name', 'Paket Legacy Revisi')
+        ->assertJsonPath('data.quantity', null)
+        ->assertJsonPath('data.items.0.is_active', false);
+
+    $this->assertDatabaseHas('ref_paket_obat', [
+        'id' => $legacyPackage['package']->id,
+        'nama' => 'Paket Legacy Revisi',
+        'jumlah' => null,
+    ]);
+    $this->assertDatabaseHas('map_paket_obat', [
+        'id' => $legacyPackage['item']->id,
+        'status' => '0',
+    ]);
+});
+
 it('menjaga jumlah query daftar konstan dengan eager loading saat per_page berubah', function () {
     Auth::signIn($this->staff, menus: [MedicinePackage::MENU_LINK]);
 

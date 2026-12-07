@@ -14,9 +14,24 @@ final class MedicineReferences
     public function exist(int $medicineId): bool
     {
         return $this->hasActiveRows('lgs_faktur_detail', 'id_obat', DeletedMarker::Null, $medicineId)
+            || $this->hasActiveStockRows($medicineId)
             || $this->hasActivePackageRows($medicineId)
             || $this->hasActiveRows('trx_obat_masuk_detail', 'id_obat', DeletedMarker::ZeroDate, $medicineId)
             || $this->hasActiveRows('trx_resep_surveilans', 'id_obat', DeletedMarker::ZeroDate, $medicineId);
+    }
+
+    private function hasActiveStockRows(int $medicineId): bool
+    {
+        if (! Schema::hasTable('lgs_log_stok') || ! Schema::hasTable('lgs_faktur_detail')) {
+            return false;
+        }
+
+        $query = DB::table('lgs_log_stok')
+            ->join('lgs_faktur_detail', 'lgs_faktur_detail.id', '=', 'lgs_log_stok.id_lgs_faktur_detail')
+            ->where('lgs_faktur_detail.id_obat', $medicineId);
+        NotDeletedScope::constrain($query, 'lgs_log_stok.deleted_at', DeletedMarker::Null);
+
+        return $query->lockForUpdate()->first(['lgs_log_stok.id']) !== null;
     }
 
     private function hasActiveRows(string $table, string $column, DeletedMarker $marker, int $medicineId): bool

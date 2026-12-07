@@ -5,6 +5,7 @@ namespace App\Http\Requests\MasterData\MedicinePackage;
 use App\Enums\ActiveFlag;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Validator;
 
 final class SaveMedicinePackageRequest extends FormRequest
 {
@@ -57,8 +58,49 @@ final class SaveMedicinePackageRequest extends FormRequest
             'items.*.medicine_id' => ['required', 'integer', 'min:1', 'distinct'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:2147483647'],
             'items.*.unit_price' => ['required', 'numeric', 'min:0', 'max:2147483647'],
-            'items.*.subtotal' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:2147483647'],
+            'items.*.subtotal' => ['sometimes', 'nullable', 'numeric', 'min:0'],
         ];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        $validator->after(function (Validator $validator): void {
+            $price = $this->input('price');
+            if (is_numeric($price) && round((float) $price) > 2147483647) {
+                $validator->errors()->add('price', 'Harga paket melebihi batas maksimum kapasitas kolom.');
+            }
+
+            $items = $this->input('items');
+            if (! is_array($items)) {
+                return;
+            }
+
+            foreach ($items as $index => $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+
+                $quantity = $item['quantity'] ?? null;
+                $unitPrice = $item['unit_price'] ?? null;
+                if (! is_numeric($quantity) || ! is_numeric($unitPrice)) {
+                    continue;
+                }
+
+                $qty = (float) $quantity;
+                $pricePerUnit = (float) $unitPrice;
+                if ($qty <= 0 || $pricePerUnit < 0) {
+                    continue;
+                }
+
+                $computedSubtotal = round($qty * $pricePerUnit);
+                if (! is_finite($computedSubtotal) || $computedSubtotal > 2147483647) {
+                    $validator->errors()->add(
+                        "items.{$index}.subtotal",
+                        'Subtotal item melebihi batas maksimum kapasitas kolom.'
+                    );
+                }
+            }
+        });
     }
 
     /** @return array<string, string> */
@@ -126,9 +168,7 @@ final class SaveMedicinePackageRequest extends FormRequest
         foreach ($validated['items'] as $item) {
             $quantity = (int) $item['quantity'];
             $unitPrice = (float) $item['unit_price'];
-            $subtotal = isset($item['subtotal'])
-                ? (int) round((float) $item['subtotal'])
-                : (int) round($quantity * $unitPrice);
+            $subtotal = (int) round($quantity * $unitPrice);
 
             $items[] = [
                 'id' => isset($item['id']) ? (int) $item['id'] : null,

@@ -41,7 +41,7 @@ const currentPackage = () => props.packageData || props.item || null;
 const form = reactive({
   name: '',
   price: 0,
-  quantity: 0,
+  quantity: null,
   description: '',
   items: []
 });
@@ -94,7 +94,7 @@ const resetSearchState = () => {
 const resetForm = () => {
   form.name = '';
   form.price = 0;
-  form.quantity = 0;
+  form.quantity = null;
   form.description = '';
   form.items = [];
   resetSearchState();
@@ -104,7 +104,7 @@ const resetForm = () => {
 const populateForm = (data) => {
   form.name = data.name || '';
   form.price = Number(data.price) || 0;
-  form.quantity = data.quantity !== null && data.quantity !== undefined ? Number(data.quantity) : 0;
+  form.quantity = data.quantity !== null && data.quantity !== undefined ? Number(data.quantity) : null;
   form.description = data.description || '';
 
   if (Array.isArray(data.items)) {
@@ -121,6 +121,7 @@ const populateForm = (data) => {
         : Number((qty * unitPrice).toFixed(2));
 
       return {
+        ...(item.id !== undefined && item.id !== null ? { id: item.id } : {}),
         medicine_id: item.medicine_id,
         medicine_name: item.medicine?.name || item.medicine_name || `Obat #${item.medicine_id}`,
         medicine_unit: item.medicine?.unit?.name || item.medicine_unit || '',
@@ -362,9 +363,10 @@ const handleSubmit = () => {
   const payload = {
     name: form.name.trim(),
     price: Number(form.price) || 0,
-    quantity: form.quantity !== null && form.quantity !== undefined ? Number(form.quantity) : 0,
+    quantity: form.quantity !== null && form.quantity !== undefined && form.quantity !== '' ? Number(form.quantity) : null,
     description: form.description && form.description.trim() ? form.description.trim() : null,
     items: form.items.map((item) => ({
+      ...(item.id !== undefined && item.id !== null ? { id: item.id } : {}),
       medicine_id: item.medicine_id,
       quantity: Number(item.quantity) || 1,
       unit_price: Number(item.unit_price) || 0,
@@ -590,6 +592,9 @@ const handleSubmit = () => {
                     <div>{{ formatRupiah(item.subtotal) }}</div>
                     <div v-if="item.quantity > 1 && item.unit_price" class="text-xs text-muted">
                       {{ item.quantity }} × {{ formatRupiah(item.unit_price) }}
+                    </div>
+                    <div v-if="fieldError(`items.${index}.subtotal`)" class="invalid-feedback text-xs">
+                      {{ fieldError(`items.${index}.subtotal`) }}
                     </div>
                   </td>
 
