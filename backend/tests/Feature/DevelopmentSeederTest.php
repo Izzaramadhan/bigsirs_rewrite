@@ -2,12 +2,15 @@
 
 use App\Models\Access\GroupMenu;
 use App\Models\MasterData\ActivityType;
+use App\Models\MasterData\Bed;
+use App\Models\MasterData\Building;
 use App\Models\MasterData\DietType;
 use App\Models\MasterData\District;
 use App\Models\MasterData\Doctor;
 use App\Models\MasterData\DoctorSchedule;
 use App\Models\MasterData\Education;
 use App\Models\MasterData\Employee;
+use App\Models\MasterData\Floor;
 use App\Models\MasterData\GenericMedicine;
 use App\Models\MasterData\Guarantor;
 use App\Models\MasterData\Icd9Cm;
@@ -44,6 +47,8 @@ use App\Models\MasterData\RadiologyItemGroup;
 use App\Models\MasterData\RadiologyType;
 use App\Models\MasterData\Regency;
 use App\Models\MasterData\ReportGroup;
+use App\Models\MasterData\Room;
+use App\Models\MasterData\RoomClass;
 use App\Models\MasterData\ServiceType;
 use App\Models\MasterData\Specialization;
 use App\Models\MasterData\Supplier;
@@ -51,6 +56,7 @@ use App\Models\MasterData\TariffComponent;
 use App\Models\MasterData\TariffType;
 use App\Models\MasterData\TariffTypeComponent;
 use App\Models\MasterData\Village;
+use App\Models\MasterData\Ward;
 use App\Models\MasterData\Warehouse;
 use App\Models\User;
 use Database\Seeders\DevelopmentSeeder;
@@ -62,7 +68,7 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
     $this->seed(DevelopmentSeeder::class);
 
     expect(User::query()->count())->toBe(1)
-        ->and(GroupMenu::query()->count())->toBe(37)
+        ->and(GroupMenu::query()->count())->toBe(43)
         ->and(Polyclinic::query()->count())->toBe(4)
         ->and(Province::query()->count())->toBe(1)
         ->and(Regency::query()->count())->toBe(2)
@@ -113,7 +119,13 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->and(Warehouse::query()->count())->toBe(4)
         ->and(MedicationSigna::query()->count())->toBe(4)
         ->and(MedicinePackage::query()->count())->toBe(3)
-        ->and(MedicinePackageItem::query()->count())->toBeGreaterThanOrEqual(3);
+        ->and(MedicinePackageItem::query()->count())->toBeGreaterThanOrEqual(3)
+        ->and(Building::query()->count())->toBe(4)
+        ->and(Floor::query()->count())->toBe(4)
+        ->and(Ward::query()->count())->toBe(4)
+        ->and(RoomClass::query()->count())->toBe(4)
+        ->and(Room::query()->count())->toBe(4)
+        ->and(Bed::query()->count())->toBe(4);
 
     Polyclinic::query()->where('kode', 'DEMO-UMUM')->firstOrFail()->delete();
     $this->seed(DevelopmentSeeder::class);
@@ -157,7 +169,13 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->assertJsonFragment(['link' => Warehouse::MENU_LINK])
         ->assertJsonFragment(['link' => MedicineRoute::MENU_LINK])
         ->assertJsonFragment(['link' => MedicationSigna::MENU_LINK])
-        ->assertJsonFragment(['link' => MedicinePackage::MENU_LINK]);
+        ->assertJsonFragment(['link' => MedicinePackage::MENU_LINK])
+        ->assertJsonFragment(['link' => Building::MENU_LINK])
+        ->assertJsonFragment(['link' => Floor::MENU_LINK])
+        ->assertJsonFragment(['link' => Ward::MENU_LINK])
+        ->assertJsonFragment(['link' => Room::MENU_LINK])
+        ->assertJsonFragment(['link' => Bed::MENU_LINK])
+        ->assertJsonFragment(['link' => RoomClass::MENU_LINK]);
 });
 
 it('melewati database yang berisi akun SIMRS dan tidak memiliki akun demo', function () {

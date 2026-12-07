@@ -2,7 +2,7 @@
 import { ref, reactive, watch } from 'vue'
 import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue'
 import SearchableSelect from '@/components/common/SearchableSelect.vue'
-import { buildingsService } from '@/services/master-data/buildings.service'
+import lookupService from '@/services/lookup.service'
 
 const props = defineProps({
   isOpen: {
@@ -16,6 +16,14 @@ const props = defineProps({
   isSubmitting: {
     type: Boolean,
     default: false,
+  },
+  isLoadingDetail: {
+    type: Boolean,
+    default: false,
+  },
+  detailError: {
+    type: String,
+    default: null,
   },
   errors: {
     type: Object,
@@ -31,32 +39,61 @@ const form = reactive({
   description: '',
 })
 
+const clientErrors = reactive({})
 const buildingOptions = ref([])
 const loadingBuildings = ref(false)
 const buildingLoadError = ref(null)
+let latestBuildingRequest = 0
 
-const loadBuildings = async () => {
+const clearClientErrors = () => {
+  Object.keys(clientErrors).forEach((key) => delete clientErrors[key])
+}
+
+const clearFieldError = (field) => {
+  if (clientErrors[field]) {
+    delete clientErrors[field]
+  }
+}
+
+const loadBuildings = async (selectedId = null) => {
+  const requestId = ++latestBuildingRequest
   loadingBuildings.value = true
   buildingLoadError.value = null
   try {
-    const response = await buildingsService.getBuildings({
-      per_page: -1,
-      sort: 'name',
-      direction: 'asc',
-    })
-    const dataList = response.data || []
-    const items = Array.isArray(dataList) ? dataList : dataList.data || []
-    buildingOptions.value = items.map((b) => ({
+    const params = selectedId ? { ids: String(selectedId) } : {}
+    const items = await lookupService.getBuildings(params)
+    if (requestId !== latestBuildingRequest) return
+
+    const mapped = (Array.isArray(items) ? items : []).map((b) => ({
       id: b.id,
       name: b.name,
       label: b.name,
       value: b.id,
     }))
-  } catch (err) {
+
+    if (
+      selectedId &&
+      props.floor?.building &&
+      String(props.floor.building.id) === String(selectedId) &&
+      !mapped.some((opt) => String(opt.id) === String(selectedId))
+    ) {
+      mapped.unshift({
+        id: props.floor.building.id,
+        name: props.floor.building.name,
+        label: props.floor.building.name,
+        value: props.floor.building.id,
+      })
+    }
+
+    buildingOptions.value = mapped
+  } catch {
+    if (requestId !== latestBuildingRequest) return
     buildingLoadError.value = 'Gagal memuat data gedung. Silakan coba kembali.'
     buildingOptions.value = []
   } finally {
-    loadingBuildings.value = false
+    if (requestId === latestBuildingRequest) {
+      loadingBuildings.value = false
+    }
   }
 }
 
@@ -64,43 +101,93 @@ const populateForm = (data) => {
   form.building_id = data.building_id || data.building?.id || ''
   form.name = data.name || ''
   form.description = data.description || ''
+  clearClientErrors()
 }
 
 const resetForm = () => {
   form.building_id = ''
   form.name = ''
   form.description = ''
+  clearClientErrors()
 }
 
 watch(
   () => props.isOpen,
   async (isOpen) => {
     if (!isOpen) {
+      latestBuildingRequest += 1
+      loadingBuildings.value = false
+      buildingLoadError.value = null
       resetForm()
       return
     }
 
-    await loadBuildings()
-
+    const selectedId = props.floor ? props.floor.building_id || props.floor.building?.id || null : null
     if (props.floor) {
       populateForm(props.floor)
     } else {
       resetForm()
     }
+
+    await loadBuildings(selectedId)
+
+    if (props.isOpen && props.floor) {
+      populateForm(props.floor)
+    }
   },
   { immediate: true },
 )
 
+watch(
+  () => props.floor,
+  (newFloor) => {
+    if (props.isOpen && newFloor) {
+      populateForm(newFloor)
+    }
+  },
+)
+
+const validateClient = () => {
+  clearClientErrors()
+  let valid = true
+
+  if (!form.building_id) {
+    clientErrors.building_id = 'Nama gedung wajib dipilih.'
+    valid = false
+  }
+
+  const trimmedName = form.name ? form.name.trim() : ''
+  if (!trimmedName) {
+    clientErrors.name = 'Nama lantai wajib diisi.'
+    valid = false
+  } else if (trimmedName.length > 100) {
+    clientErrors.name = 'Nama lantai maksimal 100 karakter.'
+    valid = false
+  }
+
+  return valid
+}
+
 const handleSubmit = () => {
+  if (props.isSubmitting || props.isLoadingDetail || props.detailError) return
+  if (!validateClient()) return
+
+  const trimmedDescription = form.description ? form.description.trim() : ''
   const payload = {
     building_id: form.building_id ? Number(form.building_id) : '',
     name: form.name.trim(),
-    description: form.description ? form.description.trim() : null,
+    description: trimmedDescription || null,
   }
   emit('submit', payload)
 }
 
-const fieldError = (field) => props.errors?.[field]?.[0] || null
+const fieldError = (field) => {
+  if (clientErrors[field]) {
+    return clientErrors[field]
+  }
+  if (!props.errors?.[field]) return null
+  return Array.isArray(props.errors[field]) ? props.errors[field][0] : props.errors[field]
+}
 </script>
 
 <template>
@@ -109,18 +196,38 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null
     :title="floor ? 'Edit Lantai' : 'Tambah Lantai'"
     :submit-text="floor ? 'Simpan Perubahan' : 'Simpan'"
     :is-submitting="isSubmitting"
+    :is-submit-disabled="isSubmitting || isLoadingDetail || Boolean(detailError) || loadingBuildings || buildingOptions.length === 0"
     size="md"
     @close="$emit('close')"
     @submit="handleSubmit"
   >
     <div class="modal-form">
+      <div v-if="isLoadingDetail" class="alert-info" role="status">
+        Memuat detail lantai...
+      </div>
+      <div v-else-if="detailError" class="alert-error" role="alert">
+        {{ detailError }}
+      </div>
+
       <!-- General error alert -->
-      <div v-if="errors.general" class="alert-error">
+      <div v-if="errors.general" class="alert-error" role="alert">
         {{ errors.general }}
       </div>
 
+      <!-- Error when loading buildings fails -->
+      <div v-if="!loadingBuildings && buildingLoadError" class="alert-error">
+        <span>{{ buildingLoadError }}</span>
+        <button
+          type="button"
+          class="btn-retry"
+          @click="loadBuildings(form.building_id || null)"
+        >
+          Coba Lagi
+        </button>
+      </div>
+
       <!-- Notice when no buildings available -->
-      <div v-if="!loadingBuildings && buildingOptions.length === 0" class="alert-warning">
+      <div v-else-if="!loadingBuildings && buildingOptions.length === 0" class="alert-warning">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="alert-icon">
           <circle cx="12" cy="12" r="10"></circle>
           <line x1="12" y1="8" x2="12" y2="12"></line>
@@ -142,11 +249,12 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null
           v-model="form.building_id"
           :options="buildingOptions"
           :loading="loadingBuildings"
-          :disabled="loadingBuildings || buildingOptions.length === 0"
+          :disabled="loadingBuildings || buildingOptions.length === 0 || isSubmitting || isLoadingDetail || Boolean(detailError)"
           placeholder="Pilih gedung"
           search-placeholder="Cari nama gedung..."
           empty-text="Tidak ada data gedung ditemukan."
           :is-invalid="!!fieldError('building_id')"
+          @update:model-value="clearFieldError('building_id')"
         />
         <div v-if="fieldError('building_id')" class="invalid-feedback">
           {{ fieldError('building_id') }}
@@ -163,6 +271,9 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null
           class="form-control"
           :class="{ 'is-invalid': fieldError('name') }"
           placeholder="Masukkan nama lantai"
+          maxlength="100"
+          :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
+          @input="clearFieldError('name')"
           required
         />
         <div v-if="fieldError('name')" class="invalid-feedback">
@@ -180,6 +291,9 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null
           :class="{ 'is-invalid': fieldError('description') }"
           placeholder="Masukkan deskripsi lantai"
           rows="3"
+          maxlength="65535"
+          :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
+          @input="clearFieldError('description')"
         ></textarea>
         <div v-if="fieldError('description')" class="invalid-feedback">
           {{ fieldError('description') }}
@@ -196,13 +310,38 @@ const fieldError = (field) => props.errors?.[field]?.[0] || null
   gap: 1.25rem;
 }
 
+.alert-info {
+  background-color: #eff6ff;
+  border-left: 4px solid #3b82f6;
+  color: #1d4ed8;
+  padding: 0.75rem 1rem;
+  border-radius: 4px;
+  font-size: 0.9rem;
+}
+
 .alert-error {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
   background-color: #fee2e2;
   border-left: 4px solid #ef4444;
   color: #b91c1c;
   padding: 0.75rem 1rem;
   border-radius: 4px;
   font-size: 0.9rem;
+}
+
+.btn-retry {
+  padding: 0.25rem 0.65rem;
+  border-radius: 4px;
+  border: 1px solid #ef4444;
+  background: #ffffff;
+  color: #b91c1c;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
 }
 
 .alert-warning {

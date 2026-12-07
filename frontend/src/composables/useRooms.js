@@ -14,19 +14,24 @@ export function useRooms() {
 
   const filters = reactive({
     search: '',
+    building_id: null,
+    floor_id: null,
     ward_id: null,
+    room_class_id: null,
   })
 
   const sort = reactive({
-    column: 'created_at',
-    direction: 'desc',
+    column: 'name',
+    direction: 'asc',
   })
 
   const loading = ref(false)
   const submitting = ref(false)
   const error = ref(null)
+  let latestFetchId = 0
 
   const fetchRooms = async (customParams = {}) => {
+    const fetchId = ++latestFetchId
     loading.value = true
     error.value = null
 
@@ -43,11 +48,24 @@ export function useRooms() {
         params.search = filters.search.trim()
       }
 
+      if (filters.building_id) {
+        params.building_id = filters.building_id
+      }
+
+      if (filters.floor_id) {
+        params.floor_id = filters.floor_id
+      }
+
       if (filters.ward_id) {
         params.ward_id = filters.ward_id
       }
 
+      if (filters.room_class_id) {
+        params.room_class_id = filters.room_class_id
+      }
+
       const response = await roomsService.getRooms(params)
+      if (fetchId !== latestFetchId) return { success: true, stale: true, data: response }
 
       const dataList = response.data || []
       items.value = Array.isArray(dataList) ? dataList : dataList.data || []
@@ -71,24 +89,24 @@ export function useRooms() {
 
       return { success: true, data: response }
     } catch (err) {
+      if (fetchId !== latestFetchId) return { success: false, stale: true, error: err }
       const msg = err.response?.data?.message || 'Data Kamar gagal dimuat.'
       error.value = msg
       return { success: false, error: err }
     } finally {
-      loading.value = false
+      if (fetchId === latestFetchId) {
+        loading.value = false
+      }
     }
   }
 
   const createRoom = async (payload) => {
     submitting.value = true
-    error.value = null
 
     try {
       const response = await roomsService.createRoom(payload)
       return { success: true, data: response }
     } catch (err) {
-      const errorMessage = err.response?.data?.message || 'Data Kamar gagal ditambahkan.'
-      error.value = errorMessage
       return {
         success: false,
         error: err,
@@ -101,14 +119,11 @@ export function useRooms() {
 
   const updateRoom = async (id, payload) => {
     submitting.value = true
-    error.value = null
 
     try {
       const response = await roomsService.updateRoom(id, payload)
       return { success: true, data: response }
     } catch (err) {
-      const errorMessage = err.response?.data?.message || 'Data Kamar gagal diperbarui.'
-      error.value = errorMessage
       return {
         success: false,
         error: err,
@@ -121,14 +136,11 @@ export function useRooms() {
 
   const deleteRoom = async (id) => {
     submitting.value = true
-    error.value = null
 
     try {
       await roomsService.deleteRoom(id)
       return { success: true }
     } catch (err) {
-      const errorMessage = err.response?.data?.message || 'Data Kamar gagal dihapus.'
-      error.value = errorMessage
       return {
         success: false,
         error: err,

@@ -56,6 +56,7 @@ describe('RoomClassView.vue and Room Class Management', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     roomClassesService.getRoomClasses.mockResolvedValue(mockPaginatedResponse)
+    roomClassesService.getRoomClass.mockResolvedValue({ data: mockPaginatedResponse.data[0] })
   })
 
   const mountView = async () => {
@@ -166,16 +167,56 @@ describe('RoomClassView.vue and Room Class Management', () => {
     expect(wrapper.text()).toContain('Data kelas berhasil ditambahkan.')
   })
 
-  it('opens edit modal and pre-fills room class data', async () => {
+  it('opens edit modal, fetches detail, and submits updated data', async () => {
+    roomClassesService.updateRoomClass.mockResolvedValue({
+      data: {
+        ...mockPaginatedResponse.data[0],
+        name: 'Kelas 1 Revisi',
+      },
+    })
+
     const wrapper = await mountView()
     const editBtn = wrapper.find('.actions-cell button[title="Edit"]')
     await editBtn.trigger('click')
     await flushPromises()
 
     const modal = wrapper.findComponent({ name: 'RoomClassFormModal' })
+    expect(roomClassesService.getRoomClass).toHaveBeenCalledWith(1)
     expect(modal.props('isOpen')).toBe(true)
-    expect(modal.props('roomClass')).toBeTruthy()
     expect(modal.props('roomClass').name).toBe('Kelas 1')
+    expect(modal.find('input#room-class-price-input').element.value).toBe('150.000')
+
+    await modal.find('input#room-class-name-input').setValue('Kelas 1 Revisi')
+    await modal.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(roomClassesService.updateRoomClass).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({
+        name: 'Kelas 1 Revisi',
+        code: 'KL1',
+        price: 150000,
+      }),
+    )
+    expect(wrapper.text()).toContain('Data kelas berhasil diperbarui.')
+  })
+
+  it('validates schema max lengths in RoomClassFormModal', async () => {
+    const wrapper = await mountView()
+    await wrapper.find('button.btn-primary').trigger('click')
+    await flushPromises()
+
+    const modal = wrapper.findComponent({ name: 'RoomClassFormModal' })
+    await modal.find('input#room-class-name-input').setValue('A'.repeat(51))
+    await modal.find('input#room-class-code-input').setValue('K'.repeat(11))
+    await modal.find('input#room-class-aplicare-input').setValue('123456')
+    await modal.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(modal.text()).toContain('Nama kelas maksimal 50 karakter.')
+    expect(modal.text()).toContain('Kode kelas maksimal 10 karakter.')
+    expect(modal.text()).toContain('Kode Aplicare maksimal 5 karakter.')
+    expect(roomClassesService.createRoomClass).not.toHaveBeenCalled()
   })
 
   it('opens delete confirmation dialog and handles successful deletion', async () => {

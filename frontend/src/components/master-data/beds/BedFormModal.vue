@@ -25,6 +25,14 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  detailLoading: {
+    type: Boolean,
+    default: false,
+  },
+  detailError: {
+    type: String,
+    default: '',
+  },
   /** Error per field dari server (422), sudah dinormalisasi: { field: 'pesan' }. */
   serverErrors: {
     type: Object,
@@ -46,7 +54,9 @@ const {
 
 const isEdit = computed(() => Boolean(props.bed))
 const errors = computed(() => ({ ...props.serverErrors, ...clientErrors.value }))
-const canSubmit = computed(() => !loadingRooms.value && roomOptions.value.length > 0)
+const canSubmit = computed(
+  () => !props.detailLoading && !props.detailError && !loadingRooms.value && roomOptions.value.length > 0,
+)
 
 watch(
   () => props.open,
@@ -54,9 +64,17 @@ watch(
     if (!isOpen) return
     Object.assign(form, createBedForm(props.bed))
     clientErrors.value = {}
-    loadRooms()
+    loadRooms(props.bed?.room_id ?? props.bed?.room?.id ?? null)
   },
   { immediate: true },
+)
+
+watch(
+  () => props.bed,
+  (newBed) => {
+    if (!props.open || !newBed) return
+    Object.assign(form, createBedForm(newBed))
+  },
 )
 
 function handleSubmit() {
@@ -74,6 +92,18 @@ function handleSubmit() {
     @close="emit('close')"
   >
     <form :id="formId" class="flex flex-col gap-5" novalidate @submit.prevent="handleSubmit">
+      <div
+        v-if="detailLoading"
+        class="flex h-10 items-center gap-2 rounded-lg border border-line bg-canvas px-3.5 text-sm text-fg-muted"
+      >
+        <LoaderCircle class="size-4 animate-spin" aria-hidden="true" />
+        Memuat detail bed…
+      </div>
+
+      <BaseAlert v-else-if="detailError" tone="danger">
+        {{ detailError }}
+      </BaseAlert>
+
       <BaseField v-slot="field" label="Nama Kamar" required :error="errors.room_id">
         <div
           v-if="loadingRooms"

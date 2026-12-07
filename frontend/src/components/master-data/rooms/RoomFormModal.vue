@@ -3,7 +3,7 @@ import { ref, reactive, watch, computed } from 'vue'
 import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue'
 import SearchableSelect from '@/components/common/SearchableSelect.vue'
 import AddRoomClassDialog from './AddRoomClassDialog.vue'
-import { wardsService } from '@/services/master-data/wards.service'
+import lookupService from '@/services/lookup.service'
 import { roomClassesService } from '@/services/master-data/roomClasses.service'
 
 const props = defineProps({
@@ -18,6 +18,14 @@ const props = defineProps({
   isSubmitting: {
     type: Boolean,
     default: false,
+  },
+  isLoadingDetail: {
+    type: Boolean,
+    default: false,
+  },
+  detailError: {
+    type: String,
+    default: null,
   },
   errors: {
     type: Object,
@@ -40,10 +48,12 @@ const clientErrors = reactive({})
 const wardOptions = ref([])
 const loadingWards = ref(false)
 const wardLoadError = ref(null)
+let latestWardRequest = 0
 
 const roomClassOptions = ref([])
 const loadingRoomClasses = ref(false)
 const roomClassLoadError = ref(null)
+let latestRoomClassRequest = 0
 
 const addRoomClassDialog = reactive({
   isOpen: false,
@@ -53,54 +63,80 @@ const addRoomClassDialog = reactive({
 })
 
 const isSubmitDisabled = computed(() => {
-  return loadingWards.value || wardOptions.value.length === 0
+  return (
+    props.isLoadingDetail ||
+    Boolean(props.detailError) ||
+    loadingWards.value ||
+    wardOptions.value.length === 0
+  )
 })
 
-const loadWards = async () => {
+const formatWardOption = (w) => {
+  let displayName = w.ward_display_name || w.display_name
+  if (!displayName) {
+    const floor = w.floor
+    if (floor) {
+      if (floor.building?.name) {
+        displayName = `${w.name} (${floor.name} - ${floor.building.name})`
+      } else {
+        displayName = `${w.name} (${floor.name})`
+      }
+    } else {
+      displayName = w.name
+    }
+  }
+  return {
+    id: w.id,
+    name: displayName,
+    label: displayName,
+    value: w.id,
+  }
+}
+
+const loadWards = async (selectedId = null) => {
+  const requestId = ++latestWardRequest
   loadingWards.value = true
   wardLoadError.value = null
   try {
-    const response = await wardsService.getWards({
-      per_page: -1,
-      sort: 'name',
-      direction: 'asc',
-    })
-    const dataList = response.data || []
-    const items = Array.isArray(dataList) ? dataList : dataList.data || []
-    wardOptions.value = items.map((w) => {
-      let displayName = w.ward_display_name || w.display_name
-      if (!displayName) {
-        const floor = w.floor
-        if (floor) {
-          if (floor.building?.name) {
-            displayName = `${w.name} (${floor.name} - ${floor.building.name})`
-          } else {
-            displayName = `${w.name} (${floor.name})`
-          }
-        } else {
-          displayName = w.name
-        }
-      }
-      return {
-        id: w.id,
-        name: displayName,
-        label: displayName,
-        value: w.id,
-      }
-    })
-  } catch (err) {
+    const params = selectedId ? { ids: String(selectedId) } : {}
+    const items = await lookupService.getWards(params)
+    if (requestId !== latestWardRequest) return
+
+    const mapped = (Array.isArray(items) ? items : []).map(formatWardOption)
+
+    if (
+      selectedId &&
+      props.room?.ward &&
+      String(props.room.ward.id) === String(selectedId) &&
+      !mapped.some((opt) => String(opt.id) === String(selectedId))
+    ) {
+      mapped.unshift(formatWardOption(props.room.ward))
+    }
+
+    wardOptions.value = mapped
+  } catch {
+    if (requestId !== latestWardRequest) return
     wardLoadError.value = 'Gagal memuat data bangsal. Silakan coba kembali.'
     wardOptions.value = []
   } finally {
-    loadingWards.value = false
+    if (requestId === latestWardRequest) {
+      loadingWards.value = false
+    }
   }
 }
 
 const loadRoomClasses = async (searchQuery = '') => {
+  const requestId = ++latestRoomClassRequest
   loadingRoomClasses.value = true
   roomClassLoadError.value = null
   try {
-    const response = await roomClassesService.getRoomClassOptions({ search: searchQuery })
+    const params = { search: searchQuery }
+    if (form.room_class_id) {
+      params.ids = String(form.room_class_id)
+    }
+    const response = await roomClassesService.getRoomClassOptions(params)
+    if (requestId !== latestRoomClassRequest) return
+
     const items = response.data || []
     roomClassOptions.value = items.map((c) => ({
       id: c.id,
@@ -124,11 +160,14 @@ const loadRoomClasses = async (searchQuery = '') => {
         })
       }
     }
-  } catch (err) {
+  } catch {
+    if (requestId !== latestRoomClassRequest) return
     roomClassLoadError.value = 'Gagal memuat data kelas. Silakan coba kembali.'
     roomClassOptions.value = []
   } finally {
-    loadingRoomClasses.value = false
+    if (requestId === latestRoomClassRequest) {
+      loadingRoomClasses.value = false
+    }
   }
 }
 
@@ -226,19 +265,39 @@ watch(
   () => props.isOpen,
   async (isOpen) => {
     if (!isOpen) {
+      latestWardRequest += 1
+      latestRoomClassRequest += 1
+      loadingWards.value = false
+      loadingRoomClasses.value = false
+      wardLoadError.value = null
+      roomClassLoadError.value = null
       resetForm()
       return
     }
 
-    await Promise.all([loadWards(), loadRoomClasses()])
-
+    const selectedWardId = props.room ? props.room.ward_id || props.room.ward?.id || null : null
     if (props.room) {
       populateForm(props.room)
     } else {
       resetForm()
     }
+
+    await Promise.all([loadWards(selectedWardId), loadRoomClasses()])
+
+    if (props.isOpen && props.room) {
+      populateForm(props.room)
+    }
   },
   { immediate: true },
+)
+
+watch(
+  () => props.room,
+  (newRoom) => {
+    if (props.isOpen && newRoom) {
+      populateForm(newRoom)
+    }
+  },
 )
 
 const clearFieldError = (field) => {
@@ -251,7 +310,8 @@ const fieldError = (field) => {
   if (clientErrors[field]) {
     return clientErrors[field]
   }
-  return props.errors?.[field]?.[0] || null
+  if (!props.errors?.[field]) return null
+  return Array.isArray(props.errors[field]) ? props.errors[field][0] : props.errors[field]
 }
 
 const validateClient = () => {
@@ -263,13 +323,18 @@ const validateClient = () => {
     isValid = false
   }
 
-  if (!form.code || !form.code.trim()) {
-    clientErrors.code = 'Kode kamar wajib diisi.'
+  const trimmedCode = form.code ? form.code.trim() : ''
+  if (trimmedCode.length > 10) {
+    clientErrors.code = 'Kode kamar maksimal 10 karakter.'
     isValid = false
   }
 
-  if (!form.name || !form.name.trim()) {
+  const trimmedName = form.name ? form.name.trim() : ''
+  if (!trimmedName) {
     clientErrors.name = 'Nama kamar wajib diisi.'
+    isValid = false
+  } else if (trimmedName.length > 100) {
+    clientErrors.name = 'Nama kamar maksimal 100 karakter.'
     isValid = false
   }
 
@@ -285,13 +350,15 @@ const handleSubmit = () => {
   if (isSubmitDisabled.value) return
   if (!validateClient()) return
 
+  const trimmedCode = form.code ? form.code.trim() : ''
+  const trimmedDescription = form.description ? form.description.trim() : ''
   const payload = {
     ward_id: form.ward_id ? Number(form.ward_id) : '',
-    code: form.code.trim(),
+    code: trimmedCode || null,
     name: form.name.trim(),
     room_class_id: form.room_class_id ? Number(form.room_class_id) : '',
     class_id: form.room_class_id ? Number(form.room_class_id) : '',
-    description: form.description ? form.description.trim() : null,
+    description: trimmedDescription || null,
   }
   emit('submit', payload)
 }
@@ -309,13 +376,28 @@ const handleSubmit = () => {
     @submit="handleSubmit"
   >
     <div class="modal-form">
+      <div v-if="isLoadingDetail" class="alert-info" role="status">
+        Memuat detail kamar...
+      </div>
+      <div v-else-if="detailError" class="alert-error" role="alert">
+        {{ detailError }}
+      </div>
+
       <!-- General error alert -->
-      <div v-if="errors.general" class="alert-error">
+      <div v-if="errors.general" class="alert-error" role="alert">
         {{ errors.general }}
       </div>
 
+      <!-- Error when loading wards fails -->
+      <div v-if="!loadingWards && wardLoadError" class="alert-error">
+        <span>{{ wardLoadError }}</span>
+        <button type="button" class="btn-retry" @click="loadWards(form.ward_id || null)">
+          Coba Lagi
+        </button>
+      </div>
+
       <!-- Notice when no wards available -->
-      <div v-if="!loadingWards && wardOptions.length === 0" class="alert-warning">
+      <div v-else-if="!loadingWards && wardOptions.length === 0" class="alert-warning">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="alert-icon">
           <circle cx="12" cy="12" r="10"></circle>
           <line x1="12" y1="8" x2="12" y2="12"></line>
@@ -351,15 +433,16 @@ const handleSubmit = () => {
 
       <!-- Field 2: Kode -->
       <div class="form-group">
-        <label for="room-code" class="form-label required">Kode</label>
-        <input autocomplete="off"
+        <label for="room-code" class="form-label">Kode</label>
+        <input
           id="room-code"
           v-model="form.code"
           type="text"
+          maxlength="10"
+          autocomplete="off"
           class="form-control"
           :class="{ 'is-invalid': fieldError('code') }"
-          placeholder="Masukkan kode kamar"
-          required
+          placeholder="Masukkan kode kamar (opsional, maks 10 karakter)"
           @input="clearFieldError('code')"
         />
         <div v-if="fieldError('code')" class="invalid-feedback">
@@ -370,10 +453,12 @@ const handleSubmit = () => {
       <!-- Field 3: Nama Kamar -->
       <div class="form-group">
         <label for="room-name" class="form-label required">Nama Kamar</label>
-        <input autocomplete="off"
+        <input
           id="room-name"
           v-model="form.name"
           type="text"
+          maxlength="100"
+          autocomplete="off"
           class="form-control"
           :class="{ 'is-invalid': fieldError('name') }"
           placeholder="Masukkan nama kamar"
@@ -449,13 +534,38 @@ const handleSubmit = () => {
   gap: 1.25rem;
 }
 
+.alert-info {
+  background-color: #eff6ff;
+  border-left: 4px solid #3b82f6;
+  color: #1e40af;
+  padding: 0.75rem 1rem;
+  border-radius: 4px;
+  font-size: 0.9rem;
+}
+
 .alert-error {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
   background-color: #fee2e2;
   border-left: 4px solid #ef4444;
   color: #b91c1c;
   padding: 0.75rem 1rem;
   border-radius: 4px;
   font-size: 0.9rem;
+}
+
+.btn-retry {
+  padding: 0.25rem 0.65rem;
+  border-radius: 4px;
+  border: 1px solid #ef4444;
+  background: #ffffff;
+  color: #b91c1c;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
 }
 
 .alert-warning {

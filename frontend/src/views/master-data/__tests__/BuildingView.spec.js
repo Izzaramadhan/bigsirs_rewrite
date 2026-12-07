@@ -38,6 +38,13 @@ describe('BuildingView.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     buildingsService.getBuildings.mockResolvedValue(mockPaginatedResponse)
+    buildingsService.getBuilding.mockImplementation((id) =>
+      Promise.resolve({
+        data:
+          mockPaginatedResponse.data.find((item) => item.id === id) ||
+          mockPaginatedResponse.data[0],
+      }),
+    )
   })
 
   const mountView = () =>
@@ -267,5 +274,47 @@ describe('BuildingView.vue', () => {
 
     expect(wrapper.text()).toContain('Nama gedung sudah digunakan.')
     expect(wrapper.text()).not.toContain('Data gedung berhasil ditambahkan.')
+  })
+
+  it('ignores stale list responses when a newer request resolves first', async () => {
+    let resolveFirst
+    let resolveSecond
+    buildingsService.getBuildings
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve }))
+
+    const wrapper = mountView()
+    const filtersComp = wrapper.findComponent({ name: 'BuildingFilters' })
+    filtersComp.vm.$emit('filter', { key: 'search', value: 'Mawar' })
+
+    resolveSecond({
+      data: [{ id: 2, name: 'Gedung Mawar', description: null }],
+      meta: { current_page: 1, last_page: 1, per_page: 10, total: 1 },
+    })
+    await flushPromises()
+
+    resolveFirst(mockPaginatedResponse)
+    await flushPromises()
+
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].text()).toContain('Gedung Mawar')
+  })
+
+  it('displays detail error and locks submit when fetching building detail fails', async () => {
+    buildingsService.getBuilding.mockRejectedValueOnce({
+      response: { data: { message: 'Detail gedung tidak ditemukan.' } },
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0]
+    await editBtn.trigger('click')
+    await flushPromises()
+
+    const formModal = wrapper.findComponent({ name: 'BuildingFormModal' })
+    expect(formModal.text()).toContain('Detail gedung tidak ditemukan.')
+    expect(formModal.find('button[type="submit"]').attributes('disabled')).toBeDefined()
   })
 })

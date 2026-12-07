@@ -1,6 +1,7 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { ref, watch, onMounted } from 'vue'
 import MasterDataSearchInput from '@/components/master-data/shared/MasterDataSearchInput.vue'
+import lookupService from '@/services/lookup.service'
 
 const props = defineProps({
   filters: {
@@ -15,10 +16,29 @@ const props = defineProps({
 
 const emit = defineEmits(['filter', 'refresh'])
 
-const localSearch = ref(props.filters.search)
+const localSearch = ref(props.filters.search || '')
+const buildingOptions = ref([])
 let searchTimeout = null
+let ignoreNextSearchWatch = false
+
+const loadBuildingFilterOptions = async () => {
+  try {
+    const items = await lookupService.getBuildings()
+    buildingOptions.value = Array.isArray(items) ? items : []
+  } catch {
+    buildingOptions.value = []
+  }
+}
+
+onMounted(() => {
+  loadBuildingFilterOptions()
+})
 
 watch(localSearch, (newVal) => {
+  if (ignoreNextSearchWatch) {
+    ignoreNextSearchWatch = false
+    return
+  }
   if (searchTimeout) clearTimeout(searchTimeout)
   searchTimeout = setTimeout(() => {
     emit('filter', { key: 'search', value: newVal })
@@ -28,17 +48,40 @@ watch(localSearch, (newVal) => {
 watch(
   () => props.filters.search,
   (newVal) => {
-    if (localSearch.value !== newVal) {
-      localSearch.value = newVal
+    const normalized = newVal || ''
+    if (localSearch.value !== normalized) {
+      if (searchTimeout) {
+        clearTimeout(searchTimeout)
+        searchTimeout = null
+      }
+      ignoreNextSearchWatch = true
+      localSearch.value = normalized
     }
   },
 )
+
+const handleBuildingChange = (event) => {
+  const val = event.target.value
+  emit('filter', { key: 'building_id', value: val ? Number(val) : null })
+}
 </script>
 
 <template>
   <div class="filters-container">
     <MasterDataSearchInput v-model="localSearch" placeholder="Cari nama lantai atau gedung..." />
     <div class="filter-controls">
+      <select
+        id="filter-floor-building"
+        :value="filters.building_id ?? ''"
+        class="filter-select"
+        aria-label="Filter Gedung"
+        @change="handleBuildingChange"
+      >
+        <option value="">Semua Gedung</option>
+        <option v-for="b in buildingOptions" :key="b.id" :value="b.id">
+          {{ b.name }}
+        </option>
+      </select>
       <button
         type="button"
         class="btn-icon"
@@ -80,6 +123,17 @@ watch(
   flex-wrap: wrap;
   gap: 0.75rem;
   align-items: center;
+}
+
+.filter-select {
+  height: 36px;
+  padding: 0 0.75rem;
+  border: 1px solid var(--color-border-soft);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--color-text-navy);
+  font-size: 0.875rem;
+  min-width: 180px;
 }
 
 .btn-icon {

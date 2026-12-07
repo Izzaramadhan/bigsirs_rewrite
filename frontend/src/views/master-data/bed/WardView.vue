@@ -1,6 +1,7 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { useWards } from '@/composables/useWards'
+import { wardsService } from '@/services/master-data/wards.service'
 import WardTable from '@/components/master-data/wards/WardTable.vue'
 import WardFilters from '@/components/master-data/wards/WardFilters.vue'
 import WardFormModal from '@/components/master-data/wards/WardFormModal.vue'
@@ -15,6 +16,7 @@ const {
   items,
   pagination,
   filters,
+  sort,
   loading,
   submitting,
   error,
@@ -23,6 +25,7 @@ const {
   updateWard,
   deleteWard,
   setPage,
+  setSort,
 } = useWards()
 
 const formModalOpen = ref(false)
@@ -30,6 +33,13 @@ const deleteDialogOpen = ref(false)
 const selectedWard = ref(null)
 const wardToDelete = ref(null)
 const formErrors = ref({})
+const isLoadingDetail = ref(false)
+const detailError = ref(null)
+let latestEditRequest = 0
+
+const hasFilters = computed(
+  () => Boolean(filters.search) || Boolean(filters.building_id) || Boolean(filters.floor_id),
+)
 
 const toast = ref({
   show: false,
@@ -47,19 +57,46 @@ const closeToast = () => {
 }
 
 const openAddModal = () => {
+  latestEditRequest += 1
   selectedWard.value = null
   formErrors.value = {}
+  isLoadingDetail.value = false
+  detailError.value = null
   formModalOpen.value = true
 }
 
-const openEditModal = (item) => {
-  selectedWard.value = item
+const openEditModal = async (item) => {
+  const requestId = ++latestEditRequest
+  selectedWard.value = { ...item }
   formErrors.value = {}
+  detailError.value = null
+  isLoadingDetail.value = true
   formModalOpen.value = true
+
+  try {
+    const response = await wardsService.getWard(item.id)
+    if (requestId !== latestEditRequest || !formModalOpen.value) return
+    const detail = response?.data ?? response
+    if (detail && detail.id !== undefined) {
+      selectedWard.value = detail
+    }
+  } catch (err) {
+    if (requestId !== latestEditRequest || !formModalOpen.value) return
+    detailError.value =
+      err.response?.data?.message || 'Gagal memuat detail bangsal. Silakan tutup dan coba lagi.'
+  } finally {
+    if (requestId === latestEditRequest) {
+      isLoadingDetail.value = false
+    }
+  }
 }
 
 const closeFormModal = () => {
+  if (submitting.value) return
+  latestEditRequest += 1
   formModalOpen.value = false
+  isLoadingDetail.value = false
+  detailError.value = null
   selectedWard.value = null
   formErrors.value = {}
 }
@@ -70,12 +107,24 @@ const openDeleteDialog = (item) => {
 }
 
 const closeDeleteDialog = () => {
+  if (submitting.value) return
   deleteDialogOpen.value = false
   wardToDelete.value = null
 }
 
 const handleFilter = ({ key, value }) => {
   filters[key] = value
+  if (key === 'building_id') {
+    filters.floor_id = null
+  }
+  pagination.current_page = 1
+  fetchWards()
+}
+
+const resetFilters = () => {
+  filters.search = ''
+  filters.building_id = null
+  filters.floor_id = null
   pagination.current_page = 1
   fetchWards()
 }
@@ -222,9 +271,12 @@ onMounted(() => {
       <MasterDataErrorState v-if="error" :error="error" @retry="fetchWards" />
 
       <template v-else>
-        <MasterDataEmptyState v-if="!loading && items.length === 0" :is-search="!!filters.search">
-          <template #action v-if="!filters.search">
-            <button class="btn-primary" @click="openAddModal">Tambah Bangsal</button>
+        <MasterDataEmptyState v-if="!loading && items.length === 0" :is-search="hasFilters">
+          <template #action>
+            <button v-if="hasFilters" type="button" class="btn-outline" @click="resetFilters">
+              Reset Pencarian
+            </button>
+            <button v-else type="button" class="btn-primary" @click="openAddModal">Tambah Bangsal</button>
           </template>
         </MasterDataEmptyState>
 
@@ -232,9 +284,11 @@ onMounted(() => {
           <WardTable
             :items="items"
             :pagination="pagination"
+            :sort="sort"
             :loading="loading"
             @edit="openEditModal"
             @delete="openDeleteDialog"
+            @sort="setSort"
           />
 
           <MasterDataPagination
@@ -252,6 +306,8 @@ onMounted(() => {
       :is-open="formModalOpen"
       :ward="selectedWard"
       :is-submitting="submitting"
+      :is-loading-detail="isLoadingDetail"
+      :detail-error="detailError"
       :errors="formErrors"
       @close="closeFormModal"
       @submit="handleFormSubmit"

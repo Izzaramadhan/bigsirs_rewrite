@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { roomsService } from '@/services/master-data/rooms.service'
+import lookupService from '@/services/lookup.service'
 import { normalizeApiError } from '@/utils/http-error'
 import { formatRoomOption } from '@/components/master-data/beds/bed.helpers'
 
@@ -9,12 +9,13 @@ export function useRoomOptions() {
   const loading = ref(false)
   const error = ref('')
 
-  async function load() {
+  async function load(roomId = null) {
     loading.value = true
     error.value = ''
     try {
-      const response = await roomsService.getRooms({ per_page: -1, sort: 'name', direction: 'asc' })
-      options.value = (response.data ?? []).map((room) => ({
+      const params = roomId ? { ids: String(roomId) } : {}
+      const items = await lookupService.getRooms(params)
+      options.value = (Array.isArray(items) ? items : []).map((room) => ({
         id: room.id,
         name: formatRoomOption(room),
       }))

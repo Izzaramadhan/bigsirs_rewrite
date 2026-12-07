@@ -1,6 +1,7 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { ref, watch, onMounted } from 'vue'
 import MasterDataSearchInput from '@/components/master-data/shared/MasterDataSearchInput.vue'
+import lookupService from '@/services/lookup.service'
 
 const props = defineProps({
   filters: {
@@ -15,10 +16,53 @@ const props = defineProps({
 
 const emit = defineEmits(['filter', 'refresh'])
 
-const localSearch = ref(props.filters.search)
+const localSearch = ref(props.filters.search || '')
+const buildingOptions = ref([])
+const floorOptions = ref([])
+const loadingFloors = ref(false)
 let searchTimeout = null
+let ignoreNextSearchWatch = false
+let latestFloorRequest = 0
+
+const loadBuildingFilterOptions = async () => {
+  try {
+    if (typeof lookupService.getBuildings === 'function') {
+      const items = await lookupService.getBuildings()
+      buildingOptions.value = Array.isArray(items) ? items : []
+    }
+  } catch {
+    buildingOptions.value = []
+  }
+}
+
+const loadFloorFilterOptions = async (buildingId = null) => {
+  const requestId = ++latestFloorRequest
+  loadingFloors.value = true
+  try {
+    const params = buildingId ? { building_id: buildingId } : {}
+    const items = await lookupService.getFloors(params)
+    if (requestId !== latestFloorRequest) return
+    floorOptions.value = Array.isArray(items) ? items : []
+  } catch {
+    if (requestId !== latestFloorRequest) return
+    floorOptions.value = []
+  } finally {
+    if (requestId === latestFloorRequest) {
+      loadingFloors.value = false
+    }
+  }
+}
+
+onMounted(() => {
+  loadBuildingFilterOptions()
+  loadFloorFilterOptions(props.filters.building_id || null)
+})
 
 watch(localSearch, (newVal) => {
+  if (ignoreNextSearchWatch) {
+    ignoreNextSearchWatch = false
+    return
+  }
   if (searchTimeout) clearTimeout(searchTimeout)
   searchTimeout = setTimeout(() => {
     emit('filter', { key: 'search', value: newVal })
@@ -28,11 +72,35 @@ watch(localSearch, (newVal) => {
 watch(
   () => props.filters.search,
   (newVal) => {
-    if (localSearch.value !== newVal) {
-      localSearch.value = newVal
+    const normalized = newVal || ''
+    if (localSearch.value !== normalized) {
+      if (searchTimeout) {
+        clearTimeout(searchTimeout)
+        searchTimeout = null
+      }
+      ignoreNextSearchWatch = true
+      localSearch.value = normalized
     }
   },
 )
+
+watch(
+  () => props.filters.building_id,
+  (newVal) => {
+    floorOptions.value = []
+    loadFloorFilterOptions(newVal || null)
+  },
+)
+
+const handleBuildingChange = (event) => {
+  const val = event.target.value
+  emit('filter', { key: 'building_id', value: val ? Number(val) : null })
+}
+
+const handleFloorChange = (event) => {
+  const val = event.target.value
+  emit('filter', { key: 'floor_id', value: val ? Number(val) : null })
+}
 </script>
 
 <template>
@@ -42,6 +110,33 @@ watch(
       placeholder="Cari nama bangsal, lantai, atau gedung..."
     />
     <div class="filter-controls">
+      <select
+        id="filter-ward-building"
+        :value="filters.building_id ?? ''"
+        class="filter-select"
+        aria-label="Filter Gedung"
+        @change="handleBuildingChange"
+      >
+        <option value="">Semua Gedung</option>
+        <option v-for="b in buildingOptions" :key="b.id" :value="b.id">
+          {{ b.name }}
+        </option>
+      </select>
+
+      <select
+        id="filter-ward-floor"
+        :value="filters.floor_id ?? ''"
+        class="filter-select"
+        aria-label="Filter Lantai"
+        :disabled="loadingFloors"
+        @change="handleFloorChange"
+      >
+        <option value="">Semua Lantai</option>
+        <option v-for="f in floorOptions" :key="f.id" :value="f.id">
+          {{ filters.building_id ? f.name : (f.display_name || f.name) }}
+        </option>
+      </select>
+
       <button
         type="button"
         class="btn-icon"
@@ -83,6 +178,17 @@ watch(
   flex-wrap: wrap;
   gap: 0.75rem;
   align-items: center;
+}
+
+.filter-select {
+  height: 36px;
+  padding: 0 0.75rem;
+  border: 1px solid var(--color-border-soft);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--color-text-navy);
+  font-size: 0.875rem;
+  min-width: 170px;
 }
 
 .btn-icon {

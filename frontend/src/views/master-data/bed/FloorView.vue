@@ -1,6 +1,7 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { useFloors } from '@/composables/useFloors'
+import { floorsService } from '@/services/master-data/floors.service'
 import FloorTable from '@/components/master-data/floors/FloorTable.vue'
 import FloorFilters from '@/components/master-data/floors/FloorFilters.vue'
 import FloorFormModal from '@/components/master-data/floors/FloorFormModal.vue'
@@ -15,6 +16,7 @@ const {
   items,
   pagination,
   filters,
+  sort,
   loading,
   submitting,
   error,
@@ -23,6 +25,7 @@ const {
   updateFloor,
   deleteFloor,
   setPage,
+  setSort,
 } = useFloors()
 
 const formModalOpen = ref(false)
@@ -30,6 +33,11 @@ const deleteDialogOpen = ref(false)
 const selectedFloor = ref(null)
 const floorToDelete = ref(null)
 const formErrors = ref({})
+const isLoadingDetail = ref(false)
+const detailError = ref(null)
+let latestEditRequest = 0
+
+const hasFilters = computed(() => Boolean(filters.search) || Boolean(filters.building_id))
 
 const toast = ref({
   show: false,
@@ -47,19 +55,46 @@ const closeToast = () => {
 }
 
 const openAddModal = () => {
+  latestEditRequest += 1
   selectedFloor.value = null
   formErrors.value = {}
+  isLoadingDetail.value = false
+  detailError.value = null
   formModalOpen.value = true
 }
 
-const openEditModal = (item) => {
-  selectedFloor.value = item
+const openEditModal = async (item) => {
+  const requestId = ++latestEditRequest
+  selectedFloor.value = { ...item }
   formErrors.value = {}
+  detailError.value = null
+  isLoadingDetail.value = true
   formModalOpen.value = true
+
+  try {
+    const response = await floorsService.getFloor(item.id)
+    if (requestId !== latestEditRequest || !formModalOpen.value) return
+    const detail = response?.data ?? response
+    if (detail && detail.id !== undefined) {
+      selectedFloor.value = detail
+    }
+  } catch (err) {
+    if (requestId !== latestEditRequest || !formModalOpen.value) return
+    detailError.value =
+      err.response?.data?.message || 'Gagal memuat detail lantai. Silakan tutup dan coba lagi.'
+  } finally {
+    if (requestId === latestEditRequest) {
+      isLoadingDetail.value = false
+    }
+  }
 }
 
 const closeFormModal = () => {
+  if (submitting.value) return
+  latestEditRequest += 1
   formModalOpen.value = false
+  isLoadingDetail.value = false
+  detailError.value = null
   selectedFloor.value = null
   formErrors.value = {}
 }
@@ -70,12 +105,20 @@ const openDeleteDialog = (item) => {
 }
 
 const closeDeleteDialog = () => {
+  if (submitting.value) return
   deleteDialogOpen.value = false
   floorToDelete.value = null
 }
 
 const handleFilter = ({ key, value }) => {
   filters[key] = value
+  pagination.current_page = 1
+  fetchFloors()
+}
+
+const resetFilters = () => {
+  filters.search = ''
+  filters.building_id = null
   pagination.current_page = 1
   fetchFloors()
 }
@@ -210,9 +253,12 @@ onMounted(() => {
       <MasterDataErrorState v-if="error" :error="error" @retry="fetchFloors" />
 
       <template v-else>
-        <MasterDataEmptyState v-if="!loading && items.length === 0" :is-search="!!filters.search">
-          <template #action v-if="!filters.search">
-            <button class="btn-primary" @click="openAddModal">Tambah Lantai</button>
+        <MasterDataEmptyState v-if="!loading && items.length === 0" :is-search="hasFilters">
+          <template #action>
+            <button v-if="hasFilters" type="button" class="btn-outline" @click="resetFilters">
+              Reset Pencarian
+            </button>
+            <button v-else type="button" class="btn-primary" @click="openAddModal">Tambah Lantai</button>
           </template>
         </MasterDataEmptyState>
 
@@ -220,9 +266,11 @@ onMounted(() => {
           <FloorTable
             :items="items"
             :pagination="pagination"
+            :sort="sort"
             :loading="loading"
             @edit="openEditModal"
             @delete="openDeleteDialog"
+            @sort="setSort"
           />
 
           <MasterDataPagination
@@ -240,6 +288,8 @@ onMounted(() => {
       :is-open="formModalOpen"
       :floor="selectedFloor"
       :is-submitting="submitting"
+      :is-loading-detail="isLoadingDetail"
+      :detail-error="detailError"
       :errors="formErrors"
       @close="closeFormModal"
       @submit="handleFormSubmit"

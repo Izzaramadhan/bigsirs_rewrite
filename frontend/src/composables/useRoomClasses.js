@@ -24,8 +24,10 @@ export function useRoomClasses() {
   const loading = ref(false)
   const submitting = ref(false)
   const error = ref(null)
+  let latestFetchId = 0
 
   const fetchRoomClasses = async (customParams = {}) => {
+    const fetchId = ++latestFetchId
     loading.value = true
     error.value = null
 
@@ -43,6 +45,7 @@ export function useRoomClasses() {
       }
 
       const response = await roomClassesService.getRoomClasses(params)
+      if (fetchId !== latestFetchId) return { success: true, stale: true, data: response }
 
       const dataList = response.data || []
       items.value = Array.isArray(dataList) ? dataList : dataList.data || []
@@ -66,24 +69,24 @@ export function useRoomClasses() {
 
       return { success: true, data: response }
     } catch (err) {
+      if (fetchId !== latestFetchId) return { success: false, stale: true, error: err }
       const msg = err.response?.data?.message || 'Data Kelas gagal dimuat.'
       error.value = msg
       return { success: false, error: err }
     } finally {
-      loading.value = false
+      if (fetchId === latestFetchId) {
+        loading.value = false
+      }
     }
   }
 
   const createRoomClass = async (payload) => {
     submitting.value = true
-    error.value = null
 
     try {
       const response = await roomClassesService.createRoomClass(payload)
       return { success: true, data: response }
     } catch (err) {
-      const errorMessage = err.response?.data?.message || 'Data Kelas gagal ditambahkan.'
-      error.value = errorMessage
       return {
         success: false,
         error: err,
@@ -96,14 +99,11 @@ export function useRoomClasses() {
 
   const updateRoomClass = async (id, payload) => {
     submitting.value = true
-    error.value = null
 
     try {
       const response = await roomClassesService.updateRoomClass(id, payload)
       return { success: true, data: response }
     } catch (err) {
-      const errorMessage = err.response?.data?.message || 'Data Kelas gagal diperbarui.'
-      error.value = errorMessage
       return {
         success: false,
         error: err,
@@ -116,14 +116,11 @@ export function useRoomClasses() {
 
   const deleteRoomClass = async (id) => {
     submitting.value = true
-    error.value = null
 
     try {
       await roomClassesService.deleteRoomClass(id)
       return { success: true }
     } catch (err) {
-      const errorMessage = err.response?.data?.message || 'Data Kelas gagal dihapus.'
-      error.value = errorMessage
       return {
         success: false,
         error: err,

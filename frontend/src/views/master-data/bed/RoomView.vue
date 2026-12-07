@@ -1,6 +1,7 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { useRooms } from '@/composables/useRooms'
+import { roomsService } from '@/services/master-data/rooms.service'
 import RoomTable from '@/components/master-data/rooms/RoomTable.vue'
 import RoomFilters from '@/components/master-data/rooms/RoomFilters.vue'
 import RoomFormModal from '@/components/master-data/rooms/RoomFormModal.vue'
@@ -30,6 +31,18 @@ const deleteDialogOpen = ref(false)
 const selectedRoom = ref(null)
 const roomToDelete = ref(null)
 const formErrors = ref({})
+const isLoadingDetail = ref(false)
+const detailError = ref(null)
+let latestEditRequest = 0
+
+const hasFilters = computed(
+  () =>
+    Boolean(filters.search) ||
+    Boolean(filters.building_id) ||
+    Boolean(filters.floor_id) ||
+    Boolean(filters.ward_id) ||
+    Boolean(filters.room_class_id),
+)
 
 const toast = ref({
   show: false,
@@ -47,19 +60,51 @@ const closeToast = () => {
 }
 
 const openAddModal = () => {
+  latestEditRequest += 1
   selectedRoom.value = null
   formErrors.value = {}
+  isLoadingDetail.value = false
+  detailError.value = null
   formModalOpen.value = true
 }
 
-const openEditModal = (item) => {
-  selectedRoom.value = item
+const openEditModal = async (item) => {
+  const requestId = ++latestEditRequest
+  selectedRoom.value = { ...item }
   formErrors.value = {}
+  detailError.value = null
+  isLoadingDetail.value = false
   formModalOpen.value = true
+
+  if (typeof roomsService.getRoom !== 'function') {
+    return
+  }
+
+  isLoadingDetail.value = true
+  try {
+    const response = await roomsService.getRoom(item.id)
+    if (requestId !== latestEditRequest || !formModalOpen.value) return
+    const detail = response?.data ?? response
+    if (detail && detail.id !== undefined) {
+      selectedRoom.value = detail
+    }
+  } catch (err) {
+    if (requestId !== latestEditRequest || !formModalOpen.value) return
+    detailError.value =
+      err.response?.data?.message || 'Gagal memuat detail kamar. Silakan tutup dan coba lagi.'
+  } finally {
+    if (requestId === latestEditRequest) {
+      isLoadingDetail.value = false
+    }
+  }
 }
 
 const closeFormModal = () => {
+  if (submitting.value) return
+  latestEditRequest += 1
   formModalOpen.value = false
+  isLoadingDetail.value = false
+  detailError.value = null
   selectedRoom.value = null
   formErrors.value = {}
 }
@@ -76,6 +121,12 @@ const closeDeleteDialog = () => {
 
 const handleFilter = ({ key, value }) => {
   filters[key] = value
+  if (key === 'building_id') {
+    filters.floor_id = null
+    filters.ward_id = null
+  } else if (key === 'floor_id') {
+    filters.ward_id = null
+  }
   pagination.current_page = 1
   fetchRooms()
 }
@@ -224,8 +275,8 @@ onMounted(() => {
       <MasterDataErrorState v-if="error" :error="error" @retry="fetchRooms" />
 
       <template v-else>
-        <MasterDataEmptyState v-if="!loading && items.length === 0" :is-search="!!filters.search">
-          <template #action v-if="!filters.search">
+        <MasterDataEmptyState v-if="!loading && items.length === 0" :is-search="hasFilters">
+          <template v-if="!hasFilters" #action>
             <button class="btn-primary" @click="openAddModal">Tambah Kamar</button>
           </template>
         </MasterDataEmptyState>
@@ -254,6 +305,8 @@ onMounted(() => {
       :is-open="formModalOpen"
       :room="selectedRoom"
       :is-submitting="submitting"
+      :is-loading-detail="isLoadingDetail"
+      :detail-error="detailError"
       :errors="formErrors"
       @close="closeFormModal"
       @submit="handleFormSubmit"

@@ -6,6 +6,10 @@ use App\Http\Controllers\Api\V1\Auth\LogoutController;
 use App\Http\Controllers\Api\V1\Auth\MeController;
 use App\Http\Controllers\Api\V1\MasterData\ActivityTypeController;
 use App\Http\Controllers\Api\V1\MasterData\ActivityTypeOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\BedController;
+use App\Http\Controllers\Api\V1\MasterData\BedOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\BuildingController;
+use App\Http\Controllers\Api\V1\MasterData\BuildingOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\DietTypeController;
 use App\Http\Controllers\Api\V1\MasterData\DietTypeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\DistrictController;
@@ -17,6 +21,8 @@ use App\Http\Controllers\Api\V1\MasterData\EducationController;
 use App\Http\Controllers\Api\V1\MasterData\EducationOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\EmployeeController;
 use App\Http\Controllers\Api\V1\MasterData\EmployeeOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\FloorController;
+use App\Http\Controllers\Api\V1\MasterData\FloorOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\GenericMedicineController;
 use App\Http\Controllers\Api\V1\MasterData\GenericMedicineOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\GuarantorController;
@@ -70,6 +76,10 @@ use App\Http\Controllers\Api\V1\MasterData\RadiologyTypeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\RegencyController;
 use App\Http\Controllers\Api\V1\MasterData\RegencyOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\ReportGroupOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\RoomClassController;
+use App\Http\Controllers\Api\V1\MasterData\RoomClassOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\RoomController;
+use App\Http\Controllers\Api\V1\MasterData\RoomOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\ServiceTypeController;
 use App\Http\Controllers\Api\V1\MasterData\ServiceTypeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\SpecializationOptionsController;
@@ -81,15 +91,20 @@ use App\Http\Controllers\Api\V1\MasterData\TariffTypeController;
 use App\Http\Controllers\Api\V1\MasterData\TariffTypeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\VillageController;
 use App\Http\Controllers\Api\V1\MasterData\VillageOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\WardController;
+use App\Http\Controllers\Api\V1\MasterData\WardOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\WarehouseController;
 use App\Http\Controllers\Api\V1\MasterData\WarehouseOptionsController;
 use App\Models\MasterData\ActivityType;
+use App\Models\MasterData\Bed;
+use App\Models\MasterData\Building;
 use App\Models\MasterData\DietType;
 use App\Models\MasterData\District;
 use App\Models\MasterData\Doctor;
 use App\Models\MasterData\DoctorSchedule;
 use App\Models\MasterData\Education;
 use App\Models\MasterData\Employee;
+use App\Models\MasterData\Floor;
 use App\Models\MasterData\Guarantor;
 use App\Models\MasterData\LaboratoryCategory;
 use App\Models\MasterData\LaboratoryGroup;
@@ -114,12 +129,15 @@ use App\Models\MasterData\RadiologyItem;
 use App\Models\MasterData\RadiologyItemGroup;
 use App\Models\MasterData\RadiologyType;
 use App\Models\MasterData\Regency;
+use App\Models\MasterData\Room;
+use App\Models\MasterData\RoomClass;
 use App\Models\MasterData\ServiceType;
 use App\Models\MasterData\Specialization;
 use App\Models\MasterData\Supplier;
 use App\Models\MasterData\TariffComponent;
 use App\Models\MasterData\TariffType;
 use App\Models\MasterData\Village;
+use App\Models\MasterData\Ward;
 use App\Models\MasterData\Warehouse;
 use Illuminate\Support\Facades\Route;
 
@@ -527,5 +545,81 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::get('lookups/medicine-packages', MedicinePackageOptionsController::class)
                 ->name('lookups.medicine-packages');
         });
+
+        Route::middleware('menu:'.Building::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['building' => '[0-9]+'])->group(function () {
+                Route::patch('buildings/{building}/status', [BuildingController::class, 'status'])
+                    ->name('buildings.status');
+                Route::apiResource('buildings', BuildingController::class);
+            });
+        });
+
+        Route::get('lookups/buildings', BuildingOptionsController::class)
+            ->name('lookups.buildings')
+            ->middleware('menu:'.implode(',', [Building::MENU_LINK, Floor::MENU_LINK, Ward::MENU_LINK, Room::MENU_LINK]));
+
+        Route::middleware('menu:'.Floor::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['floor' => '[0-9]+'])->group(function () {
+                Route::patch('floors/{floor}/status', [FloorController::class, 'status'])
+                    ->name('floors.status');
+                Route::apiResource('floors', FloorController::class);
+            });
+        });
+
+        Route::get('lookups/floors', FloorOptionsController::class)
+            ->name('lookups.floors')
+            ->middleware('menu:'.implode(',', [Floor::MENU_LINK, Ward::MENU_LINK, Room::MENU_LINK]));
+
+        Route::middleware('menu:'.Ward::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['ward' => '[0-9]+'])->group(function () {
+                Route::patch('wards/{ward}/status', [WardController::class, 'status'])
+                    ->name('wards.status');
+                Route::apiResource('wards', WardController::class);
+            });
+        });
+
+        Route::get('lookups/wards', WardOptionsController::class)
+            ->name('lookups.wards')
+            ->middleware('menu:'.implode(',', [Ward::MENU_LINK, Room::MENU_LINK]));
+
+        Route::middleware('menu:'.implode(',', [RoomClass::MENU_LINK, Room::MENU_LINK]))->group(function () {
+            Route::get('lookups/room-classes', RoomClassOptionsController::class)->name('lookups.room-classes');
+            Route::prefix('master-data')->name('master-data.')->group(function () {
+                Route::get('room-classes/options', RoomClassOptionsController::class)->name('room-classes.options');
+                Route::post('room-classes', [RoomClassController::class, 'store'])->name('room-classes.store');
+            });
+        });
+
+        Route::middleware('menu:'.RoomClass::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['room_class' => '[0-9]+'])->group(function () {
+                Route::patch('room-classes/{room_class}/status', [RoomClassController::class, 'status'])
+                    ->name('room-classes.status');
+                Route::apiResource('room-classes', RoomClassController::class)->except(['store']);
+            });
+        });
+
+        Route::middleware('menu:'.Room::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['room' => '[0-9]+'])->group(function () {
+                Route::patch('rooms/{room}/status', [RoomController::class, 'status'])
+                    ->name('rooms.status');
+                Route::apiResource('rooms', RoomController::class);
+            });
+        });
+
+        Route::get('lookups/rooms', RoomOptionsController::class)
+            ->name('lookups.rooms')
+            ->middleware('menu:'.implode(',', [Room::MENU_LINK, Bed::MENU_LINK]));
+
+        Route::middleware('menu:'.Bed::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['bed' => '[0-9]+'])->group(function () {
+                Route::patch('beds/{bed}/status', [BedController::class, 'status'])
+                    ->name('beds.status');
+                Route::apiResource('beds', BedController::class);
+            });
+        });
+
+        Route::get('lookups/beds', BedOptionsController::class)
+            ->name('lookups.beds')
+            ->middleware('menu:'.Bed::MENU_LINK);
     });
 });

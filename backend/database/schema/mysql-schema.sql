@@ -30,6 +30,12 @@
 --   ref_supplier
 --   ref_signa
 --   ref_paket_obat, map_paket_obat
+--   ref_gedung
+--   ref_lantai
+--   ref_bangsal
+--   ref_kelas
+--   ref_kamar
+--   ref_bed
 
 -- MySQL dump 10.13  Distrib 5.7.44, for Linux (x86_64)
 --
@@ -1644,54 +1650,6 @@ CREATE TABLE `ref_asal_rujukan` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
--- Table structure for table `ref_bangsal`
---
-
-DROP TABLE IF EXISTS `ref_bangsal`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_bangsal` (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT,
-  `id_lantai` bigint(20) DEFAULT NULL,
-  `kode` varchar(10) DEFAULT NULL,
-  `nama` varchar(100) DEFAULT NULL,
-  `deskripsi` text,
-  `status` enum('0','1') NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL DEFAULT '0000-00-00 00:00:00' ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` datetime NOT NULL,
-  `id_user` int(11) DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  KEY `id_lantai` (`id_lantai`) USING BTREE,
-  KEY `id_user` (`id_user`) USING BTREE
-) ENGINE=InnoDB AUTO_INCREMENT=32 DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Table structure for table `ref_bed`
---
-
-DROP TABLE IF EXISTS `ref_bed`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_bed` (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT,
-  `id_kamar` int(11) DEFAULT NULL,
-  `nama` varchar(100) DEFAULT NULL,
-  `deskripsi` text,
-  `tersedia` enum('kosong','terpakai') DEFAULT 'kosong',
-  `status` enum('0','1') NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL DEFAULT '0000-00-00 00:00:00' ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
-  `id_user` int(11) DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  KEY `id_kamar` (`id_kamar`) USING BTREE,
-  KEY `id_user` (`id_user`) USING BTREE
-) ENGINE=InnoDB AUTO_INCREMENT=282 DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
 -- Table structure for table `ref_cob`
 --
 
@@ -1866,27 +1824,6 @@ CREATE TABLE `ref_form_review` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
--- Table structure for table `ref_gedung`
---
-
-DROP TABLE IF EXISTS `ref_gedung`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_gedung` (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT,
-  `nama` varchar(100) DEFAULT NULL,
-  `deskripsi` text,
-  `status` enum('1','0') NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL DEFAULT '0000-00-00 00:00:00' ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
-  `id_user` int(11) DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  KEY `id_user` (`id_user`) USING BTREE
-) ENGINE=InnoDB AUTO_INCREMENT=162 DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
 -- Table structure for table `ref_hambatan_belajar`
 --
 
@@ -1997,36 +1934,6 @@ CREATE TABLE `ref_jenis_tarif_komponen` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
--- Table structure for table `ref_kamar`
---
-
-DROP TABLE IF EXISTS `ref_kamar`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_kamar` (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT,
-  `kode` varchar(10) DEFAULT NULL,
-  `id_bangsal` bigint(20) DEFAULT NULL,
-  `id_kelas` int(11) DEFAULT NULL,
-  `nama` varchar(100) DEFAULT NULL,
-  `deskripsi` text,
-  `status` enum('0','1') NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` datetime NOT NULL,
-  `id_user` int(11) DEFAULT NULL,
-  `status_update_aplicares` smallint(6) DEFAULT '0',
-  `total_bed` int(11) DEFAULT NULL,
-  `total_bed_terpakai` int(11) DEFAULT NULL,
-  `total_bed_kosong` int(11) DEFAULT NULL,
-  `status_update_sirs` smallint(6) DEFAULT '0',
-  PRIMARY KEY (`id`),
-  KEY `id_bangsal` (`id_bangsal`) USING BTREE,
-  KEY `id_kelas` (`id_kelas`) USING BTREE,
-  KEY `id_user` (`id_user`) USING BTREE
-) ENGINE=InnoDB AUTO_INCREMENT=197 DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
 --
 -- Table structure for table `ref_kategori_pertanyaan`
 --
@@ -2105,32 +2012,6 @@ CREATE TABLE `ref_kebutuhan_perencanaan_pulang` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
--- Table structure for table `ref_kelas`
---
-
-DROP TABLE IF EXISTS `ref_kelas`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_kelas` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `nama` varchar(50) DEFAULT NULL,
-  `deskripsi` varchar(50) DEFAULT NULL,
-  `harga` decimal(10,0) DEFAULT NULL,
-  `status` enum('0','1') NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL DEFAULT '0000-00-00 00:00:00' ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` datetime NOT NULL,
-  `id_user` int(11) DEFAULT NULL,
-  `kode_aplicares` varchar(5) DEFAULT NULL,
-  `kode` varchar(10) DEFAULT NULL,
-  `kode_sirs` varchar(100) DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  KEY `id_user` (`id_user`) USING BTREE
-) ENGINE=InnoDB AUTO_INCREMENT=19 DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
-
---
 -- Table structure for table `ref_kriteria_discharge_planing`
 --
 
@@ -2169,29 +2050,6 @@ CREATE TABLE `ref_lab` (
   `id_user` int(11) DEFAULT NULL,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Table structure for table `ref_lantai`
---
-
-DROP TABLE IF EXISTS `ref_lantai`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_lantai` (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT,
-  `id_gedung` bigint(20) DEFAULT NULL,
-  `nama` varchar(100) DEFAULT NULL,
-  `deskripsi` text,
-  `status` enum('1','0') NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL DEFAULT '0000-00-00 00:00:00' ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
-  `id_user` int(11) DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  KEY `id_gedung` (`id_gedung`) USING BTREE,
-  KEY `id_user` (`id_user`) USING BTREE
-) ENGINE=InnoDB AUTO_INCREMENT=15 DEFAULT CHARSET=latin1;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --

@@ -12,6 +12,7 @@ import BedTable from '@/components/master-data/beds/BedTable.vue'
 import { formatBedRoom } from '@/components/master-data/beds/bed.helpers'
 import { useBeds } from '@/composables/useBeds'
 import { useToast } from '@/composables/core/useToast'
+import { bedsService } from '@/services/master-data/beds.service'
 
 const {
   items,
@@ -33,11 +34,49 @@ const toast = useToast()
 const formOpen = ref(false)
 const editingBed = ref(null)
 const formErrors = ref({})
+const detailLoading = ref(false)
+const detailError = ref('')
+let latestEditRequest = 0
 
-function openForm(bed = null) {
-  editingBed.value = bed
+const hasFilters = computed(() => Boolean(filters.search) || Boolean(filters.room_id))
+
+async function openForm(bed = null) {
+  const requestId = ++latestEditRequest
+  editingBed.value = bed ? { ...bed } : null
   formErrors.value = {}
+  detailError.value = ''
+  detailLoading.value = false
   formOpen.value = true
+
+  if (!bed || typeof bedsService.get !== 'function') return
+
+  detailLoading.value = true
+  try {
+    const response = await bedsService.get(bed.id)
+    if (requestId !== latestEditRequest || !formOpen.value) return
+    const detail = response?.data ?? response
+    if (detail && detail.id !== undefined) {
+      editingBed.value = detail
+    }
+  } catch (err) {
+    if (requestId !== latestEditRequest || !formOpen.value) return
+    detailError.value =
+      err.response?.data?.message || 'Gagal memuat detail bed. Silakan tutup dan coba lagi.'
+  } finally {
+    if (requestId === latestEditRequest) {
+      detailLoading.value = false
+    }
+  }
+}
+
+function closeForm() {
+  if (saving.value) return
+  latestEditRequest += 1
+  formOpen.value = false
+  detailLoading.value = false
+  detailError.value = ''
+  editingBed.value = null
+  formErrors.value = {}
 }
 
 async function handleSubmit(payload) {
@@ -50,7 +89,7 @@ async function handleSubmit(payload) {
     return
   }
 
-  formOpen.value = false
+  closeForm()
   toast.success(isEdit ? 'Data bed berhasil diperbarui.' : 'Data bed berhasil ditambahkan.')
 }
 
@@ -91,8 +130,10 @@ onMounted(fetchItems)
 
     <BedFilters
       :search="filters.search"
+      :room-id="filters.room_id"
       :loading="loading"
       @update:search="setFilters({ search: $event })"
+      @update:room-id="setFilters({ room_id: $event })"
       @refresh="fetchItems"
     />
 
@@ -119,10 +160,14 @@ onMounted(fetchItems)
       >
         <template #empty>
           <BaseEmptyState
-            v-if="filters.search"
+            v-if="hasFilters"
             :icon="SearchX"
             title="Bed tidak ditemukan"
-            :description="`Tidak ada bed yang cocok dengan “${filters.search}”.`"
+            :description="
+              filters.search
+                ? `Tidak ada bed yang cocok dengan “${filters.search}”.`
+                : 'Tidak ada bed pada kamar yang dipilih.'
+            "
           />
           <BaseEmptyState
             v-else
@@ -152,8 +197,10 @@ onMounted(fetchItems)
       :open="formOpen"
       :bed="editingBed"
       :saving="saving"
+      :detail-loading="detailLoading"
+      :detail-error="detailError"
       :server-errors="formErrors"
-      @close="formOpen = false"
+      @close="closeForm"
       @submit="handleSubmit"
     />
 

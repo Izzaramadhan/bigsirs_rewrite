@@ -4,7 +4,7 @@ import BedView from '../bed/BedView.vue'
 import BedFormModal from '@/components/master-data/beds/BedFormModal.vue'
 import BaseConfirmDialog from '@/components/ui/BaseConfirmDialog.vue'
 import { bedsService } from '@/services/master-data/beds.service'
-import { roomsService } from '@/services/master-data/rooms.service'
+import lookupService from '@/services/lookup.service'
 import { useToast } from '@/composables/core/useToast'
 
 vi.mock('@/services/master-data/beds.service', () => ({
@@ -17,8 +17,8 @@ vi.mock('@/services/master-data/beds.service', () => ({
   },
 }))
 
-vi.mock('@/services/master-data/rooms.service', () => ({
-  roomsService: { getRooms: vi.fn() },
+vi.mock('@/services/lookup.service', () => ({
+  default: { getRooms: vi.fn() },
 }))
 
 const rooms = [
@@ -79,7 +79,7 @@ describe('BedView', () => {
     vi.clearAllMocks()
     toast.clear()
     bedsService.list.mockResolvedValue(listResponse())
-    roomsService.getRooms.mockResolvedValue({ data: rooms })
+    lookupService.getRooms.mockResolvedValue(rooms)
   })
 
   afterEach(() => {
@@ -153,7 +153,7 @@ describe('BedView', () => {
       .find((b) => b.text() === 'Tambah Bed')
       .trigger('click')
     await flushPromises()
-    expect(roomsService.getRooms).toHaveBeenCalled()
+    expect(lookupService.getRooms).toHaveBeenCalled()
 
     wrapper
       .findComponent(BedFormModal)
@@ -196,16 +196,50 @@ describe('BedView', () => {
     expect(toastMessages()).toContain('Data tidak valid.')
   })
 
-  it('membuka form edit berisi data bed yang dipilih', async () => {
+  it('membuka form edit berisi data bed yang dipilih dan memanggil lookup kamar dengan ids', async () => {
+    bedsService.get.mockResolvedValue({ data: beds[0] })
     const wrapper = await mountView()
 
     await wrapper.find('button[aria-label="Edit Bed 1"]').trigger('click')
     await flushPromises()
 
     const modal = wrapper.findComponent(BedFormModal)
+    expect(bedsService.get).toHaveBeenCalledWith(1)
+    expect(lookupService.getRooms).toHaveBeenCalledWith({ ids: '1' })
     expect(modal.props('open')).toBe(true)
     expect(modal.props('bed').name).toBe('Bed 1')
     expect(modal.find('input[placeholder="Contoh: Bed 01"]').element.value).toBe('Bed 1')
+  })
+
+  it('mendukung filter kamar dan retry saat lookup kamar gagal', async () => {
+    const wrapper = await mountView()
+
+    await wrapper.find('select[aria-label="Filter Kamar"]').setValue('1')
+    await flushPromises()
+
+    expect(bedsService.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        room_id: 1,
+      }),
+    )
+
+    lookupService.getRooms.mockRejectedValueOnce(new Error('Network error'))
+    lookupService.getRooms.mockResolvedValueOnce(rooms)
+
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Tambah Bed')
+      .trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Gagal memuat data kamar.')
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Coba lagi')
+      .trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('Gagal memuat data kamar.')
   })
 
   it('menghapus bed setelah konfirmasi', async () => {

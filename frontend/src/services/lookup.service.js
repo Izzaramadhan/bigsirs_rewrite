@@ -183,6 +183,51 @@ class LookupService {
     const response = await axios.post('/master-data/generic-medicines', data)
     return response.data?.data ?? response.data
   }
+
+  async getBuildings(params = {}) {
+    return this.getAllLookupPages('/lookups/buildings', params)
+  }
+
+  async getBuildingsPage(params = {}) {
+    const response = await axios.get('/lookups/buildings', { params })
+    return response.data
+  }
+
+  async getFloors(params = {}) {
+    return this.getAllLookupPages('/lookups/floors', params)
+  }
+
+  async getFloorsPage(params = {}) {
+    const response = await axios.get('/lookups/floors', { params })
+    return response.data
+  }
+
+  async getWards(params = {}) {
+    return this.getAllLookupPages('/lookups/wards', params)
+  }
+
+  async getWardsPage(params = {}) {
+    const response = await axios.get('/lookups/wards', { params })
+    return response.data
+  }
+
+  async getRooms(params = {}) {
+    return this.getAllLookupPages('/lookups/rooms', params)
+  }
+
+  async getRoomsPage(params = {}) {
+    const response = await axios.get('/lookups/rooms', { params })
+    return response.data
+  }
+
+  async getRoomClasses(params = {}) {
+    return this.getAllLookupPages('/lookups/room-classes', params)
+  }
+
+  async getRoomClassesPage(params = {}) {
+    const response = await axios.get('/lookups/room-classes', { params })
+    return response.data
+  }
 }
 
 export default new LookupService()

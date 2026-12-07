@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { useRoomClasses } from '@/composables/useRoomClasses'
+import { roomClassesService } from '@/services/master-data/roomClasses.service'
 import RoomClassTable from '@/components/master-data/room-classes/RoomClassTable.vue'
 import RoomClassFilters from '@/components/master-data/room-classes/RoomClassFilters.vue'
 import RoomClassFormModal from '@/components/master-data/room-classes/RoomClassFormModal.vue'
@@ -30,6 +31,9 @@ const deleteDialogOpen = ref(false)
 const selectedRoomClass = ref(null)
 const roomClassToDelete = ref(null)
 const formErrors = ref({})
+const isLoadingDetail = ref(false)
+const detailError = ref(null)
+let latestEditRequest = 0
 
 const toast = ref({
   show: false,
@@ -47,19 +51,51 @@ const closeToast = () => {
 }
 
 const openAddModal = () => {
+  latestEditRequest += 1
   selectedRoomClass.value = null
   formErrors.value = {}
+  isLoadingDetail.value = false
+  detailError.value = null
   formModalOpen.value = true
 }
 
-const openEditModal = (item) => {
-  selectedRoomClass.value = item
+const openEditModal = async (item) => {
+  const requestId = ++latestEditRequest
+  selectedRoomClass.value = { ...item }
   formErrors.value = {}
+  detailError.value = null
+  isLoadingDetail.value = false
   formModalOpen.value = true
+
+  if (typeof roomClassesService.getRoomClass !== 'function') {
+    return
+  }
+
+  isLoadingDetail.value = true
+  try {
+    const response = await roomClassesService.getRoomClass(item.id)
+    if (requestId !== latestEditRequest || !formModalOpen.value) return
+    const detail = response?.data ?? response
+    if (detail && detail.id !== undefined) {
+      selectedRoomClass.value = detail
+    }
+  } catch (err) {
+    if (requestId !== latestEditRequest || !formModalOpen.value) return
+    detailError.value =
+      err.response?.data?.message || 'Gagal memuat detail kelas. Silakan tutup dan coba lagi.'
+  } finally {
+    if (requestId === latestEditRequest) {
+      isLoadingDetail.value = false
+    }
+  }
 }
 
 const closeFormModal = () => {
+  if (submitting.value) return
+  latestEditRequest += 1
   formModalOpen.value = false
+  isLoadingDetail.value = false
+  detailError.value = null
   selectedRoomClass.value = null
   formErrors.value = {}
 }
@@ -246,6 +282,8 @@ onMounted(() => {
       :is-open="formModalOpen"
       :room-class="selectedRoomClass"
       :is-submitting="submitting"
+      :is-loading-detail="isLoadingDetail"
+      :detail-error="detailError"
       :errors="formErrors"
       @close="closeFormModal"
       @submit="handleFormSubmit"

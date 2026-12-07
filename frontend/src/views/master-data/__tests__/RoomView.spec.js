@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import RoomView from '../bed/RoomView.vue'
 import { roomsService } from '@/services/master-data/rooms.service'
-import { wardsService } from '@/services/master-data/wards.service'
+import lookupService from '@/services/lookup.service'
 import { roomClassesService } from '@/services/master-data/roomClasses.service'
 
 vi.mock('@/services/master-data/rooms.service', () => ({
@@ -15,9 +15,12 @@ vi.mock('@/services/master-data/rooms.service', () => ({
   },
 }))
 
-vi.mock('@/services/master-data/wards.service', () => ({
-  wardsService: {
+vi.mock('@/services/lookup.service', () => ({
+  default: {
+    getBuildings: vi.fn(),
+    getFloors: vi.fn(),
     getWards: vi.fn(),
+    getRoomClasses: vi.fn(),
   },
 }))
 
@@ -29,6 +32,16 @@ vi.mock('@/services/master-data/roomClasses.service', () => ({
     getRoomClass: vi.fn(),
   },
 }))
+
+const mockBuildings = [
+  { id: 1, name: 'Gedung Utama' },
+  { id: 2, name: 'RUANG BUGENVILLE' },
+]
+
+const mockFloors = [
+  { id: 1, building_id: 1, name: 'Lantai 1', display_name: 'Lantai 1 - Gedung Utama' },
+  { id: 2, building_id: 2, name: 'Lantai 2', display_name: 'Lantai 2 - RUANG BUGENVILLE' },
+]
 
 const mockWards = [
   {
@@ -122,7 +135,11 @@ describe('RoomView.vue and Room Management with Kelas', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     roomsService.getRooms.mockResolvedValue(mockPaginatedRoomsResponse)
-    wardsService.getWards.mockResolvedValue({ data: mockWards })
+    roomsService.getRoom.mockResolvedValue({ data: mockPaginatedRoomsResponse.data[0] })
+    lookupService.getBuildings.mockResolvedValue(mockBuildings)
+    lookupService.getFloors.mockResolvedValue(mockFloors)
+    lookupService.getWards.mockResolvedValue(mockWards)
+    lookupService.getRoomClasses.mockResolvedValue(mockRoomClasses)
     roomClassesService.getRoomClassOptions.mockResolvedValue({ data: mockRoomClasses })
   })
 
@@ -435,5 +452,65 @@ describe('RoomView.vue and Room Management with Kelas', () => {
 
     expect(roomsService.deleteRoom).toHaveBeenCalledWith(1)
     expect(wrapper.text()).toContain('Data kamar berhasil dihapus.')
+  })
+
+  it('loads ward lookup with ids when editing and retries when ward lookup fails', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    lookupService.getWards.mockRejectedValueOnce(new Error('Network error'))
+    lookupService.getWards.mockResolvedValueOnce(mockWards)
+
+    const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0]
+    await editBtn.trigger('click')
+    await flushPromises()
+
+    expect(lookupService.getWards).toHaveBeenCalledWith({ ids: '3' })
+    expect(wrapper.text()).toContain('Gagal memuat data bangsal. Silakan coba kembali.')
+
+    const retryBtn = wrapper.find('button.btn-retry')
+    await retryBtn.trigger('click')
+    await flushPromises()
+
+    const modalWardCalls = lookupService.getWards.mock.calls.filter(
+      ([params]) => params?.ids === '3',
+    )
+    expect(modalWardCalls).toHaveLength(2)
+    expect(wrapper.text()).not.toContain('Gagal memuat data bangsal. Silakan coba kembali.')
+  })
+
+  it('supports cascaded Gedung -> Lantai -> Bangsal and Kelas filters', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.find('select[aria-label="Filter Gedung"]').setValue('1')
+    await flushPromises()
+
+    expect(lookupService.getFloors).toHaveBeenCalledWith({ building_id: 1 })
+    expect(roomsService.getRooms).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        building_id: 1,
+      }),
+    )
+
+    await wrapper.find('select[aria-label="Filter Lantai"]').setValue('1')
+    await flushPromises()
+
+    expect(lookupService.getWards).toHaveBeenCalledWith({ building_id: 1, floor_id: 1 })
+    expect(roomsService.getRooms).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        building_id: 1,
+        floor_id: 1,
+      }),
+    )
+
+    await wrapper.find('select[aria-label="Filter Kelas"]').setValue('2')
+    await flushPromises()
+
+    expect(roomsService.getRooms).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        room_class_id: 2,
+      }),
+    )
   })
 })

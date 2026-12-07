@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import FloorView from '../bed/FloorView.vue'
 import { floorsService } from '@/services/master-data/floors.service'
-import { buildingsService } from '@/services/master-data/buildings.service'
+import lookupService from '@/services/lookup.service'
 
 vi.mock('@/services/master-data/floors.service', () => ({
   floorsService: {
@@ -14,8 +14,8 @@ vi.mock('@/services/master-data/floors.service', () => ({
   },
 }))
 
-vi.mock('@/services/master-data/buildings.service', () => ({
-  buildingsService: {
+vi.mock('@/services/lookup.service', () => ({
+  default: {
     getBuildings: vi.fn(),
   },
 }))
@@ -54,7 +54,14 @@ describe('FloorView.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     floorsService.getFloors.mockResolvedValue(mockPaginatedResponse)
-    buildingsService.getBuildings.mockResolvedValue({ data: mockBuildings })
+    floorsService.getFloor.mockImplementation((id) =>
+      Promise.resolve({
+        data:
+          mockPaginatedResponse.data.find((item) => item.id === id) ||
+          mockPaginatedResponse.data[0],
+      }),
+    )
+    lookupService.getBuildings.mockResolvedValue(mockBuildings)
   })
 
   const mountView = () =>
@@ -268,7 +275,7 @@ describe('FloorView.vue', () => {
   })
 
   it('displays warning when buildings list is empty in modal', async () => {
-    buildingsService.getBuildings.mockResolvedValue({ data: [] })
+    lookupService.getBuildings.mockResolvedValue([])
 
     const wrapper = mountView()
     await flushPromises()
@@ -311,5 +318,84 @@ describe('FloorView.vue', () => {
 
     expect(wrapper.text()).toContain('Nama lantai sudah digunakan pada gedung yang dipilih.')
     expect(wrapper.text()).not.toContain('Data lantai berhasil ditambahkan.')
+  })
+
+  it('loads building lookup with ids when editing and retries when lookup fails', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    lookupService.getBuildings.mockRejectedValueOnce(new Error('Network error'))
+    lookupService.getBuildings.mockResolvedValueOnce([{ id: 1, name: 'Gedung Utama' }])
+
+    const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0]
+    await editBtn.trigger('click')
+    await flushPromises()
+
+    expect(lookupService.getBuildings).toHaveBeenCalledWith({ ids: '1' })
+    expect(wrapper.text()).toContain('Gagal memuat data gedung. Silakan coba kembali.')
+
+    const retryBtn = wrapper.find('button.btn-retry')
+    await retryBtn.trigger('click')
+    await flushPromises()
+
+    expect(lookupService.getBuildings).toHaveBeenCalledTimes(3)
+    expect(wrapper.text()).not.toContain('Gagal memuat data gedung. Silakan coba kembali.')
+  })
+
+  it('filters floors by building_id and ignores stale list responses', async () => {
+    let resolveInitial
+    let resolveFiltered
+    floorsService.getFloors
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveInitial = resolve }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFiltered = resolve }))
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const buildingFilter = wrapper.find('select#filter-floor-building')
+    expect(buildingFilter.exists()).toBe(true)
+    await buildingFilter.setValue('2')
+
+    expect(floorsService.getFloors).toHaveBeenLastCalledWith(
+      expect.objectContaining({ building_id: 2, page: 1 }),
+    )
+
+    resolveFiltered({
+      data: [
+        {
+          id: 9,
+          building_id: 2,
+          building: { id: 2, name: 'Gedung Paviliun' },
+          name: 'Lantai 1',
+        },
+      ],
+      meta: { current_page: 1, last_page: 1, per_page: 10, total: 1 },
+    })
+    await flushPromises()
+
+    resolveInitial(mockPaginatedResponse)
+    await flushPromises()
+
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].text()).toContain('Gedung Paviliun')
+    expect(rows[0].text()).toContain('Lantai 1')
+  })
+
+  it('displays detail error and locks submit when fetching floor detail fails', async () => {
+    floorsService.getFloor.mockRejectedValueOnce({
+      response: { data: { message: 'Detail lantai tidak ditemukan.' } },
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0]
+    await editBtn.trigger('click')
+    await flushPromises()
+
+    const formModal = wrapper.findComponent({ name: 'FloorFormModal' })
+    expect(formModal.text()).toContain('Detail lantai tidak ditemukan.')
+    expect(formModal.find('button[type="submit"]').attributes('disabled')).toBeDefined()
   })
 })

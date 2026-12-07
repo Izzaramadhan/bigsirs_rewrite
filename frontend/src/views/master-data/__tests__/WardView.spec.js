@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import WardView from '../bed/WardView.vue'
 import { wardsService } from '@/services/master-data/wards.service'
-import { floorsService } from '@/services/master-data/floors.service'
+import lookupService from '@/services/lookup.service'
 
 vi.mock('@/services/master-data/wards.service', () => ({
   wardsService: {
@@ -14,11 +14,17 @@ vi.mock('@/services/master-data/wards.service', () => ({
   },
 }))
 
-vi.mock('@/services/master-data/floors.service', () => ({
-  floorsService: {
+vi.mock('@/services/lookup.service', () => ({
+  default: {
+    getBuildings: vi.fn(),
     getFloors: vi.fn(),
   },
 }))
+
+const mockBuildings = [
+  { id: 1, name: 'Gedung Utama' },
+  { id: 2, name: 'RUANG ARJUNA' },
+]
 
 const mockFloors = [
   {
@@ -76,7 +82,15 @@ describe('WardView.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     wardsService.getWards.mockResolvedValue(mockPaginatedResponse)
-    floorsService.getFloors.mockResolvedValue({ data: mockFloors })
+    wardsService.getWard.mockImplementation((id) =>
+      Promise.resolve({
+        data:
+          mockPaginatedResponse.data.find((item) => item.id === id) ||
+          mockPaginatedResponse.data[0],
+      }),
+    )
+    lookupService.getBuildings.mockResolvedValue(mockBuildings)
+    lookupService.getFloors.mockResolvedValue(mockFloors)
   })
 
   const mountView = () =>
@@ -304,7 +318,7 @@ describe('WardView.vue', () => {
   })
 
   it('displays warning when floors list is empty in modal and disables saving', async () => {
-    floorsService.getFloors.mockResolvedValue({ data: [] })
+    lookupService.getFloors.mockResolvedValue([])
 
     const wrapper = mountView()
     await flushPromises()
@@ -352,5 +366,75 @@ describe('WardView.vue', () => {
 
     expect(wrapper.text()).toContain('Nama bangsal sudah digunakan pada lantai yang dipilih.')
     expect(wrapper.text()).not.toContain('Data bangsal berhasil ditambahkan.')
+  })
+
+  it('loads floor lookup with ids when editing and retries when floor lookup fails', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    lookupService.getFloors.mockRejectedValueOnce(new Error('Network error'))
+    lookupService.getFloors.mockResolvedValueOnce(mockFloors)
+
+    const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0]
+    await editBtn.trigger('click')
+    await flushPromises()
+
+    expect(lookupService.getFloors).toHaveBeenCalledWith({ ids: '4' })
+    expect(wrapper.text()).toContain('Gagal memuat data lantai. Silakan coba kembali.')
+
+    const retryBtn = wrapper.find('button.btn-retry')
+    await retryBtn.trigger('click')
+    await flushPromises()
+
+    expect(lookupService.getFloors).toHaveBeenCalledTimes(3)
+    expect(wrapper.text()).not.toContain('Gagal memuat data lantai. Silakan coba kembali.')
+  })
+
+  it('cascades building -> floor filter, resets child floor filter, and ignores stale responses', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    let resolveSlowBuildingFloors
+    lookupService.getFloors.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSlowBuildingFloors = resolve }),
+    )
+
+    const buildingFilter = wrapper.find('select#filter-ward-building')
+    await buildingFilter.setValue('2')
+    await flushPromises()
+
+    expect(wardsService.getWards).toHaveBeenLastCalledWith(
+      expect.objectContaining({ building_id: 2, page: 1 }),
+    )
+
+    // Switch quickly to building 1 before building 2 floors resolve
+    lookupService.getFloors.mockResolvedValueOnce([mockFloors[0]])
+    await buildingFilter.setValue('1')
+    await flushPromises()
+
+    // Stale response for building 2 arrives later and must be ignored
+    resolveSlowBuildingFloors([mockFloors[1]])
+    await flushPromises()
+
+    const floorFilterOptions = wrapper.find('select#filter-ward-floor').findAll('option')
+    expect(floorFilterOptions).toHaveLength(2)
+    expect(floorFilterOptions[1].text()).toBe('Lantai 1')
+  })
+
+  it('displays detail error and locks submit when fetching ward detail fails', async () => {
+    wardsService.getWard.mockRejectedValueOnce({
+      response: { data: { message: 'Detail bangsal tidak ditemukan.' } },
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0]
+    await editBtn.trigger('click')
+    await flushPromises()
+
+    const formModal = wrapper.findComponent({ name: 'WardFormModal' })
+    expect(formModal.text()).toContain('Detail bangsal tidak ditemukan.')
+    expect(formModal.find('button[type="submit"]').attributes('disabled')).toBeDefined()
   })
 })

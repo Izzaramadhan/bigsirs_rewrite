@@ -11,16 +11,26 @@ defineProps({
     type: Object,
     required: true,
   },
+  sort: {
+    type: Object,
+    default: () => ({ column: 'name', direction: 'asc' }),
+  },
   loading: {
     type: Boolean,
     default: false,
   },
 })
 
-const emit = defineEmits(['edit', 'delete'])
+const emit = defineEmits(['edit', 'delete', 'sort'])
 
 const getRowNumber = (index, pagination) => {
-  return (pagination.current_page - 1) * pagination.per_page + index + 1
+  const currentPage = pagination?.current_page || 1
+  const perPage = pagination?.per_page || 10
+  return (currentPage - 1) * perPage + index + 1
+}
+
+const handleSort = (column) => {
+  emit('sort', column)
 }
 
 const getFloorDisplayName = (item) => {
@@ -45,7 +55,57 @@ const getFloorDisplayName = (item) => {
           <tr>
             <th class="col-no text-center">No</th>
             <th class="col-floor">Nama Lantai</th>
-            <th class="col-name">Nama Bangsal</th>
+            <th class="sortable col-name" @click="handleSort('name')">
+              <div class="th-content">
+                <span>Nama Bangsal</span>
+                <span v-if="sort && sort.column === 'name'" class="sort-icon-box">
+                  <svg
+                    v-if="sort.direction === 'asc'"
+                    class="sort-icon"
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <polyline points="18 15 12 9 6 15"></polyline>
+                  </svg>
+                  <svg
+                    v-else
+                    class="sort-icon"
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                  </svg>
+                </span>
+                <span v-else class="sort-icon-box neutral">
+                  <svg
+                    class="sort-icon neutral"
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <polyline points="7 15 12 20 17 15"></polyline>
+                    <polyline points="7 9 12 4 17 9"></polyline>
+                  </svg>
+                </span>
+              </div>
+            </th>
             <th class="col-actions text-center">Aksi</th>
           </tr>
         </thead>
@@ -151,5 +211,31 @@ const getFloorDisplayName = (item) => {
 
 .col-actions {
   width: 120px;
+}
+
+.sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.sortable:hover {
+  color: var(--color-text-navy);
+}
+
+.th-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.sort-icon-box {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-primary);
+}
+
+.sort-icon-box.neutral {
+  color: var(--color-text-secondary);
+  opacity: 0.45;
 }
 </style>

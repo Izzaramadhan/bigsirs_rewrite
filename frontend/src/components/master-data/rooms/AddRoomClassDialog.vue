@@ -52,8 +52,8 @@ const handleConfirm = () => {
     return
   }
 
-  if (normalized.length > 255) {
-    inputError.value = 'Nama kelas maksimal 255 karakter.'
+  if (normalized.length > 50) {
+    inputError.value = 'Nama kelas maksimal 50 karakter.'
     return
   }
 
@@ -99,7 +99,7 @@ const handleConfirm = () => {
               class="form-control"
               :class="{ 'is-invalid': inputError || errorMessage }"
               placeholder="Masukkan nama kelas"
-              maxlength="255"
+              maxlength="50"
               autocomplete="off"
               :disabled="isSubmitting"
               @input="handleInput"

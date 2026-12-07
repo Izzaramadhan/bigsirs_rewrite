@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { useBuildings } from '@/composables/useBuildings'
+import { buildingsService } from '@/services/master-data/buildings.service'
 import BuildingTable from '@/components/master-data/buildings/BuildingTable.vue'
 import BuildingFilters from '@/components/master-data/buildings/BuildingFilters.vue'
 import BuildingFormModal from '@/components/master-data/buildings/BuildingFormModal.vue'
@@ -15,6 +16,7 @@ const {
   items,
   pagination,
   filters,
+  sort,
   loading,
   submitting,
   error,
@@ -23,6 +25,7 @@ const {
   updateBuilding,
   deleteBuilding,
   setPage,
+  setSort,
 } = useBuildings()
 
 const formModalOpen = ref(false)
@@ -30,6 +33,9 @@ const deleteDialogOpen = ref(false)
 const selectedBuilding = ref(null)
 const buildingToDelete = ref(null)
 const formErrors = ref({})
+const isLoadingDetail = ref(false)
+const detailError = ref(null)
+let latestEditRequest = 0
 
 const toast = ref({
   show: false,
@@ -47,19 +53,46 @@ const closeToast = () => {
 }
 
 const openAddModal = () => {
+  latestEditRequest += 1
   selectedBuilding.value = null
   formErrors.value = {}
+  isLoadingDetail.value = false
+  detailError.value = null
   formModalOpen.value = true
 }
 
-const openEditModal = (item) => {
-  selectedBuilding.value = item
+const openEditModal = async (item) => {
+  const requestId = ++latestEditRequest
+  selectedBuilding.value = { ...item }
   formErrors.value = {}
+  detailError.value = null
+  isLoadingDetail.value = true
   formModalOpen.value = true
+
+  try {
+    const response = await buildingsService.getBuilding(item.id)
+    if (requestId !== latestEditRequest || !formModalOpen.value) return
+    const detail = response?.data ?? response
+    if (detail && detail.id !== undefined) {
+      selectedBuilding.value = detail
+    }
+  } catch (err) {
+    if (requestId !== latestEditRequest || !formModalOpen.value) return
+    detailError.value =
+      err.response?.data?.message || 'Gagal memuat detail gedung. Silakan tutup dan coba lagi.'
+  } finally {
+    if (requestId === latestEditRequest) {
+      isLoadingDetail.value = false
+    }
+  }
 }
 
 const closeFormModal = () => {
+  if (submitting.value) return
+  latestEditRequest += 1
   formModalOpen.value = false
+  isLoadingDetail.value = false
+  detailError.value = null
   selectedBuilding.value = null
   formErrors.value = {}
 }
@@ -70,12 +103,19 @@ const openDeleteDialog = (item) => {
 }
 
 const closeDeleteDialog = () => {
+  if (submitting.value) return
   deleteDialogOpen.value = false
   buildingToDelete.value = null
 }
 
 const handleFilter = ({ key, value }) => {
   filters[key] = value
+  pagination.current_page = 1
+  fetchBuildings()
+}
+
+const resetFilters = () => {
+  filters.search = ''
   pagination.current_page = 1
   fetchBuildings()
 }
@@ -212,8 +252,11 @@ onMounted(() => {
 
       <template v-else>
         <MasterDataEmptyState v-if="!loading && items.length === 0" :is-search="!!filters.search">
-          <template #action v-if="!filters.search">
-            <button class="btn-primary" @click="openAddModal">Tambah Gedung</button>
+          <template #action>
+            <button v-if="filters.search" type="button" class="btn-outline" @click="resetFilters">
+              Reset Pencarian
+            </button>
+            <button v-else type="button" class="btn-primary" @click="openAddModal">Tambah Gedung</button>
           </template>
         </MasterDataEmptyState>
 
@@ -221,9 +264,11 @@ onMounted(() => {
           <BuildingTable
             :items="items"
             :pagination="pagination"
+            :sort="sort"
             :loading="loading"
             @edit="openEditModal"
             @delete="openDeleteDialog"
+            @sort="setSort"
           />
 
           <MasterDataPagination
@@ -241,6 +286,8 @@ onMounted(() => {
       :is-open="formModalOpen"
       :building="selectedBuilding"
       :is-submitting="submitting"
+      :is-loading-detail="isLoadingDetail"
+      :detail-error="detailError"
       :errors="formErrors"
       @close="closeFormModal"
       @submit="handleFormSubmit"
