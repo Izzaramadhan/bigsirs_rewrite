@@ -17,7 +17,7 @@ class Icd9CmService {
   }
 
   async update(id, data) {
-    const response = await axios.put(`/master-data/icd9-cms/${id}`, data)
+    const response = await axios.patch(`/master-data/icd9-cms/${id}`, data)
     return response.data
   }
 

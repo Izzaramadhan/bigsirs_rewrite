@@ -17,7 +17,7 @@ class Icd10Service {
   }
 
   async updateIcd10Code(id, data) {
-    const response = await axios.put(`/master-data/icd10/${id}`, data)
+    const response = await axios.patch(`/master-data/icd10/${id}`, data)
     return response.data
   }
 

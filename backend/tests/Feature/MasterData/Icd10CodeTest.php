@@ -457,3 +457,40 @@ it('membaca baris legacy dengan deleted_at timestamp non-nol selama status aktif
         ->assertOk()
         ->assertJsonPath('data.is_active', true);
 });
+
+it('mengizinkan edit data ICD-10 dengan tarif legacy melebihi batas presisi FLOAT selama nominal tarif tersebut tidak diubah', function () {
+    Auth::signIn($this->staff, menus: [Icd10Code::MENU_LINK]);
+
+    $legacyId = DB::table('ref_diagnosa')->insertGetId([
+        'code' => 'Z99.1',
+        'code_root' => 'Z99',
+        'nama' => 'Diagnosa Tarif Legacy',
+        'tarif_kelas1' => 17000000,
+        'tarif_kelas2' => 1500001,
+        'status' => ActiveFlag::Active->value,
+    ]);
+
+    // PATCH hanya mengubah nama tetap sukses dan mempertahankan tarif legacy
+    $this->patchJson(route('v1.master-data.icd10.update', $legacyId), [
+        'name' => 'Diagnosa Tarif Legacy Revisi',
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.name', 'Diagnosa Tarif Legacy Revisi');
+
+    // PUT dengan seluruh payload lama yang tarifnya tidak diubah tetap sukses 200
+    $this->putJson(route('v1.master-data.icd10.update', $legacyId), [
+        'code' => 'Z99.1',
+        'name' => 'Diagnosa Tarif Legacy PUT',
+        'class_1_tariff' => 17000000,
+        'class_2_tariff' => 1500001,
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.name', 'Diagnosa Tarif Legacy PUT');
+
+    expect((float) DB::table('ref_diagnosa')->where('id', $legacyId)->value('tarif_kelas1'))->toBe(17000000.0);
+
+    // Mengubah tarif ke nilai baru di luar batas tetap ditolak 422
+    $this->patchJson(route('v1.master-data.icd10.update', $legacyId), [
+        'class_1_tariff' => 16777217,
+    ])->assertUnprocessable()->assertJsonValidationErrors(['class_1_tariff']);
+});

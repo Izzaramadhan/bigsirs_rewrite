@@ -399,3 +399,39 @@ it('mendukung daftar paginasi, pencarian, filter, query konstan, dan lookup bert
     $selectedIds = collect($lookupWithSelected->json('data'))->pluck('id')->all();
     expect($selectedIds)->toContain($inactive->id);
 });
+
+it('mengizinkan edit data ICD-9-CM dengan tarif legacy melebihi batas presisi FLOAT selama nominal tarif tersebut tidak diubah', function () {
+    Auth::signIn($this->staff, menus: [Icd9Cm::MENU_LINK]);
+
+    $legacyId = Editor::actAs($this->staff->id, fn (): int => Icd9Cm::create([
+        'kode' => '99.91',
+        'nama' => 'Prosedur Tarif Legacy',
+        'tarif_kelas1' => 17000000,
+        'tarif_kelas2' => 1500001,
+        'status' => 1,
+    ])->id);
+
+    // PATCH hanya mengubah nama tetap sukses dan mempertahankan tarif legacy
+    $this->patchJson(route('v1.master-data.icd9-cms.update', $legacyId), [
+        'name' => 'Prosedur Tarif Legacy Revisi',
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.name', 'Prosedur Tarif Legacy Revisi');
+
+    // PUT dengan seluruh payload lama yang tarifnya tidak diubah tetap sukses 200
+    $this->putJson(route('v1.master-data.icd9-cms.update', $legacyId), [
+        'code' => '99.91',
+        'name' => 'Prosedur Tarif Legacy PUT',
+        'class_1_tariff' => 17000000,
+        'class_2_tariff' => 1500001,
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.name', 'Prosedur Tarif Legacy PUT');
+
+    expect((float) DB::table('ref_icd_9')->where('id', $legacyId)->value('tarif_kelas1'))->toBe(17000000.0);
+
+    // Mengubah tarif ke nilai baru di luar batas tetap ditolak 422
+    $this->patchJson(route('v1.master-data.icd9-cms.update', $legacyId), [
+        'class_1_tariff' => 16777217,
+    ])->assertUnprocessable()->assertJsonValidationErrors(['class_1_tariff']);
+});

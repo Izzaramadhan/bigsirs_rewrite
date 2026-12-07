@@ -40,7 +40,27 @@ const form = reactive({
 const loadingDetail = ref(false);
 const detailError = ref('');
 const clientErrors = ref({});
+const initialForm = ref(null);
 let detailFetchId = 0;
+
+const parseTariff = (val) => {
+  if (val === '' || val === null || val === undefined) return null;
+  const num = typeof val === 'string' ? Number(val.replace(/[^0-9.-]/g, '')) : Number(val);
+  return Number.isNaN(num) ? null : num;
+};
+
+const buildNormalizedPayload = () => ({
+  code: form.code.trim().toUpperCase(),
+  name: form.name.trim(),
+  english_name: form.english_name.trim() || null,
+  description: form.description.trim() || null,
+  inacbg_code: form.inacbg_code.trim() || null,
+  inacbg_name: form.inacbg_name.trim() || null,
+  class_1_tariff: parseTariff(form.class_1_tariff),
+  class_2_tariff: parseTariff(form.class_2_tariff),
+  class_3_tariff: parseTariff(form.class_3_tariff),
+  is_medical_history: Boolean(form.is_medical_history)
+});
 
 const mergedErrors = computed(() => ({
   ...props.errors,
@@ -66,6 +86,7 @@ const populateForm = (data) => {
   form.class_2_tariff = data?.class_2_tariff ?? '';
   form.class_3_tariff = data?.class_3_tariff ?? '';
   form.is_medical_history = Boolean(data?.is_medical_history);
+  initialForm.value = buildNormalizedPayload();
 };
 
 const resetForm = () => {
@@ -79,6 +100,7 @@ const resetForm = () => {
   form.class_2_tariff = '';
   form.class_3_tariff = '';
   form.is_medical_history = false;
+  initialForm.value = null;
   clientErrors.value = {};
   detailError.value = '';
   loadingDetail.value = false;
@@ -119,53 +141,41 @@ watch(() => props.isOpen, async (isOpen) => {
   }
 }, { immediate: true });
 
-const parseTariff = (val) => {
-  if (val === '' || val === null || val === undefined) return null;
-  const num = typeof val === 'string' ? Number(val.replace(/[^0-9.-]/g, '')) : Number(val);
-  return Number.isNaN(num) ? null : num;
-};
-
 const handleSubmit = () => {
   if (loadingDetail.value) return;
 
+  const isEditing = Boolean(props.code);
   const nextErrors = {};
-  const trimmedCode = form.code.trim().toUpperCase();
-  const trimmedName = form.name.trim();
-  const trimmedEnglishName = form.english_name.trim();
-  const trimmedDescription = form.description.trim();
-  const trimmedInacbgCode = form.inacbg_code.trim();
+  const fullPayload = buildNormalizedPayload();
 
-  if (!trimmedCode) {
+  if (!fullPayload.code) {
     nextErrors.code = 'Kode ICD-10 wajib diisi.';
-  } else if (trimmedCode.length > 11) {
+  } else if (fullPayload.code.length > 11) {
     nextErrors.code = 'Kode ICD-10 maksimal 11 karakter.';
   }
 
-  if (!trimmedName) {
+  if (!fullPayload.name) {
     nextErrors.name = 'Nama diagnosa wajib diisi.';
-  } else if (trimmedName.length > 50) {
+  } else if (fullPayload.name.length > 50) {
     nextErrors.name = 'Nama diagnosa maksimal 50 karakter.';
   }
 
-  if (trimmedEnglishName.length > 50) {
+  if ((fullPayload.english_name || '').length > 50) {
     nextErrors.english_name = 'Nama Inggris maksimal 50 karakter.';
   }
 
-  if (trimmedDescription.length > 100) {
+  if ((fullPayload.description || '').length > 100) {
     nextErrors.description = 'Deskripsi maksimal 100 karakter.';
   }
 
-  if (trimmedInacbgCode.length > 100) {
+  if ((fullPayload.inacbg_code || '').length > 100) {
     nextErrors.inacbg_code = 'Kode INACBG maksimal 100 karakter.';
   }
 
-  const class1Tariff = parseTariff(form.class_1_tariff);
-  const class2Tariff = parseTariff(form.class_2_tariff);
-  const class3Tariff = parseTariff(form.class_3_tariff);
-
-  const validateTariff = (value, label) => {
+  const validateTariff = (value, label, isUnchanged) => {
     if (value === null) return null;
     if (value < 0) return `${label} tidak boleh bernilai negatif.`;
+    if (isEditing && isUnchanged) return null;
     if (value > 16777200) return `${label} maksimal Rp16.777.200 sesuai batas kolom FLOAT SIMRS.`;
     if (Number(value.toPrecision(6)) !== value) {
       return `${label} maksimal 6 digit signifikan agar tersimpan presisi di kolom FLOAT SIMRS.`;
@@ -173,30 +183,40 @@ const handleSubmit = () => {
     return null;
   };
 
-  const c1Err = validateTariff(class1Tariff, 'Tarif Kelas 1');
+  const c1Err = validateTariff(
+    fullPayload.class_1_tariff,
+    'Tarif Kelas 1',
+    initialForm.value !== null && fullPayload.class_1_tariff === initialForm.value.class_1_tariff
+  );
   if (c1Err) nextErrors.class_1_tariff = c1Err;
-  const c2Err = validateTariff(class2Tariff, 'Tarif Kelas 2');
+  const c2Err = validateTariff(
+    fullPayload.class_2_tariff,
+    'Tarif Kelas 2',
+    initialForm.value !== null && fullPayload.class_2_tariff === initialForm.value.class_2_tariff
+  );
   if (c2Err) nextErrors.class_2_tariff = c2Err;
-  const c3Err = validateTariff(class3Tariff, 'Tarif Kelas 3');
+  const c3Err = validateTariff(
+    fullPayload.class_3_tariff,
+    'Tarif Kelas 3',
+    initialForm.value !== null && fullPayload.class_3_tariff === initialForm.value.class_3_tariff
+  );
   if (c3Err) nextErrors.class_3_tariff = c3Err;
 
   clientErrors.value = nextErrors;
   if (Object.keys(nextErrors).length > 0) return;
 
-  const payload = {
-    code: trimmedCode,
-    name: trimmedName,
-    english_name: trimmedEnglishName || null,
-    description: trimmedDescription || null,
-    inacbg_code: trimmedInacbgCode || null,
-    inacbg_name: form.inacbg_name.trim() || null,
-    class_1_tariff: class1Tariff,
-    class_2_tariff: class2Tariff,
-    class_3_tariff: class3Tariff,
-    is_medical_history: Boolean(form.is_medical_history)
-  };
+  if (isEditing && initialForm.value) {
+    const changedPayload = {};
+    for (const [key, value] of Object.entries(fullPayload)) {
+      if (value !== initialForm.value[key]) {
+        changedPayload[key] = value;
+      }
+    }
+    emit('submit', changedPayload);
+    return;
+  }
 
-  emit('submit', payload);
+  emit('submit', fullPayload);
 };
 
 const fieldError = (field) => {

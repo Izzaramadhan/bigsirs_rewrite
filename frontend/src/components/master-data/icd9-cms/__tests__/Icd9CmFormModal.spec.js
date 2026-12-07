@@ -214,4 +214,44 @@ describe('Icd9CmFormModal.vue', () => {
     expect(wrapper.find('#code').element.value).toBe('87.49');
     expect(wrapper.find('#name').element.value).toBe('Other chest x-ray');
   });
+
+  it('allows editing name on a record with legacy over-precision tariff and only emits changed fields', async () => {
+    icd9cmService.getDetail.mockResolvedValue({
+      data: {
+        id: 88,
+        code: '99.99',
+        name: 'Prosedur Legacy',
+        inacbg_code: null,
+        inacbg_name: null,
+        class_1_tariff: 17000000,
+        class_2_tariff: 1500001,
+        class_3_tariff: null
+      }
+    });
+
+    const wrapper = mountModal({
+      item: {
+        id: 88,
+        code: '99.99',
+        name: 'Prosedur Legacy'
+      }
+    });
+
+    await flushPromises();
+
+    await wrapper.find('#name').setValue('Prosedur Legacy Revisi');
+    await wrapper.find('form').trigger('submit.prevent');
+
+    expect(wrapper.emitted('submit')).toBeTruthy();
+    expect(wrapper.emitted('submit')[0][0]).toEqual({
+      name: 'Prosedur Legacy Revisi'
+    });
+
+    // Modifying tariff to an out-of-range value still triggers client validation
+    await wrapper.find('#class_1_tariff').setValue('16777217');
+    await wrapper.find('form').trigger('submit.prevent');
+
+    expect(wrapper.emitted('submit')).toHaveLength(1);
+    expect(wrapper.text()).toContain('Tarif Kelas 1 maksimal Rp16.777.200');
+  });
 });

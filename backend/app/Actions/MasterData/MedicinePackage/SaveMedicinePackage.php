@@ -124,7 +124,7 @@ final class SaveMedicinePackage
                 $target->update([
                     'id_ref_obat' => $item['medicine_id'],
                     'jumlah' => $item['quantity'],
-                    'sub_total' => $item['subtotal'],
+                    'sub_total' => $this->resolveUpdatedSubtotal($target, $item),
                 ]);
                 $keptIds[] = $target->id;
 
@@ -164,5 +164,30 @@ final class SaveMedicinePackage
                 $pivot->delete();
             }
         }
+    }
+
+    /**
+     * Pertahankan sub_total lama ketika kuantitas dan harga satuan tampilan
+     * (pembulatan unit_price dari sub_total / jumlah) tidak diubah saat edit nama/header.
+     *
+     * @param  array{id: int|null, medicine_id: int, quantity: int, unit_price: float|int, subtotal: int}  $item
+     */
+    private function resolveUpdatedSubtotal(MedicinePackageItem $target, array $item): int
+    {
+        if (
+            (int) $target->id_ref_obat === $item['medicine_id']
+            && $target->jumlah !== null
+            && (int) $target->jumlah === $item['quantity']
+            && $target->sub_total !== null
+            && $item['quantity'] > 0
+        ) {
+            $displayedUnitPrice = (int) round((float) $target->sub_total / $item['quantity']);
+
+            if ((float) $item['unit_price'] === (float) $displayedUnitPrice) {
+                return (int) $target->sub_total;
+            }
+        }
+
+        return $item['subtotal'];
     }
 }

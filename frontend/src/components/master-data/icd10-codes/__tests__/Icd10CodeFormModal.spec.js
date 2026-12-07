@@ -231,4 +231,47 @@ describe('Icd10CodeFormModal.vue', () => {
     expect(wrapper.find('#code').element.value).toBe('I10');
     expect(wrapper.find('#name').element.value).toBe('Hipertensi esensial');
   });
+
+  it('allows editing name on a record with legacy over-precision tariff and only emits changed fields', async () => {
+    icd10Service.getIcd10Code.mockResolvedValue({
+      data: {
+        id: 77,
+        code: 'Z99.1',
+        name: 'Diagnosa Legacy',
+        english_name: null,
+        description: null,
+        inacbg_code: null,
+        inacbg_name: null,
+        class_1_tariff: 17000000,
+        class_2_tariff: 1500001,
+        class_3_tariff: null,
+        is_medical_history: false
+      }
+    });
+
+    const wrapper = mountModal({
+      code: {
+        id: 77,
+        code: 'Z99.1',
+        name: 'Diagnosa Legacy'
+      }
+    });
+
+    await flushPromises();
+
+    await wrapper.find('#name').setValue('Diagnosa Legacy Revisi');
+    await wrapper.find('form').trigger('submit.prevent');
+
+    expect(wrapper.emitted('submit')).toBeTruthy();
+    expect(wrapper.emitted('submit')[0][0]).toEqual({
+      name: 'Diagnosa Legacy Revisi'
+    });
+
+    // Modifying tariff to an out-of-range value still triggers client validation
+    await wrapper.find('#class_1_tariff').setValue('16777217');
+    await wrapper.find('form').trigger('submit.prevent');
+
+    expect(wrapper.emitted('submit')).toHaveLength(1);
+    expect(wrapper.text()).toContain('Tarif Kelas 1 maksimal Rp16.777.200');
+  });
 });

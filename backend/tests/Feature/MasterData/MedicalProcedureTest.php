@@ -601,3 +601,60 @@ it('mengisi harga_jaspel trigger billing dari rincian aktif jenis tarif berlaku 
     ]);
     expect((int) DB::table('trx_billing_detail')->where('id', $secondDetailId)->value('harga_jaspel'))->toBe(90000);
 });
+
+it('tetap menyimpan seluruh komponen tarif dan menyinkronkan harga utama ketika mengganti komponen lama sambil menambahkan komponen sebelumnya kembali', function () {
+    Auth::signIn($this->staff, menus: [MedicalProcedure::MENU_LINK]);
+
+    $created = $this->postJson(route('v1.master-data.procedures.store'), [
+        'code' => 'SWAP-01',
+        'name' => 'Tindakan Tukar Komponen',
+        'procedure_category_id' => $this->fixtures['catKon']->id,
+        'tariffs' => [[
+            'tariff_type_id' => $this->fixtures['ttUmum']->id,
+            'components' => [
+                ['tariff_component_id' => $this->fixtures['jmd']->id, 'amount' => 10000],
+            ],
+        ]],
+    ])->assertCreated();
+
+    $procedureId = $created->json('data.id');
+    $pivotAId = $created->json('data.tariffs.0.components.0.id');
+    expect($pivotAId)->not->toBeNull();
+
+    $updated = $this->putJson(route('v1.master-data.procedures.update', $procedureId), [
+        'code' => 'SWAP-01',
+        'name' => 'Tindakan Tukar Komponen',
+        'procedure_category_id' => $this->fixtures['catKon']->id,
+        'tariffs' => [[
+            'tariff_type_id' => $this->fixtures['ttUmum']->id,
+            'components' => [
+                ['id' => $pivotAId, 'tariff_component_id' => $this->fixtures['srp']->id, 'amount' => 20000],
+                ['tariff_component_id' => $this->fixtures['jmd']->id, 'amount' => 10000],
+            ],
+        ]],
+    ])->assertOk();
+
+    $tariff = $updated->json('data.tariffs.0');
+    expect($updated->json('data.price'))->toBe(30000)
+        ->and($tariff['total_amount'])->toBe(30000)
+        ->and($tariff['components'])->toHaveCount(2);
+
+    $savedAmounts = collect($tariff['components'])
+        ->mapWithKeys(fn (array $c): array => [$c['tariff_component_id'] => $c['amount']])
+        ->all();
+
+    expect($savedAmounts)->toBe([
+        $this->fixtures['srp']->id => 20000,
+        $this->fixtures['jmd']->id => 10000,
+    ]);
+
+    $pivotSum = (int) MedicalProcedureTariffComponent::query()
+        ->where('id_tarif_tindakan', $procedureId)
+        ->sum('harga');
+    $procedureHarga = (int) DB::table('ref_tarif_tindakan')
+        ->where('id', $procedureId)
+        ->value('harga');
+
+    expect($pivotSum)->toBe(30000)
+        ->and($procedureHarga)->toBe($pivotSum);
+});

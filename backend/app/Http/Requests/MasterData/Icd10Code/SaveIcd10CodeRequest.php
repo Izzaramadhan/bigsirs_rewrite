@@ -3,6 +3,7 @@
 namespace App\Http\Requests\MasterData\Icd10Code;
 
 use App\Enums\ActiveFlag;
+use App\Models\MasterData\Icd10Code;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -71,10 +72,10 @@ final class SaveIcd10CodeRequest extends FormRequest
             'description' => ['bail', 'sometimes', 'nullable', 'string', 'max:100', self::latin1()],
             'inacbg_code' => ['bail', 'sometimes', 'nullable', 'string', 'max:100', self::latin1()],
             'inacbg_name' => ['bail', 'sometimes', 'nullable', 'string', 'max:65535', self::latin1()],
-            'class_1_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', 'max:'.self::MAX_FLOAT_AMOUNT, self::floatPrecision()],
-            'class_2_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', 'max:'.self::MAX_FLOAT_AMOUNT, self::floatPrecision()],
-            'class_3_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', 'max:'.self::MAX_FLOAT_AMOUNT, self::floatPrecision()],
-            'outpatient_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', 'max:'.self::MAX_FLOAT_AMOUNT, self::floatPrecision()],
+            'class_1_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', $this->floatPrecision('tarif_kelas1', 'Tarif Kelas 1')],
+            'class_2_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', $this->floatPrecision('tarif_kelas2', 'Tarif Kelas 2')],
+            'class_3_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', $this->floatPrecision('tarif_kelas3', 'Tarif Kelas 3')],
+            'outpatient_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', $this->floatPrecision('tarif_rawat_jalan', 'Tarif rawat jalan')],
             'is_medical_history' => ['sometimes', 'boolean'],
             'is_active' => ['sometimes', 'boolean'],
         ];
@@ -180,14 +181,37 @@ final class SaveIcd10CodeRequest extends FormRequest
         };
     }
 
-    public static function floatPrecision(): Closure
+    public function floatPrecision(string $column, string $label): Closure
     {
-        return static function (string $attribute, mixed $value, Closure $fail): void {
+        $existing = $this->route('icd10');
+
+        return static function (string $attribute, mixed $value, Closure $fail) use ($existing, $column, $label): void {
             if ($value === null || ! is_numeric($value)) {
                 return;
             }
 
             $numeric = (float) $value;
+
+            if ($existing instanceof Icd10Code) {
+                $stored = match ($column) {
+                    'tarif_kelas1' => $existing->tarif_kelas1,
+                    'tarif_kelas2' => $existing->tarif_kelas2,
+                    'tarif_kelas3' => $existing->tarif_kelas3,
+                    'tarif_rawat_jalan' => $existing->tarif_rawat_jalan,
+                    default => null,
+                };
+
+                if ($stored !== null && abs($numeric - (float) $stored) <= max(1e-6, abs((float) $stored) * 1e-6)) {
+                    return;
+                }
+            }
+
+            if ($numeric > self::MAX_FLOAT_AMOUNT) {
+                $fail("{$label} maksimal Rp16.777.200 sesuai batas kolom FLOAT SIMRS.");
+
+                return;
+            }
+
             $rounded = (float) sprintf('%.6G', $numeric);
 
             if (abs($rounded - $numeric) > 1e-6) {

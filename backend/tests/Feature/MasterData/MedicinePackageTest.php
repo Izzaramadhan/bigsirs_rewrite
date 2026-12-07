@@ -455,3 +455,83 @@ it('menjaga jumlah query daftar konstan dengan eager loading saat per_page berub
 
     expect($countQueries(2))->toBe($countQueries(10));
 });
+
+it('mempertahankan sub_total item non-divisible ketika hanya mengubah nama paket obat lewat PUT', function () {
+    Auth::signIn($this->staff, menus: [MedicinePackage::MENU_LINK]);
+
+    $med = createTestMedicine($this->staff->id, [
+        'kode' => 'OBT-RND',
+        'nama' => 'Obat Pecahan',
+        'status' => '1',
+    ], 33);
+
+    $seeded = Editor::actAs($this->staff->id, function () use ($med): array {
+        $package = MedicinePackage::create([
+            'nama' => 'Paket Non-Divisible',
+            'harga' => 100,
+            'jumlah' => 1,
+            'deskripsi' => 'Legacy subtotal 100 qty 3',
+            'status' => ActiveFlag::Active,
+            'created_at' => (float) now()->timestamp,
+        ]);
+
+        $item = MedicinePackageItem::create([
+            'id_ref_paket_obat' => $package->id,
+            'id_ref_obat' => $med->id,
+            'jumlah' => 3,
+            'sub_total' => 100,
+            'status' => ActiveFlag::Active,
+        ]);
+
+        return compact('package', 'item');
+    });
+
+    // Resource membulatkan unit_price menjadi 33, tetapi subtotal tetap 100
+    $this->getJson(route('v1.master-data.medicine-packages.show', $seeded['package']->id))
+        ->assertOk()
+        ->assertJsonPath('data.items.0.unit_price', 33)
+        ->assertJsonPath('data.items.0.subtotal', 100);
+
+    // Edit nama saja sambil mengirim payload standar dari form edit -> sub_total tetap 100
+    $this->putJson(route('v1.master-data.medicine-packages.update', $seeded['package']->id), [
+        'name' => 'Paket Non-Divisible Revisi',
+        'price' => 100,
+        'quantity' => 1,
+        'items' => [
+            [
+                'id' => $seeded['item']->id,
+                'medicine_id' => $med->id,
+                'quantity' => 3,
+                'unit_price' => 33,
+                'subtotal' => 100,
+            ],
+        ],
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.name', 'Paket Non-Divisible Revisi')
+        ->assertJsonPath('data.items.0.subtotal', 100);
+
+    $this->assertDatabaseHas('map_paket_obat', [
+        'id' => $seeded['item']->id,
+        'jumlah' => 3,
+        'sub_total' => 100,
+    ]);
+
+    // Jika kuantitas atau unit_price berubah, server tetap menghitung ulang subtotal
+    $this->putJson(route('v1.master-data.medicine-packages.update', $seeded['package']->id), [
+        'name' => 'Paket Non-Divisible Revisi',
+        'price' => 132,
+        'quantity' => 1,
+        'items' => [
+            [
+                'id' => $seeded['item']->id,
+                'medicine_id' => $med->id,
+                'quantity' => 4,
+                'unit_price' => 33,
+                'subtotal' => 1,
+            ],
+        ],
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.items.0.subtotal', 132);
+});

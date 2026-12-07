@@ -297,19 +297,35 @@ final class SaveMedicalProcedure
     ): void {
         $existingByTtcId = $existingPivots->keyBy('id_map_jenis_tarif_komponen');
         $keptIds = [];
+        $pendingCreates = [];
 
         foreach ($rows as $row) {
-            $target = $row['id'] !== null
-                ? $existingPivots->get($row['id'])
-                : $existingByTtcId->get($row['tariff_type_component_id']);
+            if ($row['id'] !== null) {
+                $target = $existingPivots->get($row['id']);
+                if ($target !== null) {
+                    $target->update([
+                        'id_map_jenis_tarif_komponen' => $row['tariff_type_component_id'],
+                        'harga' => $row['amount'],
+                        'status' => ActiveFlag::Active,
+                    ]);
+                    $keptIds[] = $target->id;
 
-            if ($target !== null) {
-                $target->update([
+                    continue;
+                }
+            }
+
+            $pendingCreates[] = $row;
+        }
+
+        foreach ($pendingCreates as $row) {
+            $candidate = $existingByTtcId->get($row['tariff_type_component_id']);
+            if ($candidate !== null && ! in_array($candidate->id, $keptIds, true)) {
+                $candidate->update([
                     'id_map_jenis_tarif_komponen' => $row['tariff_type_component_id'],
                     'harga' => $row['amount'],
                     'status' => ActiveFlag::Active,
                 ]);
-                $keptIds[] = $target->id;
+                $keptIds[] = $candidate->id;
 
                 continue;
             }
