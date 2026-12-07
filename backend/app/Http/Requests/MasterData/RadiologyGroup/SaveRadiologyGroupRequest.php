@@ -60,8 +60,8 @@ final class SaveRadiologyGroupRequest extends FormRequest
             'radiology_item_group_ids' => ['bail', 'sometimes', 'nullable', 'array'],
             'radiology_item_group_ids.*' => ['bail', 'required', 'integer', 'min:1', 'distinct', SimrsRule::exists(RadiologyItemGroup::class)],
             'description' => ['bail', 'nullable', 'string', 'max:255', $this->latin1()],
-            'price' => ['bail', ...$required, 'integer', 'min:0', 'max:'.self::MAX_INT_AMOUNT],
-            'interpretation_price' => ['bail', ...$required, 'integer', 'min:0', 'max:'.self::MAX_INT_AMOUNT],
+            'price' => ['bail', 'sometimes', 'nullable', 'integer', 'min:0', 'max:'.self::MAX_INT_AMOUNT],
+            'interpretation_price' => ['bail', 'sometimes', 'nullable', 'integer', 'min:0', 'max:'.self::MAX_INT_AMOUNT],
             'is_active' => ['sometimes', 'boolean'],
             'loinc_code' => ['bail', 'nullable', 'string', 'max:255', $this->latin1()],
             'loinc_url' => ['bail', 'nullable', 'string', 'max:2048', 'url:http,https', $this->latin1()],
@@ -125,11 +125,11 @@ final class SaveRadiologyGroupRequest extends FormRequest
         }
 
         if (array_key_exists('price', $validated)) {
-            $columns['harga'] = (int) $validated['price'];
+            $columns['harga'] = $validated['price'] !== null ? (int) $validated['price'] : null;
         }
 
         if (array_key_exists('interpretation_price', $validated)) {
-            $columns['harga_interpretasi'] = (int) $validated['interpretation_price'];
+            $columns['harga_interpretasi'] = $validated['interpretation_price'] !== null ? (int) $validated['interpretation_price'] : null;
         }
 
         if (array_key_exists('is_active', $validated)) {
@@ -151,7 +151,7 @@ final class SaveRadiologyGroupRequest extends FormRequest
     public function toItemGroupIds(): ?array
     {
         if (! $this->exists('radiology_item_group_ids')) {
-            return $this->isMethod('patch') ? null : [];
+            return $this->route('radiology_group') === null ? [] : null;
         }
 
         $validated = $this->validated();

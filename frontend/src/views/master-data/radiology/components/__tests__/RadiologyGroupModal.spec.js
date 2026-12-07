@@ -278,4 +278,95 @@ describe('RadiologyGroupModal.vue', () => {
     await wrapper.find('form').trigger('submit');
     expect(wrapper.emitted('submit')).toBeFalsy();
   });
+
+  it('mempertahankan tarif NULL dan tidak mengirim ulang tarif maupun kelompok item yang tidak diubah saat edit', async () => {
+    const groupWithNullTariffs = {
+      id: 7,
+      name: 'Grup Tarif Kosong',
+      radiology_category_id: 1,
+      radiology_type_id: 2,
+      activity_type_id: 3,
+      radiology_item_group_ids: [4],
+      item_groups: [{ id: 4, name: 'Thorax', is_active: true }],
+      price: null,
+      interpretation_price: null,
+      is_active: true,
+    };
+
+    const wrapper = mountModal({ group: groupWithNullTariffs });
+    await flushPromises();
+
+    expect(wrapper.find('input#price').element.value).toBe('');
+    expect(wrapper.find('input#interpretation_price').element.value).toBe('');
+
+    await wrapper.find('input#name').setValue('Grup Tarif Kosong Revisi');
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+
+    expect(wrapper.emitted('submit')).toBeTruthy();
+    const firstPayload = wrapper.emitted('submit')[0][0];
+    expect(firstPayload.name).toBe('Grup Tarif Kosong Revisi');
+    expect(firstPayload).not.toHaveProperty('price');
+    expect(firstPayload).not.toHaveProperty('interpretation_price');
+    expect(firstPayload).not.toHaveProperty('radiology_item_group_ids');
+
+    await wrapper.find('input#price').setValue('125000');
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+
+    const secondPayload = wrapper.emitted('submit')[1][0];
+    expect(secondPayload.price).toBe(125000);
+    expect(secondPayload).not.toHaveProperty('interpretation_price');
+  });
+
+  it('menampilkan pesan kegagalan lookup dan menyediakan tombol Coba Lagi saat lookup 503', async () => {
+    axios.get.mockImplementation((url) => {
+      if (url === '/master-data/activity-types/lookup') {
+        return Promise.reject({ response: { status: 503, data: { message: 'Service Unavailable' } } });
+      }
+      if (url.includes('radiology-categories')) {
+        return Promise.resolve({ data: [{ id: 1, name: 'Radiografi Konvensional' }] });
+      }
+      if (url.includes('radiology-types')) {
+        return Promise.resolve({ data: [{ id: 2, name: 'Foto Polos' }] });
+      }
+      if (url.includes('radiology-item-groups')) {
+        return Promise.resolve({ data: [{ id: 4, name: 'Thorax' }] });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    const wrapper = mountModal();
+    await flushPromises();
+
+    const alertBox = wrapper.find('.alert-error--with-action');
+    expect(alertBox.exists()).toBe(true);
+    expect(alertBox.text()).toContain('Jenis Kegiatan');
+
+    const retryBtn = wrapper.find('.btn-retry-lookup');
+    expect(retryBtn.exists()).toBe(true);
+    expect(retryBtn.text()).toContain('Coba Lagi');
+
+    axios.get.mockImplementation((url) => {
+      if (url === '/master-data/activity-types/lookup') {
+        return Promise.resolve({ data: [{ id: 3, name: 'Kegiatan Radiologi Pulih' }] });
+      }
+      if (url.includes('radiology-categories')) {
+        return Promise.resolve({ data: [{ id: 1, name: 'Radiografi Konvensional' }] });
+      }
+      if (url.includes('radiology-types')) {
+        return Promise.resolve({ data: [{ id: 2, name: 'Foto Polos' }] });
+      }
+      if (url.includes('radiology-item-groups')) {
+        return Promise.resolve({ data: [{ id: 4, name: 'Thorax' }] });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    await retryBtn.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('.alert-error--with-action').exists()).toBe(false);
+    expect(wrapper.find('select#activity_type_id').text()).toContain('Kegiatan Radiologi Pulih');
+  });
 });

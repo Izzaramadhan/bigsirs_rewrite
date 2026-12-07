@@ -86,7 +86,11 @@ final class SaveRadiologyGroup
                         ->get()
                         ->keyBy('id_kelompok_rad');
 
-                $existingIds = $existingPivots->keys()->map(static fn (mixed $id): int => (int) $id)->all();
+                $existingIds = $existingPivots
+                    ->filter(static fn (RadiologyGroupItemGroup $pivot): bool => $pivot->status === ActiveFlag::Active)
+                    ->keys()
+                    ->map(static fn (mixed $id): int => (int) $id)
+                    ->all();
                 $masterItemGroups = RadiologyItemGroup::query()
                     ->whereIn('id', $itemGroupIds)
                     ->lockForUpdate()
@@ -128,7 +132,7 @@ final class SaveRadiologyGroup
     private function syncItemGroups(RadiologyGroup $group, array $itemGroupIds, Collection $existingPivots): void
     {
         foreach ($existingPivots as $pivot) {
-            if (! in_array((int) $pivot->id_kelompok_rad, $itemGroupIds, true)) {
+            if ($pivot->status === ActiveFlag::Active && ! in_array((int) $pivot->id_kelompok_rad, $itemGroupIds, true)) {
                 $pivot->update(['status' => ActiveFlag::Inactive]);
                 $pivot->delete();
             }

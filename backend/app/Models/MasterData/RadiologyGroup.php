@@ -2,6 +2,7 @@
 
 namespace App\Models\MasterData;
 
+use App\Enums\ActiveFlag;
 use App\Enums\DeletedMarker;
 use App\Models\Concerns\HasDeletedMarker;
 use App\Models\Concerns\TracksEditor;
@@ -104,6 +105,7 @@ final class RadiologyGroup extends Model implements MarksDeletedRows
             'id_kelompok_rad',
         )
             ->using(RadiologyGroupItemGroup::class)
+            ->where('map_grup_kelompok_rad.status', ActiveFlag::Active->value)
             ->where('map_grup_kelompok_rad.deleted_at', DeletedMarker::ZERO)
             ->orderBy('map_grup_kelompok_rad.id');
     }

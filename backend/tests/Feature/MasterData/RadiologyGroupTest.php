@@ -481,14 +481,130 @@ it('menjaga query daftar konstan dan menolak arsip jika masih dipakai transaksi 
         $this->deleteJson(route('v1.master-data.radiology-groups.destroy', $group))
             ->assertUnprocessable();
 
-        // 4. Setelah semua referensi terarsip -> berhasil & pivot ikut terarsip
+        // 4. Tagihan RAD aktif masih memblokir arsip meskipun detail pemeriksaan sudah diarsipkan
         DB::table('trx_rad_detail_pemeriksaan')->where('id', $checkId)->update(['deleted_at' => $now]);
+
+        $createdBilling = ! Schema::hasTable('trx_billing_detail');
+        if ($createdBilling) {
+            Schema::create('trx_billing_detail', function (Blueprint $table): void {
+                $table->integer('id', true);
+                $table->integer('id_billing')->nullable();
+                $table->string('jenis', 10)->nullable();
+                $table->integer('ref_id')->nullable();
+                $table->string('nama')->nullable();
+                $table->float('harga')->nullable();
+                $table->integer('jumlah_item')->nullable();
+                $table->float('total')->nullable();
+                $table->integer('diskon')->nullable();
+                $table->integer('sub_total')->default(0);
+                $table->bigInteger('harga_jaspel')->nullable();
+                $table->smallInteger('status')->default(1);
+                $table->smallInteger('id_user')->nullable();
+                $table->dateTime('created_at')->useCurrent();
+                $table->dateTime('updated_at')->nullable();
+                $table->dateTime('deleted_at')->nullable();
+            });
+        }
+
+        // Hidupkan kembali detail sementara agar tagihan historis RAD mengambil jasa interpretasi dari grup aktif
+        DB::table('trx_rad_detail')->where('id', $detailId)->update(['deleted_at' => DeletedMarker::ZERO]);
+        $groupPrice = (int) ($group->harga ?? 0);
+        $expectedJaspel = (int) ($group->harga_interpretasi ?? 0);
+        $historicalBillingId = DB::table('trx_billing_detail')->insertGetId([
+            'id_billing' => 999991,
+            'jenis' => 'RAD',
+            'ref_id' => $detailId,
+            'nama' => $group->nama,
+            'harga' => $groupPrice,
+            'jumlah_item' => 1,
+            'total' => $groupPrice,
+            'diskon' => 0,
+            'sub_total' => $groupPrice,
+            'harga_jaspel' => DB::connection()->getDriverName() === 'mysql' ? 0 : $expectedJaspel,
+            'status' => 1,
+            'id_user' => $this->staff->id,
+            'created_at' => $now,
+            'updated_at' => $now,
+            'deleted_at' => null,
+        ]);
+
+        if (DB::connection()->getDriverName() === 'mysql') {
+            expect((int) DB::table('trx_billing_detail')->where('id', $historicalBillingId)->value('harga_jaspel'))
+                ->toBe($expectedJaspel);
+        }
+
+        DB::table('trx_rad_detail')->where('id', $detailId)->update(['deleted_at' => $now]);
+
+        // Tagihan RAD aktif memblokir arsip walaupun trx_rad_detail telah diarsipkan
+        $this->deleteJson(route('v1.master-data.radiology-groups.destroy', $group))
+            ->assertUnprocessable();
+
+        // Arsipkan tagihan historis -> grup boleh diarsipkan tanpa mengubah nominal historis
+        DB::table('trx_billing_detail')->where('id', $historicalBillingId)->update(['deleted_at' => $now]);
 
         $this->deleteJson(route('v1.master-data.radiology-groups.destroy', $group))->assertNoContent();
         expect(RadiologyGroup::query()->find($group->id))->toBeNull()
             ->and(RadiologyGroup::query()->withDeleted()->find($group->id)?->status)->toBe(0)
             ->and(RadiologyGroupItemGroup::query()->where('id_grup_rad', $group->id)->count())->toBe(0);
+
+        if (DB::connection()->getDriverName() === 'mysql') {
+            expect((int) DB::table('trx_billing_detail')->where('id', $historicalBillingId)->value('harga_jaspel'))
+                ->toBe($expectedJaspel);
+
+            // Tagihan RAD baru yang merujuk detail transaksi / grup terarsip mendapat harga_jaspel 0
+            $newBillingId = DB::table('trx_billing_detail')->insertGetId([
+                'id_billing' => 999990,
+                'jenis' => 'RAD',
+                'ref_id' => $detailId,
+                'nama' => $group->nama,
+                'harga' => $groupPrice,
+                'jumlah_item' => 1,
+                'total' => $groupPrice,
+                'diskon' => 0,
+                'sub_total' => $groupPrice,
+                'harga_jaspel' => 0,
+                'status' => 1,
+                'id_user' => $this->staff->id,
+                'created_at' => $now,
+                'updated_at' => $now,
+                'deleted_at' => null,
+            ]);
+
+            expect((int) DB::table('trx_billing_detail')->where('id', $newBillingId)->value('harga_jaspel'))
+                ->toBe(0);
+
+            // Jika detail baru tetap dibuat menunjuk ref_grup_rad terarsip, trigger juga menghasilkan 0
+            $orphanDetailId = DB::table('trx_rad_detail')->insertGetId([
+                'id_grup_rad' => $group->id,
+                'created_at' => $now,
+                'updated_at' => $now,
+                'deleted_at' => DeletedMarker::ZERO,
+            ]);
+            $orphanBillingId = DB::table('trx_billing_detail')->insertGetId([
+                'id_billing' => 999989,
+                'jenis' => 'RAD',
+                'ref_id' => $orphanDetailId,
+                'nama' => $group->nama,
+                'harga' => $groupPrice,
+                'jumlah_item' => 1,
+                'total' => $groupPrice,
+                'diskon' => 0,
+                'sub_total' => $groupPrice,
+                'harga_jaspel' => 0,
+                'status' => 1,
+                'id_user' => $this->staff->id,
+                'created_at' => $now,
+                'updated_at' => $now,
+                'deleted_at' => null,
+            ]);
+
+            expect((int) DB::table('trx_billing_detail')->where('id', $orphanBillingId)->value('harga_jaspel'))
+                ->toBe(0);
+        }
     } finally {
+        if (isset($createdBilling) && $createdBilling) {
+            Schema::dropIfExists('trx_billing_detail');
+        }
         if ($createdDetailTable) {
             Schema::dropIfExists('trx_rad_detail');
         }
@@ -499,4 +615,90 @@ it('menjaga query daftar konstan dan menolak arsip jika masih dipakai transaksi 
             Schema::dropIfExists('trx_rad_detail_pemeriksaan');
         }
     }
+});
+
+it('mempertahankan tarif NULL dan status pemetaan kelompok item nonaktif saat edit atribut grup', function () {
+    Auth::signIn($this->staff, menus: [RadiologyGroup::MENU_LINK]);
+
+    $group = Editor::actAs($this->staff->id, fn (): RadiologyGroup => RadiologyGroup::create([
+        'nama' => 'Grup Tarif Null',
+        'id_kategori_rad' => $this->category->id,
+        'id_tipe_rad' => $this->type->id,
+        'id_ref_jenis_kegiatan' => $this->activityType->id,
+        'harga' => null,
+        'harga_interpretasi' => null,
+        'status' => 1,
+    ]));
+
+    Editor::actAs($this->staff->id, fn (): RadiologyGroupItemGroup => RadiologyGroupItemGroup::create([
+        'id_grup_rad' => $group->id,
+        'id_kelompok_rad' => $this->itemGroupA->id,
+        'status' => ActiveFlag::Active,
+    ]));
+    Editor::actAs($this->staff->id, fn (): RadiologyGroupItemGroup => RadiologyGroupItemGroup::create([
+        'id_grup_rad' => $group->id,
+        'id_kelompok_rad' => $this->itemGroupB->id,
+        'status' => ActiveFlag::Inactive,
+    ]));
+
+    // Detail hanya menampilkan pemetaan aktif (status = 1)
+    $this->getJson(route('v1.master-data.radiology-groups.show', $group))
+        ->assertOk()
+        ->assertJsonPath('data.price', null)
+        ->assertJsonPath('data.interpretation_price', null)
+        ->assertJsonPath('data.radiology_item_group_ids', [$this->itemGroupA->id])
+        ->assertJsonCount(1, 'data.item_groups');
+
+    // Edit nama lewat PUT tanpa menyentuh tarif atau pilihan kelompok item tetap mempertahankan NULL & pemetaan status = 0
+    $this->putJson(route('v1.master-data.radiology-groups.update', $group), [
+        'name' => 'Grup Tarif Null Revisi',
+        'radiology_category_id' => $this->category->id,
+        'radiology_type_id' => $this->type->id,
+        'activity_type_id' => $this->activityType->id,
+        'is_active' => true,
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.name', 'Grup Tarif Null Revisi')
+        ->assertJsonPath('data.price', null)
+        ->assertJsonPath('data.interpretation_price', null)
+        ->assertJsonPath('data.radiology_item_group_ids', [$this->itemGroupA->id]);
+
+    // Meskipun PUT mengirim ulang daftar aktif [itemGroupA], pemetaan B yang status = 0 tetap status = 0 & deleted_at nol
+    $this->putJson(route('v1.master-data.radiology-groups.update', $group), [
+        'name' => 'Grup Tarif Null Revisi 2',
+        'radiology_category_id' => $this->category->id,
+        'radiology_type_id' => $this->type->id,
+        'activity_type_id' => $this->activityType->id,
+        'radiology_item_group_ids' => [$this->itemGroupA->id],
+        'is_active' => true,
+    ])->assertOk();
+
+    $inactivePivot = RadiologyGroupItemGroup::query()
+        ->withDeleted()
+        ->where('id_grup_rad', $group->id)
+        ->where('id_kelompok_rad', $this->itemGroupB->id)
+        ->firstOrFail();
+
+    expect($inactivePivot->status)->toBe(ActiveFlag::Inactive)
+        ->and($inactivePivot->deleted_at)->toBe(DeletedMarker::ZERO);
+
+    // Baru aktif kembali jika pengguna memilih itemGroupB secara sengaja
+    $this->putJson(route('v1.master-data.radiology-groups.update', $group), [
+        'name' => 'Grup Tarif Null Revisi 2',
+        'radiology_category_id' => $this->category->id,
+        'radiology_type_id' => $this->type->id,
+        'activity_type_id' => $this->activityType->id,
+        'radiology_item_group_ids' => [$this->itemGroupA->id, $this->itemGroupB->id],
+        'is_active' => true,
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.radiology_item_group_ids', [$this->itemGroupA->id, $this->itemGroupB->id]);
+
+    expect(
+        RadiologyGroupItemGroup::query()
+            ->where('id_grup_rad', $group->id)
+            ->where('id_kelompok_rad', $this->itemGroupB->id)
+            ->firstOrFail()
+            ->status,
+    )->toBe(ActiveFlag::Active);
 });
