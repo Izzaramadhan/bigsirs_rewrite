@@ -85,15 +85,24 @@ describe('LaboratoryGroupFormModal.vue', () => {
     expect(snomedUrl.exists()).toBe(true);
   });
 
+  const selectItemsByName = async (wrapper, names) => {
+    for (const targetName of names) {
+      await wrapper.find('#laboratory_item_id').trigger('click');
+      const match = wrapper.findAll('.option-item').find((opt) => opt.text().includes(targetName));
+      expect(match, `Opsi '${targetName}' tidak ditemukan`).toBeTruthy();
+      await match.trigger('click');
+    }
+  };
+
   it('disables Item Lab select until Kategori Lab is selected', async () => {
     const wrapper = mountModal();
 
-    expect(wrapper.find('#laboratory_item_id').element.disabled).toBe(true);
+    expect(wrapper.find('#laboratory_item_id').attributes('aria-disabled')).toBe('true');
 
     await wrapper.find('#laboratory_category_id').setValue('1');
     await wrapper.vm.$nextTick();
 
-    expect(wrapper.find('#laboratory_item_id').element.disabled).toBe(false);
+    expect(wrapper.find('#laboratory_item_id').attributes('aria-disabled')).toBe('false');
   });
 
   it('renders correctly in edit mode and populates all fields', () => {
@@ -102,7 +111,11 @@ describe('LaboratoryGroupFormModal.vue', () => {
       name: 'Paket Hematologi',
       laboratory_category_id: 1,
       laboratory_item_id: 6,
-      items: [{ id: 6, name: 'HEMOGLOBIN' }],
+      laboratory_item_ids: [6, 7],
+      items: [
+        { id: 6, name: 'HEMOGLOBIN', unit: 'g/dL' },
+        { id: 7, name: 'HITUNG LEKOSIT', unit: '10³/uL' }
+      ],
       price: 50000,
       harga_jaspel: 15000,
       is_active: false,
@@ -119,7 +132,9 @@ describe('LaboratoryGroupFormModal.vue', () => {
 
     expect(wrapper.find('#name').element.value).toBe('Paket Hematologi');
     expect(wrapper.find('#laboratory_category_id').element.value).toBe('1');
-    expect(wrapper.find('#laboratory_item_id').element.value).toBe('6');
+    const selectedText = wrapper.find('#laboratory_item_id').text();
+    expect(selectedText).toContain('HEMOGLOBIN (g/dL)');
+    expect(selectedText).toContain('HITUNG LEKOSIT (10³/uL)');
     expect(wrapper.find('#price').element.value).toBe('50000');
     expect(wrapper.find('#harga_jaspel').element.value).toBe('15000');
     expect(wrapper.find('#status_inactive').element.checked).toBe(true);
@@ -129,12 +144,40 @@ describe('LaboratoryGroupFormModal.vue', () => {
     expect(wrapper.find('#snomed_url').element.value).toBe('https://browser.ihtsdotools.org/');
   });
 
-  it('emits submit with formatted payload on valid form submission', async () => {
+  it('mempertahankan semua item saat edit nama atau harga pada grup berisi beberapa item', async () => {
+    const existingGroup = {
+      id: 1,
+      name: 'Complete Blood Count + LED',
+      laboratory_category_id: 1,
+      laboratory_item_id: 6,
+      items: [
+        { id: 6, name: 'HEMOGLOBIN', unit: 'g/dL' },
+        { id: 7, name: 'HITUNG LEKOSIT', unit: '10³/uL' }
+      ],
+      price: 85000,
+      harga_jaspel: 25000,
+      is_active: true
+    };
+
+    const wrapper = mountModal({ group: existingGroup });
+    await wrapper.find('#name').setValue('Complete Blood Count Revisi');
+    await wrapper.find('#price').setValue('95000');
+    await wrapper.find('form').trigger('submit');
+
+    expect(wrapper.emitted('submit')).toBeTruthy();
+    const emittedPayload = wrapper.emitted('submit')[0][0];
+    expect(emittedPayload.name).toBe('Complete Blood Count Revisi');
+    expect(emittedPayload.price).toBe(95000);
+    expect(emittedPayload.laboratory_item_ids).toEqual([6, 7]);
+    expect(emittedPayload.laboratory_item_id).toBe(6);
+  });
+
+  it('emits submit with formatted multi-item payload on valid form submission', async () => {
     const wrapper = mountModal();
 
     await wrapper.find('#name').setValue('  Paket Darah Lengkap  ');
     await wrapper.find('#laboratory_category_id').setValue('1');
-    await wrapper.find('#laboratory_item_id').setValue('7');
+    await selectItemsByName(wrapper, ['HEMOGLOBIN', 'HITUNG LEKOSIT']);
     await wrapper.find('#price').setValue('85000');
     await wrapper.find('#harga_jaspel').setValue('25000');
     await wrapper.find('#status_active').setChecked();
@@ -149,8 +192,8 @@ describe('LaboratoryGroupFormModal.vue', () => {
 
     expect(emittedPayload.name).toBe('Paket Darah Lengkap');
     expect(emittedPayload.laboratory_category_id).toBe(1);
-    expect(emittedPayload.laboratory_item_id).toBe(7);
-    expect(emittedPayload.laboratory_item_ids).toEqual([7]);
+    expect(emittedPayload.laboratory_item_id).toBe(6);
+    expect(emittedPayload.laboratory_item_ids).toEqual([6, 7]);
     expect(emittedPayload.price).toBe(85000);
     expect(emittedPayload.harga_jaspel).toBe(25000);
     expect(emittedPayload.is_active).toBe(true);
@@ -165,7 +208,7 @@ describe('LaboratoryGroupFormModal.vue', () => {
 
     await wrapper.find('#name').setValue('Paket Baru');
     await wrapper.find('#laboratory_category_id').setValue('1');
-    await wrapper.find('#laboratory_item_id').setValue('6');
+    await selectItemsByName(wrapper, ['HEMOGLOBIN']);
     await wrapper.find('#loinc_url').setValue('invalid-url-format');
 
     const form = wrapper.find('form');
@@ -198,17 +241,21 @@ describe('LaboratoryGroupFormModal.vue', () => {
     expect(wrapper.emitted('close')).toBeTruthy();
   });
 
-  it('membatasi nama maksimal 50 karakter dan mengunci submit saat detail sedang dimuat atau gagal', async () => {
+  it('membatasi nama maksimal 50 karakter, batas nominal FLOAT, dan mengunci submit saat detail sedang dimuat atau gagal', async () => {
     const wrapper = mountModal();
 
     expect(wrapper.find('#name').attributes('maxlength')).toBe('50');
     await wrapper.find('#name').setValue('G'.repeat(51));
     await wrapper.find('#laboratory_category_id').setValue('1');
-    await wrapper.find('#laboratory_item_id').setValue('6');
+    await selectItemsByName(wrapper, ['HEMOGLOBIN']);
+    await wrapper.find('#price').setValue('16777217');
+    await wrapper.find('#harga_jaspel').setValue('16777217');
     await wrapper.find('form').trigger('submit');
 
     expect(wrapper.emitted('submit')).toBeFalsy();
     expect(wrapper.text()).toContain('Nama grup lab maksimal 50 karakter.');
+    expect(wrapper.text()).toContain('Harga maksimal Rp16.777.216.');
+    expect(wrapper.text()).toContain('Harga jaspel maksimal Rp16.777.216.');
 
     await wrapper.setProps({ isLoadingDetail: true });
     expect(wrapper.text()).toContain('Memuat detail grup lab...');

@@ -124,15 +124,21 @@ const openEditModal = async (item) => {
       }
     }
 
-    const itemIds = [];
-    if (detail.laboratory_item_id) {
-      itemIds.push(Number(detail.laboratory_item_id));
-    } else if (Array.isArray(detail.items)) {
-      detail.items.forEach((entry) => {
-        if (entry?.id) itemIds.push(Number(entry.id));
+    const itemIds = new Set();
+    if (Array.isArray(detail.laboratory_item_ids)) {
+      detail.laboratory_item_ids.forEach((id) => {
+        if (id) itemIds.add(Number(id));
       });
     }
-    const missingItemIds = itemIds.filter(
+    if (Array.isArray(detail.items)) {
+      detail.items.forEach((entry) => {
+        if (entry?.id) itemIds.add(Number(entry.id));
+      });
+    }
+    if (detail.laboratory_item_id) {
+      itemIds.add(Number(detail.laboratory_item_id));
+    }
+    const missingItemIds = Array.from(itemIds).filter(
       (id) => !availableItems.value.some((entry) => Number(entry.id) === id)
     );
     if (missingItemIds.length > 0 && typeof lookupService.getLaboratoryItems === 'function') {

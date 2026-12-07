@@ -1,7 +1,11 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 
 const props = defineProps({
+  id: {
+    type: String,
+    default: null
+  },
   modelValue: {
     type: Array,
     default: () => []
@@ -13,6 +17,14 @@ const props = defineProps({
   placeholder: {
     type: String,
     default: 'Pilih...'
+  },
+  disabled: {
+    type: Boolean,
+    default: false
+  },
+  isInvalid: {
+    type: Boolean,
+    default: false
   }
 });
 
@@ -21,6 +33,15 @@ const emit = defineEmits(['update:modelValue']);
 const searchQuery = ref('');
 const isOpen = ref(false);
 const dropdownRef = ref(null);
+
+watch(
+  () => props.disabled,
+  (isDisabled) => {
+    if (isDisabled) {
+      isOpen.value = false;
+    }
+  }
+);
 
 const filteredOptions = computed(() => {
   if (!searchQuery.value) return props.options;
@@ -32,7 +53,13 @@ const selectedItems = computed(() => {
   return props.modelValue.map(id => props.options.find(o => o.id === id || String(o.id) === String(id))).filter(Boolean);
 });
 
+const toggleDropdown = () => {
+  if (props.disabled) return;
+  isOpen.value = !isOpen.value;
+};
+
 const toggleSelect = (id) => {
+  if (props.disabled) return;
   const newValue = [...props.modelValue];
   const index = newValue.findIndex(v => v === id || String(v) === String(id));
   if (index === -1) {
@@ -44,6 +71,7 @@ const toggleSelect = (id) => {
 };
 
 const removeItem = (id) => {
+  if (props.disabled) return;
   const newValue = props.modelValue.filter(v => v !== id && String(v) !== String(id));
   emit('update:modelValue', newValue);
 };
@@ -64,16 +92,27 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="searchable-multi-select" ref="dropdownRef">
-    <div class="selected-tags" @click="isOpen = !isOpen">
+  <div class="searchable-multi-select" :class="{ 'is-disabled': disabled }" ref="dropdownRef">
+    <div
+      :id="id"
+      role="combobox"
+      tabindex="0"
+      :aria-expanded="!disabled && isOpen"
+      :aria-disabled="disabled ? 'true' : 'false'"
+      class="selected-tags"
+      :class="{ 'is-disabled': disabled, 'is-invalid': isInvalid }"
+      @click="toggleDropdown"
+      @keydown.enter.prevent="toggleDropdown"
+      @keydown.space.prevent="toggleDropdown"
+    >
       <div v-if="selectedItems.length === 0" class="placeholder">{{ placeholder }}</div>
       <div v-for="item in selectedItems" :key="item.id" class="tag">
         {{ item.name }}
-        <span class="remove-tag" @click.stop="removeItem(item.id)">&times;</span>
+        <span v-if="!disabled" class="remove-tag" @click.stop="removeItem(item.id)">&times;</span>
       </div>
     </div>
     
-    <div v-if="isOpen" class="dropdown-menu">
+    <div v-if="isOpen && !disabled" class="dropdown-menu">
       <div class="search-box">
         <input autocomplete="off" 
           type="text" 
@@ -116,6 +155,17 @@ onUnmounted(() => {
   flex-wrap: wrap;
   gap: 0.4rem;
   align-items: center;
+}
+
+.selected-tags.is-disabled {
+  background-color: #f8fafc;
+  color: #94a3b8;
+  cursor: not-allowed;
+  border-color: #e2e8f0;
+}
+
+.selected-tags.is-invalid {
+  border-color: var(--color-danger, #ef4444);
 }
 
 .placeholder {

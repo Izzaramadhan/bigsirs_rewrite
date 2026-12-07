@@ -9,6 +9,8 @@ use Illuminate\Foundation\Http\FormRequest;
 
 final class SaveLaboratoryGroupRequest extends FormRequest
 {
+    public const MAX_FLOAT_AMOUNT = 16777216;
+
     protected function prepareForValidation(): void
     {
         $merge = [];
@@ -61,9 +63,9 @@ final class SaveLaboratoryGroupRequest extends FormRequest
             'laboratory_item_ids' => ['bail', ...$required, 'array', 'min:1'],
             'laboratory_item_ids.*' => ['bail', 'required', 'integer', 'min:1', 'distinct', SimrsRule::exists(LaboratoryItem::class)],
             'description' => ['bail', 'nullable', 'string', 'max:65535'],
-            'price' => ['bail', 'nullable', 'numeric', 'min:0'],
-            'discount' => ['bail', 'nullable', 'numeric', 'min:0'],
-            'harga_jaspel' => ['bail', 'nullable', 'numeric', 'min:0'],
+            'price' => ['bail', 'nullable', 'numeric', 'min:0', 'max:'.self::MAX_FLOAT_AMOUNT],
+            'discount' => ['bail', 'nullable', 'numeric', 'min:0', 'max:'.self::MAX_FLOAT_AMOUNT],
+            'harga_jaspel' => ['bail', 'nullable', 'numeric', 'min:0', 'max:'.self::MAX_FLOAT_AMOUNT],
             'is_active' => ['sometimes', 'boolean'],
             'loinc_code' => ['bail', 'nullable', 'string', 'max:255'],
             'loinc_url' => ['bail', 'nullable', 'string', 'max:2048', 'url:http,https'],
@@ -86,10 +88,13 @@ final class SaveLaboratoryGroupRequest extends FormRequest
             'laboratory_item_ids.*.distinct' => 'Item lab tidak boleh duplikat.',
             'price.numeric' => 'Harga harus berupa angka.',
             'price.min' => 'Harga tidak boleh bernilai negatif.',
+            'price.max' => 'Harga maksimal 16.777.216.',
             'discount.numeric' => 'Diskon harus berupa angka.',
             'discount.min' => 'Diskon tidak boleh bernilai negatif.',
+            'discount.max' => 'Diskon maksimal 16.777.216.',
             'harga_jaspel.numeric' => 'Harga jaspel harus berupa angka.',
             'harga_jaspel.min' => 'Harga jaspel tidak boleh bernilai negatif.',
+            'harga_jaspel.max' => 'Harga jaspel maksimal 16.777.216.',
             'is_active.boolean' => 'Status grup lab harus bernilai boolean.',
             'loinc_code.max' => 'LOINC Code maksimal 255 karakter.',
             'loinc_url.max' => 'LOINC URL maksimal 2048 karakter.',

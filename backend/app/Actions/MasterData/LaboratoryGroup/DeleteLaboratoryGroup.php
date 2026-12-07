@@ -18,7 +18,7 @@ final class DeleteLaboratoryGroup
             $locked = LaboratoryGroup::query()->lockForUpdate()->findOrFail($group->id);
 
             if ($this->references->exist($locked->id)) {
-                throw new BusinessRuleException('Grup lab masih digunakan oleh transaksi pemeriksaan atau pemetaan lab. Gunakan fitur nonaktifkan status.');
+                throw new BusinessRuleException('Grup lab masih digunakan oleh transaksi pemeriksaan, pemetaan lab, atau tagihan aktif. Gunakan fitur nonaktifkan status.');
             }
 
             $pivots = LaboratoryGroupItem::query()

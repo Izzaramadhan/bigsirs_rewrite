@@ -248,4 +248,35 @@ describe('LaboratoryGroupView.vue', () => {
 
     expect(wrapper.text()).toContain('Grup lab masih digunakan oleh transaksi pemeriksaan.');
   });
+
+  it('mempertahankan seluruh item saat edit nama grup berisi dua item melalui view', async () => {
+    laboratoryGroupsService.update.mockResolvedValue({
+      data: {
+        ...paginatedGroupsResponse.data[0],
+        name: 'Complete Blood Count + LED Revisi'
+      }
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    await wrapper.find('.btn-action.edit').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('#laboratory_item_id').text()).toContain('HEMOGLOBIN');
+    expect(wrapper.find('#laboratory_item_id').text()).toContain('HITUNG LEKOSIT');
+
+    await wrapper.find('#name').setValue('Complete Blood Count + LED Revisi');
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+
+    expect(laboratoryGroupsService.update).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({
+        name: 'Complete Blood Count + LED Revisi',
+        laboratory_item_id: 6,
+        laboratory_item_ids: [6, 7]
+      })
+    );
+  });
 });

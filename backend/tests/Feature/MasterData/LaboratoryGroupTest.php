@@ -142,6 +142,30 @@ it('menambah, membaca, menyinkronkan pivot map_grup_item_lab saat update, PATCH 
         'deleted_at' => DeletedMarker::ZERO,
     ]);
 
+    // Update hanya nama & harga dengan mempertahankan kedua item [itemA, itemB] tidak mengarsipkan item apa pun
+    $this->postJson(route('v1.master-data.laboratory-groups.store'), [
+        'name' => 'Grup Dua Item',
+        'laboratory_category_id' => $cat1->id,
+        'laboratory_item_ids' => [$itemA->id, $itemB->id],
+        'price' => 85000,
+    ])
+        ->assertCreated()
+        ->tap(function ($response) use ($cat1, $itemA, $itemB): void {
+            $multiId = $response->json('data.id');
+            $this->putJson(route('v1.master-data.laboratory-groups.update', $multiId), [
+                'name' => 'Grup Dua Item Revisi',
+                'laboratory_category_id' => $cat1->id,
+                'laboratory_item_ids' => [$itemA->id, $itemB->id],
+                'price' => 95000,
+            ])
+                ->assertOk()
+                ->assertJsonPath('data.name', 'Grup Dua Item Revisi')
+                ->assertJsonCount(2, 'data.items');
+
+            expect(LaboratoryGroupItem::query()->where('id_grup', $multiId)->count())->toBe(2)
+                ->and(LaboratoryGroupItem::query()->withDeleted()->where('id_grup', $multiId)->count())->toBe(2);
+        });
+
     // Update mengganti kategori & item A -> item B
     $this->putJson(route('v1.master-data.laboratory-groups.update', $groupId), [
         'name' => 'Paket Profil Lipid',
@@ -228,6 +252,27 @@ it('memvalidasi panjang kolom nama varchar(50), nilai numerik, URL, status entit
             'loinc_url',
             'snomed_url',
         ]);
+
+    // Menolak nominal melebihi kapasitas presisi FLOAT (16.777.216) dan nilai ekstrem agar tidak menghasilkan 500 di MySQL FLOAT
+    $this->postJson(route('v1.master-data.laboratory-groups.store'), [
+        'name' => 'Grup Nominal Lewat Batas',
+        'laboratory_category_id' => $activeCat->id,
+        'laboratory_item_ids' => [$activeItem->id],
+        'price' => 16777217,
+        'discount' => 16777217,
+        'harga_jaspel' => 1e39,
+    ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['price', 'discount', 'harga_jaspel']);
+
+    $this->postJson(route('v1.master-data.laboratory-groups.store'), [
+        'name' => 'Grup Nominal Batas Aman',
+        'laboratory_category_id' => $activeCat->id,
+        'laboratory_item_ids' => [$activeItem->id],
+        'price' => 16777216,
+        'discount' => 0,
+        'harga_jaspel' => 150000,
+    ])->assertCreated();
 
     // Menolak kategori nonaktif / item nonaktif saat memilih baru
     $this->postJson(route('v1.master-data.laboratory-groups.store'), [
@@ -325,30 +370,26 @@ it('menjaga query daftar konstan, menolak arsip jika masih dipakai transaksi, se
 
     $group = LaboratoryGroup::query()->orderBy('id')->firstOrFail();
 
-    // Verifikasi trigger INSERTJASPELTDK jenis 'LAB' pada MySQL 5.7
-    if (DB::connection()->getDriverName() === 'mysql' && Schema::hasTable('trx_billing_detail')) {
-        $now = now()->format('Y-m-d H:i:s');
-        $price = (int) ($group->harga ?? 0);
-        $billingDetailId = DB::table('trx_billing_detail')->insertGetId([
-            'id_billing' => 999999,
-            'jenis' => 'LAB',
-            'ref_id' => $group->id,
-            'nama' => $group->nama,
-            'harga' => $price,
-            'jumlah_item' => 1,
-            'total' => $price,
-            'diskon' => 0,
-            'sub_total' => $price,
-            'harga_jaspel' => 0,
-            'status' => 1,
-            'id_user' => $this->staff->id,
-            'created_at' => $now,
-            'updated_at' => $now,
-            'deleted_at' => null,
-        ]);
-
-        expect((int) DB::table('trx_billing_detail')->where('id', $billingDetailId)->value('harga_jaspel'))
-            ->toBe((int) ($group->harga_jaspel ?? 0));
+    $createdBilling = ! Schema::hasTable('trx_billing_detail');
+    if ($createdBilling) {
+        Schema::create('trx_billing_detail', function (Blueprint $table): void {
+            $table->integer('id', true);
+            $table->integer('id_billing')->nullable();
+            $table->string('jenis', 10)->nullable();
+            $table->integer('ref_id')->nullable();
+            $table->string('nama')->nullable();
+            $table->float('harga')->nullable();
+            $table->integer('jumlah_item')->nullable();
+            $table->float('total')->nullable();
+            $table->integer('diskon')->nullable();
+            $table->integer('sub_total')->default(0);
+            $table->bigInteger('harga_jaspel')->nullable();
+            $table->smallInteger('status')->default(1);
+            $table->smallInteger('id_user')->nullable();
+            $table->dateTime('created_at')->useCurrent();
+            $table->dateTime('updated_at')->nullable();
+            $table->dateTime('deleted_at')->nullable();
+        });
     }
 
     $createdDetail = ! Schema::hasTable('trx_lab_detail_pemeriksaan');
@@ -385,9 +426,23 @@ it('menjaga query daftar konstan, menolak arsip jika masih dipakai transaksi, se
     ]);
 
     try {
+        if (DB::connection()->getDriverName() === 'mysql') {
+            $columnTypes = DB::table('information_schema.COLUMNS')
+                ->where('TABLE_SCHEMA', DB::connection()->getDatabaseName())
+                ->where('TABLE_NAME', 'ref_grup_lab')
+                ->whereIn('COLUMN_NAME', ['harga', 'diskon', 'harga_jaspel'])
+                ->pluck('DATA_TYPE', 'COLUMN_NAME');
+
+            expect($columnTypes->all())->toBe([
+                'harga' => 'float',
+                'diskon' => 'float',
+                'harga_jaspel' => 'float',
+            ]);
+        }
+
         $this->deleteJson(route('v1.master-data.laboratory-groups.destroy', $group))
             ->assertUnprocessable()
-            ->assertJsonPath('message', 'Grup lab masih digunakan oleh transaksi pemeriksaan atau pemetaan lab. Gunakan fitur nonaktifkan status.');
+            ->assertJsonPath('message', 'Grup lab masih digunakan oleh transaksi pemeriksaan, pemetaan lab, atau tagihan aktif. Gunakan fitur nonaktifkan status.');
 
         DB::table('trx_lab_detail_pemeriksaan')->where('id', $detailId)->update(['deleted_at' => $now]);
 
@@ -404,11 +459,72 @@ it('menjaga query daftar konstan, menolak arsip jika masih dipakai transaksi, se
 
         DB::table('trx_maping_lab')->where('id', $mapId)->update(['deleted_at' => $now]);
 
+        // Tagihan aktif di trx_billing_detail memblokir pengarsipan dan (di MySQL) mengambil harga_jaspel grup aktif
+        $price = (int) ($group->harga ?? 0);
+        $historicalBillingId = DB::table('trx_billing_detail')->insertGetId([
+            'id_billing' => 999999,
+            'jenis' => 'LAB',
+            'ref_id' => $group->id,
+            'nama' => $group->nama,
+            'harga' => $price,
+            'jumlah_item' => 1,
+            'total' => $price,
+            'diskon' => 0,
+            'sub_total' => $price,
+            'harga_jaspel' => DB::connection()->getDriverName() === 'mysql' ? 0 : (int) ($group->harga_jaspel ?? 0),
+            'status' => 1,
+            'id_user' => $this->staff->id,
+            'created_at' => $now,
+            'updated_at' => $now,
+            'deleted_at' => null,
+        ]);
+
+        if (DB::connection()->getDriverName() === 'mysql') {
+            expect((int) DB::table('trx_billing_detail')->where('id', $historicalBillingId)->value('harga_jaspel'))
+                ->toBe((int) ($group->harga_jaspel ?? 0));
+        }
+
+        $this->deleteJson(route('v1.master-data.laboratory-groups.destroy', $group))
+            ->assertUnprocessable();
+
+        // Setelah tagihan historis diarsipkan, grup boleh diarsipkan tanpa menghapus jasa pelayanan historis
+        DB::table('trx_billing_detail')->where('id', $historicalBillingId)->update(['deleted_at' => $now]);
+
         $this->deleteJson(route('v1.master-data.laboratory-groups.destroy', $group))->assertNoContent();
         expect(LaboratoryGroup::query()->find($group->id))->toBeNull()
             ->and(LaboratoryGroup::query()->withDeleted()->find($group->id)?->status)->toBe('0')
             ->and(LaboratoryGroupItem::query()->where('id_grup', $group->id)->count())->toBe(0);
+
+        if (DB::connection()->getDriverName() === 'mysql') {
+            expect((int) DB::table('trx_billing_detail')->where('id', $historicalBillingId)->value('harga_jaspel'))
+                ->toBe((int) ($group->harga_jaspel ?? 0));
+
+            // Tagihan baru yang merujuk grup yang sudah diarsipkan tidak lagi mewarisi harga_jaspel
+            $newBillingId = DB::table('trx_billing_detail')->insertGetId([
+                'id_billing' => 999998,
+                'jenis' => 'LAB',
+                'ref_id' => $group->id,
+                'nama' => $group->nama,
+                'harga' => $price,
+                'jumlah_item' => 1,
+                'total' => $price,
+                'diskon' => 0,
+                'sub_total' => $price,
+                'harga_jaspel' => 0,
+                'status' => 1,
+                'id_user' => $this->staff->id,
+                'created_at' => $now,
+                'updated_at' => $now,
+                'deleted_at' => null,
+            ]);
+
+            expect((int) DB::table('trx_billing_detail')->where('id', $newBillingId)->value('harga_jaspel'))
+                ->toBe(0);
+        }
     } finally {
+        if ($createdBilling) {
+            Schema::dropIfExists('trx_billing_detail');
+        }
         if ($createdDetail) {
             Schema::dropIfExists('trx_lab_detail_pemeriksaan');
         }

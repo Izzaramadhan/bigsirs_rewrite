@@ -23,14 +23,14 @@ return new class extends Migration
                 $table->string('nama', 50)->nullable();
                 $table->integer('id_kategori_lab')->nullable();
                 $table->text('deskripsi')->nullable();
-                $table->float('harga')->nullable();
-                $table->float('diskon')->nullable();
+                $table->float('harga', 23)->nullable();
+                $table->float('diskon', 23)->nullable();
                 $table->enum('status', ['0', '1', '2'])->nullable()->default('1');
                 $table->dateTime('created_at')->nullable()->useCurrent();
                 $table->dateTime('updated_at')->nullable();
                 $table->dateTime('deleted_at')->nullable();
                 $table->integer('id_user')->nullable();
-                $table->float('harga_jaspel')->nullable();
+                $table->float('harga_jaspel', 23)->nullable();
                 $table->text('loinc_code')->nullable();
                 $table->text('loinc_url')->nullable();
                 $table->text('snomed_code')->nullable();

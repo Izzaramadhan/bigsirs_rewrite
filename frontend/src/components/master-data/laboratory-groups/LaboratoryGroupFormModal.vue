@@ -1,6 +1,9 @@
 <script setup>
-import { reactive, watch } from 'vue';
+import { computed, reactive, watch } from 'vue';
 import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue';
+import SearchableMultiSelect from '@/components/common/SearchableMultiSelect.vue';
+
+const MAX_FLOAT_AMOUNT = 16777216;
 
 const props = defineProps({
   isOpen: {
@@ -50,7 +53,7 @@ const emit = defineEmits(['close', 'submit']);
 const form = reactive({
   name: '',
   laboratory_category_id: '',
-  laboratory_item_id: '',
+  laboratory_item_ids: [],
   price: '',
   harga_jaspel: '',
   is_active: true,
@@ -59,6 +62,27 @@ const form = reactive({
   snomed_code: '',
   snomed_url: ''
 });
+
+const itemOptions = computed(() =>
+  props.availableItems.map((item) => ({
+    ...item,
+    name: item.unit ? `${item.name} (${item.unit})` : item.name
+  }))
+);
+
+const normalizeItemIds = (values) => {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set();
+  const normalized = [];
+  values.forEach((value) => {
+    const id = Number(value);
+    if (Number.isInteger(id) && id > 0 && !seen.has(id)) {
+      seen.add(id);
+      normalized.push(id);
+    }
+  });
+  return normalized;
+};
 
 const clientErrors = reactive({});
 
@@ -86,9 +110,17 @@ const fieldError = (field) => {
     const err = props.errors[field];
     return Array.isArray(err) ? err[0] : err;
   }
-  if (field === 'laboratory_item_id' && props.errors.laboratory_item_ids) {
-    const err = props.errors.laboratory_item_ids;
-    return Array.isArray(err) ? err[0] : err;
+  if (field === 'laboratory_item_ids' || field === 'laboratory_item_id') {
+    const itemErrorKey = Object.keys(props.errors).find(
+      (key) =>
+        key === 'laboratory_item_ids' ||
+        key === 'laboratory_item_id' ||
+        key.startsWith('laboratory_item_ids.')
+    );
+    if (itemErrorKey) {
+      const err = props.errors[itemErrorKey];
+      return Array.isArray(err) ? err[0] : err;
+    }
   }
   return null;
 };
@@ -96,7 +128,7 @@ const fieldError = (field) => {
 const resetForm = () => {
   form.name = '';
   form.laboratory_category_id = '';
-  form.laboratory_item_id = '';
+  form.laboratory_item_ids = [];
   form.price = '';
   form.harga_jaspel = '';
   form.is_active = true;
@@ -112,15 +144,15 @@ const populateForm = (data) => {
   form.name = data.name || '';
   form.laboratory_category_id = data.laboratory_category_id ? String(data.laboratory_category_id) : '';
 
-  // Resolve item ID from laboratory_item_id or items array
-  if (data.laboratory_item_id) {
-    form.laboratory_item_id = String(data.laboratory_item_id);
+  // Prioritaskan seluruh array item agar semua item grup tetap terjaga saat edit
+  if (Array.isArray(data.laboratory_item_ids) && data.laboratory_item_ids.length > 0) {
+    form.laboratory_item_ids = normalizeItemIds(data.laboratory_item_ids);
   } else if (Array.isArray(data.items) && data.items.length > 0) {
-    form.laboratory_item_id = String(data.items[0].id);
-  } else if (Array.isArray(data.laboratory_item_ids) && data.laboratory_item_ids.length > 0) {
-    form.laboratory_item_id = String(data.laboratory_item_ids[0]);
+    form.laboratory_item_ids = normalizeItemIds(data.items.map((item) => item?.id));
+  } else if (data.laboratory_item_id) {
+    form.laboratory_item_ids = normalizeItemIds([data.laboratory_item_id]);
   } else {
-    form.laboratory_item_id = '';
+    form.laboratory_item_ids = [];
   }
 
   form.price = data.price !== null && data.price !== undefined ? data.price : '';
@@ -165,10 +197,16 @@ watch(
 
 const handleCategoryChange = () => {
   clearFieldError('laboratory_category_id');
-  // When category changes, keep item if valid or reset if no category selected
+  // When category changes, keep items if valid or reset if no category selected
   if (!form.laboratory_category_id) {
-    form.laboratory_item_id = '';
+    form.laboratory_item_ids = [];
   }
+};
+
+const handleItemsChange = (selectedIds) => {
+  form.laboratory_item_ids = normalizeItemIds(selectedIds);
+  clearFieldError('laboratory_item_ids');
+  clearFieldError('laboratory_item_id');
 };
 
 const handleSubmit = () => {
@@ -195,9 +233,11 @@ const handleSubmit = () => {
     hasError = true;
   }
 
-  // Validate Item
-  if (!form.laboratory_item_id) {
-    clientErrors.laboratory_item_id = 'Item lab wajib dipilih.';
+  const selectedItemIds = normalizeItemIds(form.laboratory_item_ids);
+
+  // Validate Items
+  if (selectedItemIds.length === 0) {
+    clientErrors.laboratory_item_ids = 'Item lab wajib dipilih.';
     hasError = true;
   }
 
@@ -213,27 +253,37 @@ const handleSubmit = () => {
     hasError = true;
   }
 
-  // Validate Non-negative Price
-  if (form.price !== '' && form.price !== null && Number(form.price) < 0) {
-    clientErrors.price = 'Harga tidak boleh bernilai negatif.';
-    hasError = true;
+  // Validate Price Range
+  if (form.price !== '' && form.price !== null) {
+    const numericPrice = Number(form.price);
+    if (!Number.isFinite(numericPrice) || numericPrice < 0) {
+      clientErrors.price = 'Harga tidak boleh bernilai negatif.';
+      hasError = true;
+    } else if (numericPrice > MAX_FLOAT_AMOUNT) {
+      clientErrors.price = 'Harga maksimal Rp16.777.216.';
+      hasError = true;
+    }
   }
 
-  // Validate Non-negative Harga Jaspel
-  if (form.harga_jaspel !== '' && form.harga_jaspel !== null && Number(form.harga_jaspel) < 0) {
-    clientErrors.harga_jaspel = 'Harga jaspel tidak boleh bernilai negatif.';
-    hasError = true;
+  // Validate Harga Jaspel Range
+  if (form.harga_jaspel !== '' && form.harga_jaspel !== null) {
+    const numericJaspel = Number(form.harga_jaspel);
+    if (!Number.isFinite(numericJaspel) || numericJaspel < 0) {
+      clientErrors.harga_jaspel = 'Harga jaspel tidak boleh bernilai negatif.';
+      hasError = true;
+    } else if (numericJaspel > MAX_FLOAT_AMOUNT) {
+      clientErrors.harga_jaspel = 'Harga jaspel maksimal Rp16.777.216.';
+      hasError = true;
+    }
   }
 
   if (hasError) return;
 
-  const itemId = Number(form.laboratory_item_id);
-
   const payload = {
     name: form.name.trim(),
     laboratory_category_id: Number(form.laboratory_category_id),
-    laboratory_item_id: itemId,
-    laboratory_item_ids: [itemId],
+    laboratory_item_id: selectedItemIds[0],
+    laboratory_item_ids: selectedItemIds,
     price: form.price !== '' && form.price !== null ? Number(form.price) : null,
     harga_jaspel: form.harga_jaspel !== '' && form.harga_jaspel !== null ? Number(form.harga_jaspel) : null,
     is_active: Boolean(form.is_active),
@@ -325,30 +375,23 @@ const handleSubmit = () => {
         <!-- 3. Item Lab (Baris 2, Kolom 2) -->
         <div class="form-group">
           <label for="laboratory_item_id" class="form-label required">Item Lab</label>
-          <select
+          <SearchableMultiSelect
             id="laboratory_item_id"
-            v-model="form.laboratory_item_id"
-            class="form-control form-select"
-            :class="{ 'is-invalid': fieldError('laboratory_item_id') }"
+            :model-value="form.laboratory_item_ids"
+            :options="itemOptions"
+            :placeholder="!form.laboratory_category_id ? 'Pilih kategori lab terlebih dahulu' : '-- Pilih item lab --'"
             :disabled="isSubmitting || isLoadingItems || !form.laboratory_category_id"
-            @change="clearFieldError('laboratory_item_id')"
-            required
-          >
-            <option value="" disabled>
-              {{ !form.laboratory_category_id ? 'Pilih kategori lab terlebih dahulu' : '-- Pilih item lab --' }}
-            </option>
-            <option v-for="item in availableItems" :key="item.id" :value="String(item.id)">
-              {{ item.name }}{{ item.unit ? ` (${item.unit})` : '' }}
-            </option>
-          </select>
+            :is-invalid="Boolean(fieldError('laboratory_item_ids'))"
+            @update:model-value="handleItemsChange"
+          />
           <div v-if="isLoadingItems" class="helper-text helper-loading">
             Memuat daftar item lab...
           </div>
           <div v-else-if="!form.laboratory_category_id" class="helper-text">
             Pilih kategori lab untuk mengaktifkan pilihan item.
           </div>
-          <div v-if="fieldError('laboratory_item_id')" class="invalid-feedback">
-            {{ fieldError('laboratory_item_id') }}
+          <div v-if="fieldError('laboratory_item_ids')" class="invalid-feedback">
+            {{ fieldError('laboratory_item_ids') }}
           </div>
         </div>
 
@@ -362,6 +405,7 @@ const handleSubmit = () => {
               v-model="form.price"
               type="number"
               min="0"
+              :max="MAX_FLOAT_AMOUNT"
               step="any"
               class="form-control input-with-prefix font-mono"
               :class="{ 'is-invalid': fieldError('price') }"
@@ -385,6 +429,7 @@ const handleSubmit = () => {
               v-model="form.harga_jaspel"
               type="number"
               min="0"
+              :max="MAX_FLOAT_AMOUNT"
               step="any"
               class="form-control input-with-prefix font-mono"
               :class="{ 'is-invalid': fieldError('harga_jaspel') }"
