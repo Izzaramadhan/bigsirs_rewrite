@@ -83,6 +83,10 @@ class LookupService {
     return this.fetchAllPages('/lookups/icd9-cms', params)
   }
 
+  async getIcd10Codes(params = {}) {
+    return this.fetchAllPages('/lookups/icd10-codes', params)
+  }
+
   async getReportGroups(params = {}) {
     return this.fetchAllPages('/lookups/report-groups', params)
   }

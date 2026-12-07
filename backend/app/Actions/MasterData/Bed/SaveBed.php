@@ -5,6 +5,7 @@ namespace App\Actions\MasterData\Bed;
 use App\Enums\ActiveFlag;
 use App\Models\MasterData\Bed;
 use App\Models\MasterData\Room;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -25,8 +26,13 @@ final class SaveBed
                 : (int) ($locked->id_kamar ?? 0);
 
             if ($locked === null || (int) $locked->id_kamar !== $targetRoomId) {
-                if (Room::query()->where('status', ActiveFlag::Active)->lockForUpdate()->find($targetRoomId) === null) {
-                    throw ValidationException::withMessages(['room_id' => 'Kamar yang dipilih tidak aktif atau tidak ditemukan.']);
+                $activeRoom = Room::query()
+                    ->tap(static fn (Builder $query) => Room::constrainOperationalActive($query))
+                    ->lockForUpdate()
+                    ->find($targetRoomId);
+
+                if ($activeRoom === null) {
+                    throw ValidationException::withMessages(['room_id' => 'Kamar atau induknya (bangsal/lantai/gedung) tidak aktif atau tidak ditemukan.']);
                 }
 
                 if ($locked !== null && $this->references->exist($locked->id)) {

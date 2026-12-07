@@ -43,7 +43,10 @@ export function useIcd9Cms() {
     direction: 'asc'
   })
 
+  let latestFetchId = 0
+
   const fetchIcd9Cms = async (page = 1) => {
+    const fetchId = ++latestFetchId
     loading.value = true
     error.value = null
     try {
@@ -60,6 +63,8 @@ export function useIcd9Cms() {
       }
 
       const response = await icd9cmService.getList(params)
+      if (fetchId !== latestFetchId) return { success: true, stale: true, data: response }
+
       items.value = response.data || []
 
       if (response.meta) {
@@ -77,10 +82,13 @@ export function useIcd9Cms() {
         pagination.to = items.value.length
       }
     } catch (err) {
+      if (fetchId !== latestFetchId) return { success: false, stale: true, error: err }
       error.value = err.response?.data?.message || 'Data ICD-9 gagal dimuat.'
       console.error(err)
     } finally {
-      loading.value = false
+      if (fetchId === latestFetchId) {
+        loading.value = false
+      }
     }
   }
 

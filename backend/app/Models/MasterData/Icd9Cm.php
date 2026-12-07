@@ -42,6 +42,8 @@ final class Icd9Cm extends Model implements MarksDeletedRows
 {
     use HasDeletedMarker, TracksEditor;
 
+    public const MENU_LINK = 'masterdata/icd9/';
+
     public function deletedMarker(): DeletedMarker
     {
         return DeletedMarker::ZeroDate;

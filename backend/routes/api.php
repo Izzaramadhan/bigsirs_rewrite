@@ -27,6 +27,9 @@ use App\Http\Controllers\Api\V1\MasterData\GenericMedicineController;
 use App\Http\Controllers\Api\V1\MasterData\GenericMedicineOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\GuarantorController;
 use App\Http\Controllers\Api\V1\MasterData\GuarantorOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\Icd10CodeController;
+use App\Http\Controllers\Api\V1\MasterData\Icd10CodeOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\Icd9CmController;
 use App\Http\Controllers\Api\V1\MasterData\Icd9CmOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\LaboratoryCategoryController;
 use App\Http\Controllers\Api\V1\MasterData\LaboratoryCategoryOptionsController;
@@ -106,6 +109,8 @@ use App\Models\MasterData\Education;
 use App\Models\MasterData\Employee;
 use App\Models\MasterData\Floor;
 use App\Models\MasterData\Guarantor;
+use App\Models\MasterData\Icd10Code;
+use App\Models\MasterData\Icd9Cm;
 use App\Models\MasterData\LaboratoryCategory;
 use App\Models\MasterData\LaboratoryGroup;
 use App\Models\MasterData\LaboratoryItem;
@@ -330,9 +335,20 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::apiResource('procedures', MedicalProcedureController::class);
             });
 
-            Route::get('lookups/icd9-cms', Icd9CmOptionsController::class)->name('lookups.icd9-cms');
             Route::get('lookups/report-groups', ReportGroupOptionsController::class)->name('lookups.report-groups');
         });
+
+        Route::middleware('menu:'.Icd9Cm::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['icd9_cm' => '[0-9]+'])->group(function () {
+                Route::patch('icd9-cms/{icd9_cm}/status', [Icd9CmController::class, 'status'])
+                    ->name('icd9-cms.status');
+                Route::apiResource('icd9-cms', Icd9CmController::class);
+            });
+        });
+
+        Route::get('lookups/icd9-cms', Icd9CmOptionsController::class)
+            ->name('lookups.icd9-cms')
+            ->middleware('menu:'.implode(',', [Icd9Cm::MENU_LINK, MedicalProcedure::MENU_LINK]));
 
         Route::get('lookups/procedures', MedicalProcedureOptionsController::class)->name('lookups.procedures')
             ->middleware('menu:'.implode(',', [MedicalProcedure::MENU_LINK, ProcedurePackage::MENU_LINK, ProcedureUserMapping::MENU_LINK]));
@@ -621,5 +637,17 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::get('lookups/beds', BedOptionsController::class)
             ->name('lookups.beds')
             ->middleware('menu:'.Bed::MENU_LINK);
+
+        Route::middleware('menu:'.Icd10Code::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['icd10' => '[0-9]+'])->group(function () {
+                Route::patch('icd10/{icd10}/status', [Icd10CodeController::class, 'status'])
+                    ->name('icd10.status');
+                Route::apiResource('icd10', Icd10CodeController::class);
+            });
+        });
+
+        Route::get('lookups/icd10-codes', Icd10CodeOptionsController::class)
+            ->name('lookups.icd10-codes')
+            ->middleware('menu:'.Icd10Code::MENU_LINK);
     });
 });

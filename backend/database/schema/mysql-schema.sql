@@ -36,6 +36,7 @@
 --   ref_kelas
 --   ref_kamar
 --   ref_bed
+--   ref_diagnosa
 
 -- MySQL dump 10.13  Distrib 5.7.44, for Linux (x86_64)
 --
@@ -1667,39 +1668,6 @@ CREATE TABLE `ref_cob` (
   `kode` varchar(5) NOT NULL,
   KEY `index_id1` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Table structure for table `ref_diagnosa`
---
-
-DROP TABLE IF EXISTS `ref_diagnosa`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_diagnosa` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `code` varchar(11) DEFAULT NULL,
-  `code_root` varchar(11) DEFAULT NULL,
-  `nama` varchar(50) DEFAULT NULL,
-  `nama_en` varchar(50) DEFAULT NULL,
-  `deskripsi` varchar(100) DEFAULT NULL,
-  `riwayat_penyakit` enum('0','1') DEFAULT '0',
-  `status` enum('0','1') NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `id_user` int(11) DEFAULT NULL,
-  `ihs_id` varchar(255) DEFAULT NULL,
-  `kode_inacbg` varchar(100) DEFAULT NULL,
-  `deskripsi_inacbg` text,
-  `tarif_kelas1` float DEFAULT NULL,
-  `tarif_kelas2` float DEFAULT NULL,
-  `tarif_kelas3` float DEFAULT NULL,
-  `tarif_rawat_jalan` float DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  KEY `id_test` (`code`) USING BTREE,
-  KEY `id_user` (`id_user`) USING BTREE
-) ENGINE=InnoDB AUTO_INCREMENT=16536 DEFAULT CHARSET=latin1;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --

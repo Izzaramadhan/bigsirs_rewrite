@@ -150,4 +150,58 @@ describe('Icd9CmFormModal.vue', () => {
     expect(wrapper.text()).toContain('Kode ICD-9 sudah digunakan.');
     expect(wrapper.text()).toContain('Nama ICD-9 wajib diisi.');
   });
+
+  it('enforces maxlength attributes matching SIMRS ref_icd_9 columns and submits null for empty tariffs', async () => {
+    const wrapper = mountModal();
+
+    expect(wrapper.find('#code').attributes('maxlength')).toBe('255');
+    expect(wrapper.find('#name').attributes('maxlength')).toBeUndefined();
+    expect(wrapper.find('#inacbg_code').attributes('maxlength')).toBe('100');
+
+    await wrapper.find('#code').setValue('89.52');
+    await wrapper.find('#name').setValue('Electrocardiogram '.repeat(20).trim());
+    await wrapper.find('form').trigger('submit.prevent');
+
+    expect(wrapper.emitted('submit')).toBeTruthy();
+    const payload = wrapper.emitted('submit')[0][0];
+    expect(payload.class_1_tariff).toBeNull();
+    expect(payload.class_2_tariff).toBeNull();
+    expect(payload.class_3_tariff).toBeNull();
+  });
+
+  it('validates required, max-length, and non-negative tariff fields on the client before submitting', async () => {
+    const wrapper = mountModal();
+
+    await wrapper.find('form').trigger('submit.prevent');
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.text()).toContain('Kode ICD-9 wajib diisi.');
+    expect(wrapper.text()).toContain('Nama ICD-9 wajib diisi.');
+
+    await wrapper.find('#code').setValue('9'.repeat(256));
+    await wrapper.find('#name').setValue('Prosedur Uji');
+    await wrapper.find('#class_1_tariff').setValue('-250');
+    await wrapper.find('form').trigger('submit.prevent');
+
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.text()).toContain('Kode ICD-9 maksimal 255 karakter.');
+    expect(wrapper.text()).toContain('Tarif Kelas 1 tidak boleh bernilai negatif.');
+  });
+
+  it('shows warning fallback when detail fetch fails during edit', async () => {
+    icd9cmService.getDetail.mockRejectedValue(new Error('Network error'));
+
+    const wrapper = mountModal({
+      item: {
+        id: 8,
+        code: '87.49',
+        name: 'Other chest x-ray'
+      }
+    });
+
+    await flushPromises();
+
+    expect(wrapper.find('.alert-warning').text()).toContain('Gagal memuat detail terbaru ICD-9');
+    expect(wrapper.find('#code').element.value).toBe('87.49');
+    expect(wrapper.find('#name').element.value).toBe('Other chest x-ray');
+  });
 });

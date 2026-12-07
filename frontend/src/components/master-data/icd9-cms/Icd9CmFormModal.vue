@@ -1,5 +1,5 @@
 <script setup>
-import { reactive, watch } from 'vue';
+import { reactive, ref, computed, watch } from 'vue';
 import icd9cmService from '@/services/master-data/icd9cm.service';
 import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue';
 
@@ -38,6 +38,24 @@ const form = reactive({
   class_3_tariff: ''
 });
 
+const loadingDetail = ref(false);
+const detailError = ref('');
+const clientErrors = ref({});
+let detailFetchId = 0;
+
+const mergedErrors = computed(() => ({
+  ...props.errors,
+  ...clientErrors.value
+}));
+
+const clearFieldError = (field) => {
+  if (clientErrors.value[field]) {
+    const next = { ...clientErrors.value };
+    delete next[field];
+    clientErrors.value = next;
+  }
+};
+
 const populateForm = (data) => {
   form.code = data?.code || '';
   form.name = data?.name || '';
@@ -56,26 +74,41 @@ const resetForm = () => {
   form.class_1_tariff = '';
   form.class_2_tariff = '';
   form.class_3_tariff = '';
+  clientErrors.value = {};
+  detailError.value = '';
+  loadingDetail.value = false;
 };
 
 watch(() => props.isOpen, async (isOpen) => {
+  const fetchId = ++detailFetchId;
+
   if (!isOpen) {
     resetForm();
     return;
   }
 
+  clientErrors.value = {};
+  detailError.value = '';
+
   const targetItem = props.item || props.code;
   if (targetItem) {
+    populateForm(targetItem);
+
     if (targetItem.id) {
+      loadingDetail.value = true;
       try {
         const response = await icd9cmService.getDetail(targetItem.id);
+        if (fetchId !== detailFetchId || !props.isOpen) return;
         populateForm(response?.data || targetItem);
-      } catch (err) {
-        console.error('Failed to load fresh ICD-9 data:', err);
+      } catch {
+        if (fetchId !== detailFetchId || !props.isOpen) return;
+        detailError.value = 'Gagal memuat detail terbaru ICD-9. Menampilkan data dari tabel.';
         populateForm(targetItem);
+      } finally {
+        if (fetchId === detailFetchId) {
+          loadingDetail.value = false;
+        }
       }
-    } else {
-      populateForm(targetItem);
     }
   } else {
     resetForm();
@@ -85,25 +118,63 @@ watch(() => props.isOpen, async (isOpen) => {
 const parseTariff = (val) => {
   if (val === '' || val === null || val === undefined) return null;
   const num = typeof val === 'string' ? Number(val.replace(/[^0-9.-]/g, '')) : Number(val);
-  return isNaN(num) ? null : Math.max(0, num);
+  return Number.isNaN(num) ? null : num;
 };
 
 const handleSubmit = () => {
+  if (loadingDetail.value) return;
+
+  const nextErrors = {};
+  const trimmedCode = form.code.trim();
+  const trimmedName = form.name.trim();
+  const trimmedInacbgCode = form.inacbg_code.trim();
+
+  if (!trimmedCode) {
+    nextErrors.code = 'Kode ICD-9 wajib diisi.';
+  } else if (trimmedCode.length > 255) {
+    nextErrors.code = 'Kode ICD-9 maksimal 255 karakter.';
+  }
+
+  if (!trimmedName) {
+    nextErrors.name = 'Nama ICD-9 wajib diisi.';
+  }
+
+  if (trimmedInacbgCode.length > 100) {
+    nextErrors.inacbg_code = 'Kode INACBG maksimal 100 karakter.';
+  }
+
+  const class1Tariff = parseTariff(form.class_1_tariff);
+  const class2Tariff = parseTariff(form.class_2_tariff);
+  const class3Tariff = parseTariff(form.class_3_tariff);
+
+  if (class1Tariff !== null && class1Tariff < 0) {
+    nextErrors.class_1_tariff = 'Tarif Kelas 1 tidak boleh bernilai negatif.';
+  }
+  if (class2Tariff !== null && class2Tariff < 0) {
+    nextErrors.class_2_tariff = 'Tarif Kelas 2 tidak boleh bernilai negatif.';
+  }
+  if (class3Tariff !== null && class3Tariff < 0) {
+    nextErrors.class_3_tariff = 'Tarif Kelas 3 tidak boleh bernilai negatif.';
+  }
+
+  clientErrors.value = nextErrors;
+  if (Object.keys(nextErrors).length > 0) return;
+
   const payload = {
-    code: form.code.trim(),
-    name: form.name.trim(),
-    inacbg_code: form.inacbg_code.trim() || null,
+    code: trimmedCode,
+    name: trimmedName,
+    inacbg_code: trimmedInacbgCode || null,
     inacbg_name: form.inacbg_name.trim() || null,
-    class_1_tariff: parseTariff(form.class_1_tariff),
-    class_2_tariff: parseTariff(form.class_2_tariff),
-    class_3_tariff: parseTariff(form.class_3_tariff)
+    class_1_tariff: class1Tariff,
+    class_2_tariff: class2Tariff,
+    class_3_tariff: class3Tariff
   };
 
   emit('submit', payload);
 };
 
 const fieldError = (field) => {
-  const err = props.errors?.[field];
+  const err = mergedErrors.value?.[field];
   if (Array.isArray(err)) return err[0];
   if (typeof err === 'string') return err;
   return null;
@@ -113,17 +184,24 @@ const fieldError = (field) => {
 <template>
   <MasterDataFormModal
     :is-open="isOpen"
-    :title="item ? 'Edit ICD-9' : 'Tambah ICD-9'"
-    :submit-text="item ? 'Perbarui' : 'Simpan'"
+    :title="item || code ? 'Edit ICD-9' : 'Tambah ICD-9'"
+    :submit-text="item || code ? 'Perbarui' : 'Simpan'"
     :is-submitting="isSubmitting"
+    :is-submit-disabled="loadingDetail"
     size="md"
     @close="$emit('close')"
     @submit="handleSubmit"
   >
     <div class="modal-form">
+      <div v-if="loadingDetail" class="alert-info">
+        Memuat detail ICD-9...
+      </div>
+      <div v-if="detailError" class="alert-warning">
+        {{ detailError }}
+      </div>
       <!-- General Error Alert -->
-      <div v-if="errors.general" class="alert-error">
-        {{ errors.general }}
+      <div v-if="mergedErrors.general" class="alert-error">
+        {{ mergedErrors.general }}
       </div>
 
       <div class="form-grid">
@@ -137,7 +215,8 @@ const fieldError = (field) => {
             class="form-control"
             :class="{ 'is-invalid': fieldError('code') }"
             placeholder="Contoh: 87.44"
-            maxlength="50"
+            maxlength="255"
+            @input="clearFieldError('code')"
             required
           >
           <div v-if="fieldError('code')" class="invalid-feedback">{{ fieldError('code') }}</div>
@@ -153,7 +232,7 @@ const fieldError = (field) => {
             :class="{ 'is-invalid': fieldError('name') }"
             placeholder="Nama lengkap prosedur ICD-9"
             rows="3"
-            maxlength="255"
+            @input="clearFieldError('name')"
             required
           ></textarea>
           <div v-if="fieldError('name')" class="invalid-feedback">{{ fieldError('name') }}</div>
@@ -271,6 +350,26 @@ const fieldError = (field) => {
   border-radius: 8px;
   font-size: 0.875rem;
   margin-bottom: 1.25rem;
+}
+
+.alert-info {
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  color: #0369a1;
+  padding: 0.625rem 0.875rem;
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  margin-bottom: 1rem;
+}
+
+.alert-warning {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #b45309;
+  padding: 0.625rem 0.875rem;
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  margin-bottom: 1rem;
 }
 
 .form-grid {

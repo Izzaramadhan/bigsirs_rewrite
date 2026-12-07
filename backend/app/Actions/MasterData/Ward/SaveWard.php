@@ -5,6 +5,7 @@ namespace App\Actions\MasterData\Ward;
 use App\Enums\ActiveFlag;
 use App\Models\MasterData\Floor;
 use App\Models\MasterData\Ward;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -25,8 +26,13 @@ final class SaveWard
                 : (int) ($locked->id_lantai ?? 0);
 
             if ($locked === null || (int) $locked->id_lantai !== $targetFloorId) {
-                if (Floor::query()->where('status', ActiveFlag::Active)->lockForUpdate()->find($targetFloorId) === null) {
-                    throw ValidationException::withMessages(['floor_id' => 'Lantai yang dipilih tidak aktif atau tidak ditemukan.']);
+                $activeFloor = Floor::query()
+                    ->tap(static fn (Builder $query) => Floor::constrainOperationalActive($query))
+                    ->lockForUpdate()
+                    ->find($targetFloorId);
+
+                if ($activeFloor === null) {
+                    throw ValidationException::withMessages(['floor_id' => 'Lantai atau gedungnya tidak aktif atau tidak ditemukan.']);
                 }
 
                 if ($locked !== null && $this->references->exist($locked->id)) {

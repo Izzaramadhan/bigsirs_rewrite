@@ -81,6 +81,9 @@ function ensureBedTransactionTablesExist(): void
             $table->integer('id', true);
             $table->integer('id_visit')->nullable();
             $table->integer('id_bed');
+            $table->dateTime('waktu_masuk_ranap')->nullable()->default(DeletedMarker::ZERO);
+            $table->dateTime('waktu_keluar_ranap')->nullable()->default(DeletedMarker::ZERO);
+            $table->enum('cek_ranap', ['Proses', 'Ranap', 'Keluar', 'Administrasi'])->nullable()->default('Proses');
             $table->string('cara_tiba', 100);
             $table->string('macam_kasus_trauma', 100);
             $table->enum('status', ['0', '1'])->default('1');
@@ -503,5 +506,92 @@ describe('Master Data Bed', function () {
             ->assertJsonFragment(['id' => $inactive->id, 'is_active' => false]);
 
         expect(collect($res->json('data'))->pluck('id')->all())->not->toContain($archived->id);
+    });
+
+    it('mengecualikan bed bertransaksi ranap aktif, bed dengan induk nonaktif, serta menyamakan makna ketersediaan NULL di daftar, detail, dan lookup', function () {
+        ensureBedTransactionTablesExist();
+
+        [$buildingA, $floorA, $wardA, $vip, $roomA] = Editor::actAs(
+            $this->staff->id,
+            fn (): array => createBedHierarchy('Gedung Operasional', 'Lantai 1', 'Bangsal Operasional', 'Kamar Ops 1', 'VIP'),
+        );
+        [, , $wardInactiveParent, , $roomUnderInactiveWard] = Editor::actAs(
+            $this->staff->id,
+            fn (): array => createBedHierarchy('Gedung Induk Nonaktif', 'Lantai 1', 'Bangsal Nonaktif Induk', 'Kamar Anak Nonaktif', 'VIP'),
+        );
+
+        $bedRanap = Editor::actAs($this->staff->id, fn (): Bed => createBedRecord($roomA->id, ['nama' => 'Bed Ranap Berjalan']));
+        $bedNullTersedia = Editor::actAs($this->staff->id, fn (): Bed => createBedRecord($roomA->id, ['nama' => 'Bed Tersedia NULL']));
+        DB::table('ref_bed')->where('id', $bedNullTersedia->id)->update(['tersedia' => null]);
+
+        $bedInInactiveRoom = Editor::actAs($this->staff->id, fn (): Bed => createBedRecord($roomUnderInactiveWard->id, ['nama' => 'Bed Kamar Nonaktif']));
+
+        // P1: Transaksi rawat inap aktif (cek_ranap=Ranap) walaupun ref_bed.tersedia='kosong'
+        $trxId = DB::table('trx_bed')->insertGetId([
+            'id_visit' => 99,
+            'id_bed' => $bedRanap->id,
+            'cek_ranap' => 'Ranap',
+            'waktu_masuk_ranap' => '2026-12-07 08:00:00',
+            'waktu_keluar_ranap' => DeletedMarker::ZERO,
+            'cara_tiba' => 'IGD',
+            'macam_kasus_trauma' => 'Non Trauma',
+            'status' => '1',
+            'deleted_at' => DeletedMarker::ZERO,
+            'id_user' => $this->staff->id,
+        ]);
+
+        // P2: Nonaktifkan kamar untuk $bedInInactiveRoom, dan nonaktifkan bangsal sementara kamar lain masih aktif
+        Room::query()->whereKey($roomUnderInactiveWard->id)->update(['status' => ActiveFlag::Inactive]);
+
+        [$buildingB, , $wardToDisable, , $activeRoomUnderDisabledWard] = Editor::actAs(
+            $this->staff->id,
+            fn (): array => createBedHierarchy('Gedung B', 'Lantai 1', 'Bangsal Akan Nonaktif', 'Kamar Aktif Bangsal Nonaktif', 'VIP'),
+        );
+        $bedUnderDisabledWard = Editor::actAs($this->staff->id, fn (): Bed => createBedRecord($activeRoomUnderDisabledWard->id, ['nama' => 'Bed Bangsal Nonaktif']));
+        $wardToDisable->update(['status' => ActiveFlag::Inactive]);
+
+        // P2 store: Menambah bed di kamar aktif yang bangsalnya nonaktif harus ditolak 422
+        $this->postJson(route('v1.master-data.beds.store'), [
+            'room_id' => $activeRoomUnderDisabledWard->id,
+            'name' => 'Bed Tidak Sah',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['room_id']);
+
+        // P1 + P2 + P3 lookup kosong: hanya $bedNullTersedia yang kembali sebagai kosong
+        $lookupEmpty = $this->getJson(route('v1.lookups.beds', ['availability' => 'kosong']))
+            ->assertOk();
+        $emptyIds = collect($lookupEmpty->json('data'))->pluck('id')->all();
+
+        expect($emptyIds)->toContain($bedNullTersedia->id)
+            ->and($emptyIds)->not->toContain($bedRanap->id)
+            ->and($emptyIds)->not->toContain($bedInInactiveRoom->id)
+            ->and($emptyIds)->not->toContain($bedUnderDisabledWard->id);
+
+        // P3: Detail, daftar terfilter availability=kosong, dan lookup semuanya mengembalikan availability='kosong' untuk NULL
+        $this->getJson(route('v1.master-data.beds.show', $bedNullTersedia->id))
+            ->assertOk()
+            ->assertJsonPath('data.availability', 'kosong');
+
+        $listEmpty = $this->getJson(route('v1.master-data.beds.index', ['availability' => 'kosong']))
+            ->assertOk();
+        expect(collect($listEmpty->json('data'))->pluck('id')->all())->toContain($bedNullTersedia->id)
+            ->and(collect($listEmpty->json('data'))->pluck('id')->all())->not->toContain($bedRanap->id);
+
+        // Lookup availability=terpakai dan detail menampilkan $bedRanap sebagai terpakai
+        $this->getJson(route('v1.master-data.beds.show', $bedRanap->id))
+            ->assertOk()
+            ->assertJsonPath('data.availability', 'terpakai');
+        $lookupOccupied = $this->getJson(route('v1.lookups.beds', ['availability' => 'terpakai']))
+            ->assertOk();
+        expect(collect($lookupOccupied->json('data'))->pluck('id')->all())->toContain($bedRanap->id);
+
+        // P1: Setelah pasien keluar (cek_ranap='Keluar'), bed kembali ditawarkan sebagai kosong
+        DB::table('trx_bed')->where('id', $trxId)->update([
+            'cek_ranap' => 'Keluar',
+            'waktu_keluar_ranap' => '2026-12-07 12:00:00',
+        ]);
+
+        $lookupAfterCheckout = $this->getJson(route('v1.lookups.beds', ['availability' => 'kosong']))
+            ->assertOk();
+        expect(collect($lookupAfterCheckout->json('data'))->pluck('id')->all())->toContain($bedRanap->id);
     });
 });

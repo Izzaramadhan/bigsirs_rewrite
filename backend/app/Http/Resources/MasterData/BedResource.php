@@ -20,7 +20,7 @@ final class BedResource extends JsonResource
             'display_name' => $this->whenLoaded('room', fn (): string => $this->formatDisplayName()),
             'name' => $this->nama,
             'description' => ($this->deskripsi === null || $this->deskripsi === '') ? null : $this->deskripsi,
-            'availability' => $this->tersedia ?? 'kosong',
+            'availability' => $this->effectiveAvailability(),
             'is_active' => $this->isActive(),
             'status' => $this->status->value,
             'created_at' => $this->created_at,

@@ -12,22 +12,30 @@ final class RoomReferences
     /** Jalankan selama transaksi setelah baris kamar dikunci. */
     public function exist(int $roomId): bool
     {
-        foreach ([
-            ['table' => 'ref_bed', 'key' => 'id', 'marker' => DeletedMarker::ZeroDate],
-            ['table' => 'ref_ruang', 'key' => 'id_ruang', 'marker' => DeletedMarker::Null],
-        ] as $ref) {
-            if (! Schema::hasTable($ref['table'])) {
-                continue;
-            }
+        return $this->hasBed($roomId) || $this->hasRuang($roomId);
+    }
 
-            $query = DB::table($ref['table'])->where('id_kamar', $roomId);
-            NotDeletedScope::constrain($query, 'deleted_at', $ref['marker']);
+    /** Jalankan selama transaksi setelah baris kamar dikunci. */
+    public function hasBed(int $roomId): bool
+    {
+        return $this->hasReferenceRow('ref_bed', 'id', $roomId, DeletedMarker::ZeroDate);
+    }
 
-            if ($query->lockForUpdate()->first([$ref['key']]) !== null) {
-                return true;
-            }
+    /** Jalankan selama transaksi setelah baris kamar dikunci. */
+    public function hasRuang(int $roomId): bool
+    {
+        return $this->hasReferenceRow('ref_ruang', 'id_ruang', $roomId, DeletedMarker::Null);
+    }
+
+    private function hasReferenceRow(string $table, string $key, int $roomId, DeletedMarker $marker): bool
+    {
+        if (! Schema::hasTable($table)) {
+            return false;
         }
 
-        return false;
+        $query = DB::table($table)->where('id_kamar', $roomId);
+        NotDeletedScope::constrain($query, 'deleted_at', $marker);
+
+        return $query->lockForUpdate()->first([$key]) !== null;
     }
 }

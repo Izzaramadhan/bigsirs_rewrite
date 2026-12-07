@@ -30,17 +30,22 @@ final class RoomOptionsController
         if ($request->has('is_active') && $request->validated('is_active') !== null) {
             $flag = $request->boolean('is_active') ? ActiveFlag::Active : ActiveFlag::Inactive;
             $query->where(function (Builder $where) use ($flag, $selectedIds): void {
-                $where->where('status', $flag);
+                if ($flag === ActiveFlag::Active) {
+                    $where->where(static fn (Builder $active) => Room::constrainOperationalActive($active));
+                } else {
+                    $where->where('status', ActiveFlag::Inactive);
+                }
                 if ($selectedIds !== []) {
                     $where->orWhereIn('id', $selectedIds);
                 }
             });
         } elseif ($selectedIds !== []) {
             $query->where(function (Builder $where) use ($selectedIds): void {
-                $where->where('status', ActiveFlag::Active)->orWhereIn('id', $selectedIds);
+                $where->where(static fn (Builder $active) => Room::constrainOperationalActive($active))
+                    ->orWhereIn('id', $selectedIds);
             });
         } else {
-            $query->where('status', ActiveFlag::Active);
+            Room::constrainOperationalActive($query);
         }
 
         $wardId = $request->validated('ward_id');

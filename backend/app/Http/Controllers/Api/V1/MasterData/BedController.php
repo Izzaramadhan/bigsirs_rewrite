@@ -27,19 +27,22 @@ final class BedController
 
     public function index(ListBedsRequest $request): AnonymousResourceCollection
     {
-        return BedResource::collection($request->paginate(Bed::query()->with(self::RELATIONS)));
+        $query = Bed::query()->select('ref_bed.*')->with(self::RELATIONS);
+        Bed::selectHasActiveRanapFlag($query);
+
+        return BedResource::collection($request->paginate($query));
     }
 
     public function show(Bed $bed): BedResource
     {
-        return BedResource::make($bed->load(self::RELATIONS));
+        return BedResource::make($this->loadBed($bed));
     }
 
     public function store(SaveBedRequest $request, SaveBed $save): JsonResponse
     {
         $bed = $save->handle($request->toColumns());
 
-        return BedResource::make($bed->load(self::RELATIONS))->response()->setStatusCode(201);
+        return BedResource::make($this->loadBed($bed))->response()->setStatusCode(201);
     }
 
     public function update(
@@ -47,7 +50,7 @@ final class BedController
         Bed $bed,
         SaveBed $save,
     ): BedResource {
-        return BedResource::make($save->handle($request->toColumns(), $bed)->load(self::RELATIONS));
+        return BedResource::make($this->loadBed($save->handle($request->toColumns(), $bed)));
     }
 
     public function status(
@@ -55,9 +58,11 @@ final class BedController
         Bed $bed,
         SaveBed $save,
     ): BedResource {
-        return BedResource::make($save->handle([
+        $updated = $save->handle([
             'status' => $request->boolean('is_active') ? ActiveFlag::Active : ActiveFlag::Inactive,
-        ], $bed)->load(self::RELATIONS));
+        ], $bed);
+
+        return BedResource::make($this->loadBed($updated));
     }
 
     public function destroy(Bed $bed, DeleteBed $delete): Response
@@ -65,5 +70,13 @@ final class BedController
         $delete->handle($bed);
 
         return response()->noContent();
+    }
+
+    private function loadBed(Bed $bed): Bed
+    {
+        $query = Bed::query()->select('ref_bed.*')->with(self::RELATIONS);
+        Bed::selectHasActiveRanapFlag($query);
+
+        return $query->findOrFail($bed->id);
     }
 }

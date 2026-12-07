@@ -469,8 +469,9 @@ describe('Master Data Kamar', function () {
             ->assertUnprocessable()
             ->assertJsonPath('message', 'Kamar masih digunakan pada data bed atau ruang. Gunakan kamar lain atau arsipkan bed terkait terlebih dahulu.');
 
-        // Arsipkan ref_bed, tapi masih ada ref_ruang aktif (deleted_at NULL) -> tetap tolak
+        // Arsipkan ref_bed, tapi masih ada ref_ruang aktif (deleted_at NULL) -> tetap tolak hapus, pindah bangsal, dan ganti kelas
         DB::table('ref_bed')->where('id', $bedId)->update(['deleted_at' => '2026-12-07 10:00:00']);
+        $otherClass = Editor::actAs($this->staff->id, fn (): RoomClass => createRoomClassRecord(['nama' => 'Kelas Baru']));
         $ruangId = DB::table('ref_ruang')->insertGetId([
             'id_bangsal' => $wardA->id,
             'id_kamar' => $room->id,
@@ -481,17 +482,24 @@ describe('Master Data Kamar', function () {
             'id_user' => $this->staff->id,
         ]);
 
+        $this->putJson(route('v1.master-data.rooms.update', $room), [
+            'ward_id' => $wardA->id,
+            'room_class_id' => $otherClass->id,
+            'name' => 'Kamar Terpakai',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['room_class_id']);
+
         $this->deleteJson(route('v1.master-data.rooms.destroy', $room))->assertUnprocessable();
 
-        // Arsipkan ref_ruang -> pindah bangsal & arsip kamar berhasil
+        // Arsipkan ref_ruang -> ganti kelas, pindah bangsal & arsip kamar berhasil
         DB::table('ref_ruang')->where('id_ruang', $ruangId)->update(['deleted_at' => '2026-12-07 10:05:00']);
 
         $this->putJson(route('v1.master-data.rooms.update', $room), [
             'ward_id' => $wardB->id,
-            'room_class_id' => $roomClass->id,
+            'room_class_id' => $otherClass->id,
             'name' => 'Kamar Terpakai',
         ])->assertOk()
-            ->assertJsonPath('data.ward_id', $wardB->id);
+            ->assertJsonPath('data.ward_id', $wardB->id)
+            ->assertJsonPath('data.room_class_id', $otherClass->id);
 
         $this->deleteJson(route('v1.master-data.rooms.destroy', $room))->assertNoContent();
 

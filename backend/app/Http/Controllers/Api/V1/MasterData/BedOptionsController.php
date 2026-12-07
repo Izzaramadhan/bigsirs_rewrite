@@ -28,20 +28,27 @@ final class BedOptionsController
             ->orderBy('nama')
             ->orderBy('id');
 
+        Bed::selectHasActiveRanapFlag($query);
+
         if ($request->has('is_active') && $request->validated('is_active') !== null) {
             $flag = $request->boolean('is_active') ? ActiveFlag::Active : ActiveFlag::Inactive;
             $query->where(function (Builder $where) use ($flag, $selectedIds): void {
-                $where->where('status', $flag);
+                if ($flag === ActiveFlag::Active) {
+                    $where->where(static fn (Builder $active) => Bed::constrainOperationalActive($active));
+                } else {
+                    $where->where('status', ActiveFlag::Inactive);
+                }
                 if ($selectedIds !== []) {
                     $where->orWhereIn('id', $selectedIds);
                 }
             });
         } elseif ($selectedIds !== []) {
             $query->where(function (Builder $where) use ($selectedIds): void {
-                $where->where('status', ActiveFlag::Active)->orWhereIn('id', $selectedIds);
+                $where->where(static fn (Builder $active) => Bed::constrainOperationalActive($active))
+                    ->orWhereIn('id', $selectedIds);
             });
         } else {
-            $query->where('status', ActiveFlag::Active);
+            Bed::constrainOperationalActive($query);
         }
 
         $roomId = $request->validated('room_id');
@@ -51,7 +58,7 @@ final class BedOptionsController
 
         $availability = $request->validated('availability');
         if (is_string($availability) && $availability !== '') {
-            $query->where('tersedia', $availability);
+            Bed::applyAvailabilityFilter($query, $availability);
         }
 
         $roomClassId = $request->validated('room_class_id');
@@ -139,7 +146,7 @@ final class BedOptionsController
                     'display_name' => $displayName,
                     'name' => $bed->nama,
                     'description' => ($bed->deskripsi === null || $bed->deskripsi === '') ? null : $bed->deskripsi,
-                    'availability' => $bed->tersedia ?? 'kosong',
+                    'availability' => $bed->effectiveAvailability(),
                     'is_active' => $bed->isActive(),
                 ];
             });

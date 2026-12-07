@@ -1,0 +1,157 @@
+<?php
+
+namespace App\Http\Requests\MasterData\Icd9Cm;
+
+use Closure;
+use Illuminate\Foundation\Http\FormRequest;
+
+final class SaveIcd9CmRequest extends FormRequest
+{
+    protected function prepareForValidation(): void
+    {
+        $merge = [];
+
+        foreach (['code', 'name'] as $key) {
+            if (! $this->exists($key) || ! is_string($this->input($key))) {
+                continue;
+            }
+
+            $trimmed = trim(preg_replace('/\s+/', ' ', $this->input($key)) ?? '');
+            $merge[$key] = $trimmed === '' ? null : $trimmed;
+        }
+
+        foreach (['inacbg_code', 'inacbg_name'] as $key) {
+            if (! $this->exists($key) || ! is_string($this->input($key))) {
+                continue;
+            }
+
+            $trimmed = trim($this->input($key));
+            $merge[$key] = $trimmed === '' ? null : $trimmed;
+        }
+
+        foreach (['class_1_tariff', 'class_2_tariff', 'class_3_tariff', 'outpatient_tariff'] as $key) {
+            if ($this->exists($key) && $this->input($key) === '') {
+                $merge[$key] = null;
+            }
+        }
+
+        if ($this->has('is_active')) {
+            $bool = match ($this->input('is_active')) {
+                true, 1, '1', 'true' => true,
+                false, 0, '0', 'false' => false,
+                default => null,
+            };
+
+            if ($bool !== null) {
+                $merge['is_active'] = $bool;
+            }
+        }
+
+        if ($merge !== []) {
+            $this->merge($merge);
+        }
+    }
+
+    /** @return array<string, array<int, mixed>> */
+    public function rules(): array
+    {
+        $required = $this->isMethod('patch') ? ['sometimes', 'required'] : ['required'];
+
+        return [
+            'code' => ['bail', ...$required, 'string', 'max:255', self::latin1()],
+            'name' => ['bail', ...$required, 'string', 'max:65535', self::latin1()],
+            'inacbg_code' => ['bail', 'sometimes', 'nullable', 'string', 'max:100', self::latin1()],
+            'inacbg_name' => ['bail', 'sometimes', 'nullable', 'string', 'max:65535', self::latin1()],
+            'class_1_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999'],
+            'class_2_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999'],
+            'class_3_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999'],
+            'outpatient_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999'],
+            'is_active' => ['sometimes', 'boolean'],
+        ];
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return [
+            'code.required' => 'Kode ICD-9 wajib diisi.',
+            'code.max' => 'Kode ICD-9 maksimal 255 karakter.',
+            'name.required' => 'Nama ICD-9 wajib diisi.',
+            'name.max' => 'Nama ICD-9 maksimal 65535 karakter.',
+            'inacbg_code.max' => 'Kode INACBG maksimal 100 karakter.',
+            'class_1_tariff.numeric' => 'Tarif Kelas 1 harus berupa angka.',
+            'class_1_tariff.min' => 'Tarif Kelas 1 tidak boleh bernilai negatif.',
+            'class_1_tariff.max' => 'Tarif Kelas 1 terlalu besar.',
+            'class_2_tariff.numeric' => 'Tarif Kelas 2 harus berupa angka.',
+            'class_2_tariff.min' => 'Tarif Kelas 2 tidak boleh bernilai negatif.',
+            'class_2_tariff.max' => 'Tarif Kelas 2 terlalu besar.',
+            'class_3_tariff.numeric' => 'Tarif Kelas 3 harus berupa angka.',
+            'class_3_tariff.min' => 'Tarif Kelas 3 tidak boleh bernilai negatif.',
+            'class_3_tariff.max' => 'Tarif Kelas 3 terlalu besar.',
+            'outpatient_tariff.numeric' => 'Tarif rawat jalan harus berupa angka.',
+            'outpatient_tariff.min' => 'Tarif rawat jalan tidak boleh bernilai negatif.',
+            'outpatient_tariff.max' => 'Tarif rawat jalan terlalu besar.',
+            'is_active.boolean' => 'Status ICD-9 harus bernilai boolean.',
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    public function toColumns(): array
+    {
+        $validated = $this->validated();
+        $columns = [];
+
+        if (array_key_exists('code', $validated)) {
+            $columns['kode'] = (string) $validated['code'];
+        }
+
+        if (array_key_exists('name', $validated)) {
+            $columns['nama'] = (string) $validated['name'];
+        }
+
+        if (array_key_exists('inacbg_code', $validated)) {
+            $columns['kode_inacbg'] = $validated['inacbg_code'];
+        }
+
+        if (array_key_exists('inacbg_name', $validated)) {
+            $columns['deskripsi_inacbg'] = $validated['inacbg_name'];
+        }
+
+        if (array_key_exists('class_1_tariff', $validated)) {
+            $columns['tarif_kelas1'] = $validated['class_1_tariff'] === null ? null : (float) $validated['class_1_tariff'];
+        }
+
+        if (array_key_exists('class_2_tariff', $validated)) {
+            $columns['tarif_kelas2'] = $validated['class_2_tariff'] === null ? null : (float) $validated['class_2_tariff'];
+        }
+
+        if (array_key_exists('class_3_tariff', $validated)) {
+            $columns['tarif_kelas3'] = $validated['class_3_tariff'] === null ? null : (float) $validated['class_3_tariff'];
+        }
+
+        if (array_key_exists('outpatient_tariff', $validated)) {
+            $columns['tarif_rawat_jalan'] = $validated['outpatient_tariff'] === null ? null : (float) $validated['outpatient_tariff'];
+        }
+
+        if (array_key_exists('is_active', $validated)) {
+            $columns['status'] = $this->boolean('is_active') ? 1 : 0;
+        }
+
+        return $columns;
+    }
+
+    public static function latin1(): Closure
+    {
+        return static function (string $attribute, mixed $value, Closure $fail): void {
+            if (! is_string($value)) {
+                return;
+            }
+
+            $encoded = mb_convert_encoding($value, 'Windows-1252', 'UTF-8');
+
+            if (mb_convert_encoding($encoded, 'UTF-8', 'Windows-1252') !== $value) {
+                $fail('Kolom :attribute berisi karakter yang tidak didukung skema SIMRS.');
+            }
+        };
+    }
+}

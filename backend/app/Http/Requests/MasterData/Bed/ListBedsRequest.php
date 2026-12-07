@@ -4,6 +4,7 @@ namespace App\Http\Requests\MasterData\Bed;
 
 use App\Enums\ActiveFlag;
 use App\Http\Requests\ListRequest;
+use App\Models\MasterData\Bed;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Validation\Rule;
@@ -174,7 +175,9 @@ final class ListBedsRequest extends ListRequest
 
         $availability = $this->validated('availability');
         if (is_string($availability) && $availability !== '') {
-            $query->where($query->qualifyColumn('tersedia'), $availability);
+            /** @var Builder<Bed> $bedQuery */
+            $bedQuery = $query;
+            Bed::applyAvailabilityFilter($bedQuery, $availability);
         }
 
         $roomClassId = $this->validated('room_class_id');

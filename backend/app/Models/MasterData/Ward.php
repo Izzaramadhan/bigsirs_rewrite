@@ -9,6 +9,7 @@ use App\Models\Contracts\MarksDeletedRows;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -53,5 +54,14 @@ final class Ward extends Model implements MarksDeletedRows
     public function isActive(): bool
     {
         return $this->status === ActiveFlag::Active;
+    }
+
+    /** @param Builder<self> $query */
+    public static function constrainOperationalActive(Builder $query): void
+    {
+        $query->where('status', ActiveFlag::Active)
+            ->whereHas('floor', static function (Builder $floor): void {
+                Floor::constrainOperationalActive($floor);
+            });
     }
 }
