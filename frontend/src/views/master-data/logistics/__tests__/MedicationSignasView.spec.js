@@ -32,6 +32,9 @@ describe('MedicationSignasView.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     medicationSignasService.getMedicationSignas.mockResolvedValue(mockPaginatedResponse);
+    medicationSignasService.getMedicationSigna.mockImplementation(async (id) => ({
+      data: mockPaginatedResponse.data.find((s) => s.id === id) || mockPaginatedResponse.data[0]
+    }));
   });
 
   const mountView = () =>
@@ -128,7 +131,9 @@ describe('MedicationSignasView.vue', () => {
     // Click edit on first row
     const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0];
     await editBtn.trigger('click');
+    await flushPromises();
 
+    expect(medicationSignasService.getMedicationSigna).toHaveBeenCalledWith(1);
     expect(wrapper.text()).toContain('Edit Signa Obat');
 
     const formModal = wrapper.findComponent({ name: 'MedicationSignaFormModal' });
@@ -195,6 +200,7 @@ describe('MedicationSignasView.vue', () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain('Signa obat tidak dapat dihapus karena sedang digunakan dalam resep aktif.');
+    expect(deleteDialog.props('isOpen')).toBe(false);
   });
 
   it('adjusts pagination when deleting the only item on a subsequent page', async () => {
@@ -217,6 +223,44 @@ describe('MedicationSignasView.vue', () => {
     // Should fetch page 1 after deletion
     expect(medicationSignasService.getMedicationSignas).toHaveBeenLastCalledWith(
       expect.objectContaining({ page: 1 })
+    );
+  });
+
+  it('shows detail error alert when getMedicationSigna fails during edit', async () => {
+    medicationSignasService.getMedicationSigna.mockRejectedValue({
+      response: { data: { message: 'Detail signa obat gagal dimuat.' } }
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0];
+    await editBtn.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Detail signa obat gagal dimuat.');
+  });
+
+  it('resets filter when clicking "Atur Ulang Filter" on empty search result', async () => {
+    medicationSignasService.getMedicationSignas
+      .mockResolvedValueOnce(mockPaginatedResponse)
+      .mockResolvedValueOnce({ data: [], meta: { current_page: 1, last_page: 1, per_page: 10, total: 0 } })
+      .mockResolvedValueOnce(mockPaginatedResponse);
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const filters = wrapper.findComponent({ name: 'MedicationSignaFilters' });
+    filters.vm.$emit('filter', { key: 'search', value: 'tidak-ada' });
+    await flushPromises();
+
+    const resetBtn = wrapper.findAll('button').find((btn) => btn.text().includes('Atur Ulang Filter'));
+    expect(resetBtn).toBeDefined();
+    await resetBtn.trigger('click');
+    await flushPromises();
+
+    expect(medicationSignasService.getMedicationSignas).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ search: expect.anything() })
     );
   });
 });

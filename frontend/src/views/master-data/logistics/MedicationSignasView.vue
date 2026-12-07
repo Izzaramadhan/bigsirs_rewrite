@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue';
 import { useMedicationSignas } from '@/composables/useMedicationSignas';
+import { medicationSignasService } from '@/services/master-data/medicationSignas.service';
 import MedicationSignaTable from './components/MedicationSignaTable.vue';
 import MedicationSignaFilters from './components/MedicationSignaFilters.vue';
 import MedicationSignaFormModal from './components/MedicationSignaFormModal.vue';
@@ -32,6 +33,9 @@ const deleteDialogOpen = ref(false);
 const selectedSigna = ref(null);
 const signaToDelete = ref(null);
 const formErrors = ref({});
+const isLoadingDetail = ref(false);
+const detailError = ref('');
+let latestEditRequest = 0;
 
 const toast = ref({
   show: false,
@@ -49,15 +53,52 @@ const closeToast = () => {
 };
 
 const openAddModal = () => {
+  latestEditRequest++;
+  isLoadingDetail.value = false;
+  detailError.value = '';
   selectedSigna.value = null;
   formErrors.value = {};
   formModalOpen.value = true;
 };
 
-const openEditModal = (item) => {
+const openEditModal = async (item) => {
+  const requestId = ++latestEditRequest;
   selectedSigna.value = { ...item };
   formErrors.value = {};
+  detailError.value = '';
+  isLoadingDetail.value = true;
   formModalOpen.value = true;
+
+  try {
+    const response = await medicationSignasService.getMedicationSigna(item.id);
+    if (requestId !== latestEditRequest || !formModalOpen.value) {
+      return;
+    }
+
+    const detail = response?.data || response;
+    if (detail && detail.id !== undefined) {
+      selectedSigna.value = detail;
+    }
+  } catch (err) {
+    if (requestId !== latestEditRequest || !formModalOpen.value) {
+      return;
+    }
+    detailError.value = err.response?.data?.message || 'Gagal memuat detail signa obat.';
+  } finally {
+    if (requestId === latestEditRequest) {
+      isLoadingDetail.value = false;
+    }
+  }
+};
+
+const closeFormModal = () => {
+  if (submitting.value) return;
+  latestEditRequest++;
+  isLoadingDetail.value = false;
+  detailError.value = '';
+  formModalOpen.value = false;
+  selectedSigna.value = null;
+  formErrors.value = {};
 };
 
 const openDeleteDialog = (item) => {
@@ -73,6 +114,12 @@ const closeDeleteDialog = () => {
 
 const handleFilter = ({ key, value }) => {
   filters[key] = value;
+  pagination.current_page = 1;
+  fetchMedicationSignas();
+};
+
+const resetFilters = () => {
+  filters.search = '';
   pagination.current_page = 1;
   fetchMedicationSignas();
 };
@@ -143,6 +190,8 @@ const handleDeleteConfirm = async () => {
 
     fetchMedicationSignas();
   } else {
+    deleteDialogOpen.value = false;
+    signaToDelete.value = null;
     let errorMessage = 'Signa obat gagal dihapus. Silakan coba lagi.';
     if (typeof result.error === 'string') {
       errorMessage = result.error;
@@ -215,8 +264,13 @@ onMounted(() => {
           v-if="!loading && items.length === 0"
           :is-search="!!filters.search"
         >
-          <template #action v-if="!filters.search">
-            <button class="btn-primary" @click="openAddModal">Tambah Signa Obat</button>
+          <template #action>
+            <button v-if="filters.search" type="button" class="btn-secondary" @click="resetFilters">
+              Atur Ulang Filter
+            </button>
+            <button v-else type="button" class="btn-primary" @click="openAddModal">
+              Tambah Signa Obat
+            </button>
           </template>
         </MasterDataEmptyState>
 
@@ -246,8 +300,10 @@ onMounted(() => {
       :is-open="formModalOpen"
       :signa="selectedSigna"
       :is-submitting="submitting"
+      :is-loading-detail="isLoadingDetail"
+      :detail-error="detailError"
       :errors="formErrors"
-      @close="formModalOpen = false"
+      @close="closeFormModal"
       @submit="handleFormSubmit"
     />
 

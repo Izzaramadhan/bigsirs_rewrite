@@ -45,6 +45,9 @@ describe('MedicinePackagesView.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     medicinePackagesService.getMedicinePackages.mockResolvedValue(mockPaginatedResponse);
+    medicinePackagesService.getMedicinePackage.mockImplementation(async (id) => ({
+      data: mockPaginatedResponse.data.find((pkg) => pkg.id === id) || mockPaginatedResponse.data[0]
+    }));
   });
 
   const mountView = () =>
@@ -157,7 +160,9 @@ describe('MedicinePackagesView.vue', () => {
     // Click edit on first row
     const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0];
     await editBtn.trigger('click');
+    await flushPromises();
 
+    expect(medicinePackagesService.getMedicinePackage).toHaveBeenCalledWith(1);
     expect(wrapper.text()).toContain('Edit Paket Obat');
 
     const formModal = wrapper.findComponent({ name: 'MedicinePackageFormModal' });
@@ -223,6 +228,7 @@ describe('MedicinePackagesView.vue', () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain('Paket obat tidak dapat dihapus karena sedang aktif digunakan pada transaksi resep.');
+    expect(deleteDialog.props('isOpen')).toBe(false);
   });
 
   it('adjusts pagination when deleting the only item on a subsequent page', async () => {
@@ -245,6 +251,44 @@ describe('MedicinePackagesView.vue', () => {
     // Should fetch page 1 after deletion
     expect(medicinePackagesService.getMedicinePackages).toHaveBeenLastCalledWith(
       expect.objectContaining({ page: 1 })
+    );
+  });
+
+  it('shows detail error alert when getMedicinePackage fails during edit', async () => {
+    medicinePackagesService.getMedicinePackage.mockRejectedValue({
+      response: { data: { message: 'Detail paket obat gagal dimuat.' } }
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0];
+    await editBtn.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Detail paket obat gagal dimuat.');
+  });
+
+  it('resets filter when clicking "Atur Ulang Filter" on empty search result', async () => {
+    medicinePackagesService.getMedicinePackages
+      .mockResolvedValueOnce(mockPaginatedResponse)
+      .mockResolvedValueOnce({ data: [], meta: { current_page: 1, last_page: 1, per_page: 10, total: 0 } })
+      .mockResolvedValueOnce(mockPaginatedResponse);
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const filters = wrapper.findComponent({ name: 'MedicinePackageFilters' });
+    filters.vm.$emit('filter', { key: 'search', value: 'tidak-ada' });
+    await flushPromises();
+
+    const resetBtn = wrapper.findAll('button').find((btn) => btn.text().includes('Atur Ulang Filter'));
+    expect(resetBtn).toBeDefined();
+    await resetBtn.trigger('click');
+    await flushPromises();
+
+    expect(medicinePackagesService.getMedicinePackages).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ search: expect.anything() })
     );
   });
 });

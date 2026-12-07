@@ -70,6 +70,11 @@ describe('MedicinesView.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     medicinesService.getMedicines.mockResolvedValue(mockPaginatedResponse);
+    medicinesService.getMedicine.mockImplementation((id) =>
+      Promise.resolve({
+        data: mockPaginatedResponse.data.find((item) => item.id === id) || mockPaginatedResponse.data[0]
+      })
+    );
   });
 
   const mountView = () =>
@@ -176,7 +181,9 @@ describe('MedicinesView.vue', () => {
     // Click edit on first row
     const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0];
     await editBtn.trigger('click');
+    await flushPromises();
 
+    expect(medicinesService.getMedicine).toHaveBeenCalledWith(1);
     expect(wrapper.text()).toContain('Edit Obat');
 
     const formModal = wrapper.findComponent({ name: 'MedicineFormModal' });
@@ -241,5 +248,98 @@ describe('MedicinesView.vue', () => {
     expect(medicinesService.getMedicines).toHaveBeenLastCalledWith(
       expect.objectContaining({ page: 1 })
     );
+  });
+
+  it('ignores stale list responses when a newer request resolves first', async () => {
+    let resolveFirst;
+    let resolveSecond;
+    medicinesService.getMedicines
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+
+    const wrapper = mountView();
+    const filterComp = wrapper.findComponent({ name: 'MedicineFilters' });
+    filterComp.vm.$emit('filter', { key: 'search', value: 'Amoxicillin' });
+
+    resolveSecond({
+      data: [mockPaginatedResponse.data[1]],
+      meta: { current_page: 1, last_page: 1, per_page: 10, total: 1 }
+    });
+    await flushPromises();
+
+    resolveFirst(mockPaginatedResponse);
+    await flushPromises();
+
+    const rows = wrapper.findAll('tbody tr');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].text()).toContain('Amoxicillin 500mg');
+  });
+
+  it('displays detail error and locks submit when fetching medicine detail fails', async () => {
+    medicinesService.getMedicine.mockRejectedValueOnce({
+      response: { data: { message: 'Obat tidak ditemukan.' } }
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0];
+    await editBtn.trigger('click');
+    await flushPromises();
+
+    const formModal = wrapper.findComponent({ name: 'MedicineFormModal' });
+    expect(formModal.text()).toContain('Obat tidak ditemukan.');
+    expect(formModal.find('button[type="submit"]').attributes('disabled')).toBeDefined();
+
+    await formModal.find('form').trigger('submit');
+    await flushPromises();
+    expect(medicinesService.updateMedicine).not.toHaveBeenCalled();
+  });
+
+  it('closes delete dialog and shows error toast when archive is rejected with 422', async () => {
+    medicinesService.deleteMedicine.mockRejectedValueOnce({
+      response: {
+        status: 422,
+        data: { message: 'Obat masih digunakan pada data faktur.' }
+      }
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const deleteBtn = wrapper.findAll('tbody tr')[0].findAll('button')[1];
+    await deleteBtn.trigger('click');
+
+    const deleteDialog = wrapper.findComponent({ name: 'MasterDataDeleteDialog' });
+    deleteDialog.vm.$emit('confirm');
+    await flushPromises();
+
+    expect(deleteDialog.props('isOpen')).toBe(false);
+    expect(wrapper.text()).toContain('Obat masih digunakan pada data faktur.');
+  });
+
+  it('renders "Atur Ulang Filter" on empty search result and resets filter on click', async () => {
+    medicinesService.getMedicines
+      .mockResolvedValueOnce(mockPaginatedResponse)
+      .mockResolvedValueOnce({
+        data: [],
+        meta: { current_page: 1, last_page: 1, per_page: 10, total: 0 }
+      })
+      .mockResolvedValueOnce(mockPaginatedResponse);
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const filterComp = wrapper.findComponent({ name: 'MedicineFilters' });
+    filterComp.vm.$emit('filter', { key: 'search', value: 'TidakAda' });
+    await flushPromises();
+
+    const resetBtn = wrapper.findAll('button').find((btn) => btn.text().includes('Atur Ulang Filter'));
+    expect(resetBtn).toBeTruthy();
+
+    await resetBtn.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2);
   });
 });

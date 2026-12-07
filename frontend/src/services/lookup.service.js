@@ -133,24 +133,45 @@ class LookupService {
     return extractCollection(response)
   }
 
+  async getAllLookupPages(url, params = {}) {
+    const firstResponse = await axios.get(url, { params })
+    const firstItems = extractCollection(firstResponse)
+    const meta = firstResponse?.data?.meta
+
+    if (!meta || params.page || (meta.current_page ?? 1) >= (meta.last_page ?? 1)) {
+      return firstItems
+    }
+
+    const allItems = [...firstItems]
+    for (let page = (meta.current_page ?? 1) + 1; page <= meta.last_page; page += 1) {
+      const nextResponse = await axios.get(url, {
+        params: { ...params, page }
+      })
+      allItems.push(...extractCollection(nextResponse))
+    }
+
+    return allItems
+  }
+
   async getMedicineUnits(params = {}) {
-    const response = await axios.get('/lookups/medicine-units', { params })
-    return extractCollection(response)
+    return this.getAllLookupPages('/lookups/medicine-units', params)
   }
 
   async getMedicineCategories(params = {}) {
-    const response = await axios.get('/lookups/medicine-categories', { params })
-    return extractCollection(response)
+    return this.getAllLookupPages('/lookups/medicine-categories', params)
   }
 
   async getMedicineClassifications(params = {}) {
-    const response = await axios.get('/lookups/medicine-classifications', { params })
-    return extractCollection(response)
+    return this.getAllLookupPages('/lookups/medicine-classifications', params)
   }
 
   async getMedicineRoutes(params = {}) {
-    const response = await axios.get('/lookups/medicine-routes', { params })
-    return extractCollection(response)
+    return this.getAllLookupPages('/lookups/medicine-routes', params)
+  }
+
+  async getMedicinesPage(params = {}) {
+    const response = await axios.get('/lookups/medicines', { params })
+    return response.data
   }
 
   async getGenericMedicines(params = {}) {

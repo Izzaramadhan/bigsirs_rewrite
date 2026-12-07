@@ -34,6 +34,9 @@ describe('MedicationRoutesView.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     medicineRoutesService.getMedicineRoutes.mockResolvedValue(mockPaginatedResponse);
+    medicineRoutesService.getMedicineRoute.mockImplementation(async (id) => ({
+      data: mockPaginatedResponse.data.find((r) => r.id === id) || mockPaginatedResponse.data[0]
+    }));
   });
 
   const mountView = () =>
@@ -137,7 +140,9 @@ describe('MedicationRoutesView.vue', () => {
     // Click edit on first row
     const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0];
     await editBtn.trigger('click');
+    await flushPromises();
 
+    expect(medicineRoutesService.getMedicineRoute).toHaveBeenCalledWith(1);
     expect(wrapper.text()).toContain('Edit Jalur Masuk Obat');
 
     const formModal = wrapper.findComponent({ name: 'MedicationRouteFormModal' });
@@ -204,6 +209,7 @@ describe('MedicationRoutesView.vue', () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain('Jalur masuk obat tidak dapat dihapus karena sudah digunakan pada data obat.');
+    expect(deleteDialog.props('isOpen')).toBe(false);
   });
 
   it('adjusts pagination when deleting the only item on a subsequent page', async () => {
@@ -226,6 +232,44 @@ describe('MedicationRoutesView.vue', () => {
     // Should fetch page 1 after deletion
     expect(medicineRoutesService.getMedicineRoutes).toHaveBeenLastCalledWith(
       expect.objectContaining({ page: 1 })
+    );
+  });
+
+  it('shows detail error alert when getMedicineRoute fails during edit', async () => {
+    medicineRoutesService.getMedicineRoute.mockRejectedValue({
+      response: { data: { message: 'Detail jalur masuk obat gagal dimuat.' } }
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0];
+    await editBtn.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Detail jalur masuk obat gagal dimuat.');
+  });
+
+  it('resets filter when clicking "Atur Ulang Filter" on empty search result', async () => {
+    medicineRoutesService.getMedicineRoutes
+      .mockResolvedValueOnce(mockPaginatedResponse)
+      .mockResolvedValueOnce({ data: [], meta: { current_page: 1, last_page: 1, per_page: 10, total: 0 } })
+      .mockResolvedValueOnce(mockPaginatedResponse);
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const filters = wrapper.findComponent({ name: 'MedicationRouteFilters' });
+    filters.vm.$emit('filter', { key: 'search', value: 'tidak-ada' });
+    await flushPromises();
+
+    const resetBtn = wrapper.findAll('button').find((btn) => btn.text().includes('Atur Ulang Filter'));
+    expect(resetBtn).toBeDefined();
+    await resetBtn.trigger('click');
+    await flushPromises();
+
+    expect(medicineRoutesService.getMedicineRoutes).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ search: expect.anything() })
     );
   });
 });

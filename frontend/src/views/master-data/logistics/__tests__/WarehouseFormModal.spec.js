@@ -140,4 +140,40 @@ describe('WarehouseFormModal.vue', () => {
 
     expect(wrapper.emitted('close')).toBeTruthy();
   });
+
+  it('enforces maxlength 50 on name, code, and description and rejects > 50 chars on submit', async () => {
+    const wrapper = mountModal();
+
+    expect(wrapper.find('input#name').attributes('maxlength')).toBe('50');
+    expect(wrapper.find('input#code').attributes('maxlength')).toBe('50');
+    expect(wrapper.find('textarea#description').attributes('maxlength')).toBe('50');
+
+    await wrapper.find('input#name').setValue('A'.repeat(51));
+    await wrapper.find('input#code').setValue('B'.repeat(51));
+    await wrapper.find('textarea#description').setValue('C'.repeat(51));
+
+    await wrapper.find('form').trigger('submit');
+
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.text()).toContain('Nama gudang maksimal 50 karakter.');
+    expect(wrapper.text()).toContain('Kode gudang maksimal 50 karakter.');
+    expect(wrapper.text()).toContain('Deskripsi gudang maksimal 50 karakter.');
+  });
+
+  it('shows detail loading and error banners and blocks submission', async () => {
+    const loadingWrapper = mountModal({
+      isLoadingDetail: true
+    });
+    expect(loadingWrapper.text()).toContain('Memuat detail gudang...');
+    expect(loadingWrapper.find('button[type="submit"]').attributes('disabled')).toBeDefined();
+
+    const errorWrapper = mountModal({
+      detailError: 'Gagal memuat detail gudang.',
+      warehouse: { id: 1, name: 'Gudang Utama' }
+    });
+    expect(errorWrapper.text()).toContain('Gagal memuat detail gudang.');
+    expect(errorWrapper.find('input#name').attributes('disabled')).toBeDefined();
+    await errorWrapper.find('form').trigger('submit');
+    expect(errorWrapper.emitted('submit')).toBeFalsy();
+  });
 });

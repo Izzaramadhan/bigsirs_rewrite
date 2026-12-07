@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue';
 import { useMedicinePackages } from '@/composables/useMedicinePackages';
+import { medicinePackagesService } from '@/services/master-data/medicinePackages.service';
 import MedicinePackageTable from './components/MedicinePackageTable.vue';
 import MedicinePackageFilters from './components/MedicinePackageFilters.vue';
 import MedicinePackageFormModal from './components/MedicinePackageFormModal.vue';
@@ -32,6 +33,9 @@ const deleteDialogOpen = ref(false);
 const selectedPackage = ref(null);
 const packageToDelete = ref(null);
 const formErrors = ref({});
+const isLoadingDetail = ref(false);
+const detailError = ref('');
+let latestEditRequest = 0;
 
 const toast = ref({
   show: false,
@@ -49,15 +53,52 @@ const closeToast = () => {
 };
 
 const openAddModal = () => {
+  latestEditRequest++;
+  isLoadingDetail.value = false;
+  detailError.value = '';
   selectedPackage.value = null;
   formErrors.value = {};
   formModalOpen.value = true;
 };
 
-const openEditModal = (item) => {
+const openEditModal = async (item) => {
+  const requestId = ++latestEditRequest;
   selectedPackage.value = JSON.parse(JSON.stringify(item));
   formErrors.value = {};
+  detailError.value = '';
+  isLoadingDetail.value = true;
   formModalOpen.value = true;
+
+  try {
+    const response = await medicinePackagesService.getMedicinePackage(item.id);
+    if (requestId !== latestEditRequest || !formModalOpen.value) {
+      return;
+    }
+
+    const detail = response?.data || response;
+    if (detail && detail.id !== undefined) {
+      selectedPackage.value = detail;
+    }
+  } catch (err) {
+    if (requestId !== latestEditRequest || !formModalOpen.value) {
+      return;
+    }
+    detailError.value = err.response?.data?.message || 'Gagal memuat detail paket obat.';
+  } finally {
+    if (requestId === latestEditRequest) {
+      isLoadingDetail.value = false;
+    }
+  }
+};
+
+const closeFormModal = () => {
+  if (submitting.value) return;
+  latestEditRequest++;
+  isLoadingDetail.value = false;
+  detailError.value = '';
+  formModalOpen.value = false;
+  selectedPackage.value = null;
+  formErrors.value = {};
 };
 
 const openDeleteDialog = (item) => {
@@ -73,6 +114,12 @@ const closeDeleteDialog = () => {
 
 const handleFilter = ({ key, value }) => {
   filters[key] = value;
+  pagination.current_page = 1;
+  fetchMedicinePackages();
+};
+
+const resetFilters = () => {
+  filters.search = '';
   pagination.current_page = 1;
   fetchMedicinePackages();
 };
@@ -143,6 +190,8 @@ const handleDeleteConfirm = async () => {
 
     fetchMedicinePackages();
   } else {
+    deleteDialogOpen.value = false;
+    packageToDelete.value = null;
     let errorMessage = 'Paket obat gagal dihapus. Silakan coba lagi.';
     if (typeof result.error === 'string') {
       errorMessage = result.error;
@@ -215,8 +264,13 @@ onMounted(() => {
           v-if="!loading && items.length === 0"
           :is-search="!!filters.search"
         >
-          <template #action v-if="!filters.search">
-            <button class="btn-primary" @click="openAddModal">Tambah Paket Obat</button>
+          <template #action>
+            <button v-if="filters.search" type="button" class="btn-secondary" @click="resetFilters">
+              Atur Ulang Filter
+            </button>
+            <button v-else type="button" class="btn-primary" @click="openAddModal">
+              Tambah Paket Obat
+            </button>
           </template>
         </MasterDataEmptyState>
 
@@ -246,8 +300,10 @@ onMounted(() => {
       :is-open="formModalOpen"
       :package-data="selectedPackage"
       :is-submitting="submitting"
+      :is-loading-detail="isLoadingDetail"
+      :detail-error="detailError"
       :errors="formErrors"
-      @close="formModalOpen = false"
+      @close="closeFormModal"
       @submit="handleFormSubmit"
     />
 

@@ -19,6 +19,14 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  isLoadingDetail: {
+    type: Boolean,
+    default: false
+  },
+  detailError: {
+    type: String,
+    default: ''
+  },
   errors: {
     type: Object,
     default: () => ({})
@@ -97,9 +105,25 @@ const fieldError = (field) => {
 const validateClient = () => {
   Object.keys(clientErrors).forEach((k) => delete clientErrors[k]);
   let isValid = true;
+  const trimmedName = form.name ? form.name.trim() : '';
+  const trimmedCode = form.code ? form.code.trim() : '';
+  const trimmedDescription = form.description ? form.description.trim() : '';
 
-  if (!form.name || !form.name.trim()) {
+  if (!trimmedName) {
     clientErrors.name = 'Nama gudang wajib diisi.';
+    isValid = false;
+  } else if (trimmedName.length > 50) {
+    clientErrors.name = 'Nama gudang maksimal 50 karakter.';
+    isValid = false;
+  }
+
+  if (trimmedCode.length > 50) {
+    clientErrors.code = 'Kode gudang maksimal 50 karakter.';
+    isValid = false;
+  }
+
+  if (trimmedDescription.length > 50) {
+    clientErrors.description = 'Deskripsi gudang maksimal 50 karakter.';
     isValid = false;
   }
 
@@ -107,7 +131,7 @@ const validateClient = () => {
 };
 
 const handleSubmit = () => {
-  if (props.isSubmitting) return;
+  if (props.isSubmitting || props.isLoadingDetail || Boolean(props.detailError)) return;
   if (!validateClient()) return;
 
   const payload = {
@@ -125,12 +149,20 @@ const handleSubmit = () => {
     :is-open="isOpen"
     :title="currentWarehouse() ? 'Edit Gudang' : 'Tambah Gudang'"
     :submit-text="currentWarehouse() ? 'Perbarui' : 'Simpan'"
-    :is-submitting="isSubmitting"
+    :is-submitting="isSubmitting || isLoadingDetail"
     size="md"
     @close="emit('close')"
     @submit="handleSubmit"
   >
     <div class="modal-form-container">
+      <!-- Detail State Banners -->
+      <div v-if="isLoadingDetail" class="alert-info" role="status">
+        Memuat detail gudang...
+      </div>
+      <div v-else-if="detailError" class="alert-error" role="alert">
+        {{ detailError }}
+      </div>
+
       <!-- General Error Alert -->
       <div v-if="errors?.general" class="alert-error" role="alert">
         {{ errors.general }}
@@ -147,9 +179,9 @@ const handleSubmit = () => {
             class="form-control"
             :class="{ 'is-invalid': fieldError('name') }"
             placeholder="Masukkan nama gudang"
-            maxlength="255"
+            maxlength="50"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('name')"
             required
           />
@@ -170,7 +202,7 @@ const handleSubmit = () => {
             placeholder="Masukkan kode gudang"
             maxlength="50"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('code')"
           />
           <div v-if="fieldError('code')" class="invalid-feedback">
@@ -187,8 +219,9 @@ const handleSubmit = () => {
             class="form-control form-textarea"
             :class="{ 'is-invalid': fieldError('description') }"
             placeholder="Masukkan deskripsi gudang"
+            maxlength="50"
             rows="3"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('description')"
           ></textarea>
           <div v-if="fieldError('description')" class="invalid-feedback">
@@ -205,6 +238,15 @@ const handleSubmit = () => {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
+}
+
+.alert-info {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
 }
 
 .alert-error {

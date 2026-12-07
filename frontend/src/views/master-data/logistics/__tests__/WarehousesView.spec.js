@@ -36,6 +36,9 @@ describe('WarehousesView.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     warehouseService.getWarehouses.mockResolvedValue(mockPaginatedResponse);
+    warehouseService.getWarehouse.mockImplementation(async (id) => ({
+      data: mockPaginatedResponse.data.find((w) => w.id === id) || mockPaginatedResponse.data[0]
+    }));
   });
 
   const mountView = () =>
@@ -143,7 +146,9 @@ describe('WarehousesView.vue', () => {
     // Click edit on first row
     const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0];
     await editBtn.trigger('click');
+    await flushPromises();
 
+    expect(warehouseService.getWarehouse).toHaveBeenCalledWith(1);
     expect(wrapper.text()).toContain('Edit Gudang');
 
     const formModal = wrapper.findComponent({ name: 'WarehouseFormModal' });
@@ -210,6 +215,7 @@ describe('WarehousesView.vue', () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain('Gudang tidak dapat dihapus karena masih digunakan sebagai gudang default pada poliklinik.');
+    expect(deleteDialog.props('isOpen')).toBe(false);
   });
 
   it('adjusts pagination when deleting the only item on a subsequent page', async () => {
@@ -232,6 +238,44 @@ describe('WarehousesView.vue', () => {
     // Should fetch page 1 after deletion
     expect(warehouseService.getWarehouses).toHaveBeenLastCalledWith(
       expect.objectContaining({ page: 1 })
+    );
+  });
+
+  it('shows detail error alert when getWarehouse fails during edit', async () => {
+    warehouseService.getWarehouse.mockRejectedValue({
+      response: { data: { message: 'Detail gudang gagal dimuat.' } }
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0];
+    await editBtn.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Detail gudang gagal dimuat.');
+  });
+
+  it('resets filter when clicking "Atur Ulang Filter" on empty search result', async () => {
+    warehouseService.getWarehouses
+      .mockResolvedValueOnce(mockPaginatedResponse)
+      .mockResolvedValueOnce({ data: [], meta: { current_page: 1, last_page: 1, per_page: 10, total: 0 } })
+      .mockResolvedValueOnce(mockPaginatedResponse);
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const filters = wrapper.findComponent({ name: 'WarehouseFilters' });
+    filters.vm.$emit('filter', { key: 'search', value: 'tidak-ada' });
+    await flushPromises();
+
+    const resetBtn = wrapper.findAll('button').find((btn) => btn.text().includes('Atur Ulang Filter'));
+    expect(resetBtn).toBeDefined();
+    await resetBtn.trigger('click');
+    await flushPromises();
+
+    expect(warehouseService.getWarehouses).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ search: expect.anything() })
     );
   });
 });

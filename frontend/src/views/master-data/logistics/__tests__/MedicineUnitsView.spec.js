@@ -34,6 +34,11 @@ describe('MedicineUnitsView.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     medicineUnitsService.getMedicineUnits.mockResolvedValue(mockPaginatedResponse);
+    medicineUnitsService.getMedicineUnit.mockImplementation((id) =>
+      Promise.resolve({
+        data: mockPaginatedResponse.data.find((item) => item.id === id) || mockPaginatedResponse.data[0]
+      })
+    );
   });
 
   const mountView = () =>
@@ -136,7 +141,9 @@ describe('MedicineUnitsView.vue', () => {
     // Click edit on first row
     const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0];
     await editBtn.trigger('click');
+    await flushPromises();
 
+    expect(medicineUnitsService.getMedicineUnit).toHaveBeenCalledWith(1);
     expect(wrapper.text()).toContain('Edit Satuan Obat');
 
     const formModal = wrapper.findComponent({ name: 'MedicineUnitFormModal' });
@@ -199,5 +206,98 @@ describe('MedicineUnitsView.vue', () => {
     expect(medicineUnitsService.getMedicineUnits).toHaveBeenLastCalledWith(
       expect.objectContaining({ page: 1 })
     );
+  });
+
+  it('ignores stale list responses when a newer request resolves first', async () => {
+    let resolveFirst;
+    let resolveSecond;
+    medicineUnitsService.getMedicineUnits
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+
+    const wrapper = mountView();
+    const filterComp = wrapper.findComponent({ name: 'MedicineUnitFilters' });
+    filterComp.vm.$emit('filter', { key: 'search', value: 'Kapsul' });
+
+    resolveSecond({
+      data: [{ id: 2, name: 'Kapsul', description: null }],
+      meta: { current_page: 1, last_page: 1, per_page: 10, total: 1 }
+    });
+    await flushPromises();
+
+    resolveFirst(mockPaginatedResponse);
+    await flushPromises();
+
+    const rows = wrapper.findAll('tbody tr');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].text()).toContain('Kapsul');
+  });
+
+  it('displays detail error and locks submit when fetching unit detail fails', async () => {
+    medicineUnitsService.getMedicineUnit.mockRejectedValueOnce({
+      response: { data: { message: 'Satuan obat tidak ditemukan.' } }
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const editBtn = wrapper.findAll('tbody tr')[0].findAll('button')[0];
+    await editBtn.trigger('click');
+    await flushPromises();
+
+    const formModal = wrapper.findComponent({ name: 'MedicineUnitFormModal' });
+    expect(formModal.text()).toContain('Satuan obat tidak ditemukan.');
+    expect(formModal.find('button[type="submit"]').attributes('disabled')).toBeDefined();
+
+    await formModal.find('form').trigger('submit');
+    await flushPromises();
+    expect(medicineUnitsService.updateMedicineUnit).not.toHaveBeenCalled();
+  });
+
+  it('closes delete dialog and shows error toast when archive is rejected with 422', async () => {
+    medicineUnitsService.deleteMedicineUnit.mockRejectedValueOnce({
+      response: {
+        status: 422,
+        data: { message: 'Satuan obat masih digunakan oleh data obat.' }
+      }
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const deleteBtn = wrapper.findAll('tbody tr')[0].findAll('button')[1];
+    await deleteBtn.trigger('click');
+
+    const deleteDialog = wrapper.findComponent({ name: 'MasterDataDeleteDialog' });
+    deleteDialog.vm.$emit('confirm');
+    await flushPromises();
+
+    expect(deleteDialog.props('isOpen')).toBe(false);
+    expect(wrapper.text()).toContain('Satuan obat masih digunakan oleh data obat.');
+  });
+
+  it('renders "Atur Ulang Filter" on empty search result and resets filter on click', async () => {
+    medicineUnitsService.getMedicineUnits
+      .mockResolvedValueOnce(mockPaginatedResponse)
+      .mockResolvedValueOnce({
+        data: [],
+        meta: { current_page: 1, last_page: 1, per_page: 10, total: 0 }
+      })
+      .mockResolvedValueOnce(mockPaginatedResponse);
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const filterComp = wrapper.findComponent({ name: 'MedicineUnitFilters' });
+    filterComp.vm.$emit('filter', { key: 'search', value: 'TidakAda' });
+    await flushPromises();
+
+    const resetBtn = wrapper.findAll('button').find((btn) => btn.text().includes('Atur Ulang Filter'));
+    expect(resetBtn).toBeTruthy();
+
+    await resetBtn.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2);
   });
 });

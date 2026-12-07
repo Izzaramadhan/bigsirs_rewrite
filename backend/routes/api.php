@@ -17,6 +17,8 @@ use App\Http\Controllers\Api\V1\MasterData\EducationController;
 use App\Http\Controllers\Api\V1\MasterData\EducationOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\EmployeeController;
 use App\Http\Controllers\Api\V1\MasterData\EmployeeOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\GenericMedicineController;
+use App\Http\Controllers\Api\V1\MasterData\GenericMedicineOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\GuarantorController;
 use App\Http\Controllers\Api\V1\MasterData\GuarantorOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\Icd9CmOptionsController;
@@ -30,6 +32,19 @@ use App\Http\Controllers\Api\V1\MasterData\LetterTypeController;
 use App\Http\Controllers\Api\V1\MasterData\LetterTypeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\MedicalProcedureController;
 use App\Http\Controllers\Api\V1\MasterData\MedicalProcedureOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\MedicationSignaController;
+use App\Http\Controllers\Api\V1\MasterData\MedicationSignaOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\MedicineCategoryController;
+use App\Http\Controllers\Api\V1\MasterData\MedicineCategoryOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\MedicineClassificationOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\MedicineController;
+use App\Http\Controllers\Api\V1\MasterData\MedicineOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\MedicinePackageController;
+use App\Http\Controllers\Api\V1\MasterData\MedicinePackageOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\MedicineRouteController;
+use App\Http\Controllers\Api\V1\MasterData\MedicineRouteOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\MedicineUnitController;
+use App\Http\Controllers\Api\V1\MasterData\MedicineUnitOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\OccupationController;
 use App\Http\Controllers\Api\V1\MasterData\OccupationOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\PolyclinicController;
@@ -58,12 +73,15 @@ use App\Http\Controllers\Api\V1\MasterData\ReportGroupOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\ServiceTypeController;
 use App\Http\Controllers\Api\V1\MasterData\ServiceTypeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\SpecializationOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\SupplierController;
+use App\Http\Controllers\Api\V1\MasterData\SupplierOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\TariffComponentController;
 use App\Http\Controllers\Api\V1\MasterData\TariffComponentOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\TariffTypeController;
 use App\Http\Controllers\Api\V1\MasterData\TariffTypeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\VillageController;
 use App\Http\Controllers\Api\V1\MasterData\VillageOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\WarehouseController;
 use App\Http\Controllers\Api\V1\MasterData\WarehouseOptionsController;
 use App\Models\MasterData\ActivityType;
 use App\Models\MasterData\DietType;
@@ -78,6 +96,12 @@ use App\Models\MasterData\LaboratoryGroup;
 use App\Models\MasterData\LaboratoryItem;
 use App\Models\MasterData\LetterType;
 use App\Models\MasterData\MedicalProcedure;
+use App\Models\MasterData\MedicationSigna;
+use App\Models\MasterData\Medicine;
+use App\Models\MasterData\MedicineCategory;
+use App\Models\MasterData\MedicinePackage;
+use App\Models\MasterData\MedicineRoute;
+use App\Models\MasterData\MedicineUnit;
 use App\Models\MasterData\Occupation;
 use App\Models\MasterData\Polyclinic;
 use App\Models\MasterData\Position;
@@ -92,9 +116,11 @@ use App\Models\MasterData\RadiologyType;
 use App\Models\MasterData\Regency;
 use App\Models\MasterData\ServiceType;
 use App\Models\MasterData\Specialization;
+use App\Models\MasterData\Supplier;
 use App\Models\MasterData\TariffComponent;
 use App\Models\MasterData\TariffType;
 use App\Models\MasterData\Village;
+use App\Models\MasterData\Warehouse;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->name('v1.')->group(function () {
@@ -113,8 +139,6 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::patch('polyclinics/{polyclinic}/status', [PolyclinicController::class, 'status'])->name('polyclinics.status');
                 Route::apiResource('polyclinics', PolyclinicController::class);
             });
-
-            Route::get('lookups/warehouses', WarehouseOptionsController::class)->name('lookups.warehouses');
         });
 
         Route::middleware('menu:'.Regency::MENU_LINK)->group(function () {
@@ -405,5 +429,103 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::get('lookups/radiology-groups', RadiologyGroupOptionsController::class)
             ->name('lookups.radiology-groups')
             ->middleware('menu:'.RadiologyGroup::MENU_LINK);
+
+        Route::middleware('menu:'.MedicineCategory::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['medicine_category' => '[0-9]+'])->group(function () {
+                Route::patch('medicine-categories/{medicine_category}/status', [MedicineCategoryController::class, 'status'])
+                    ->name('medicine-categories.status');
+                Route::apiResource('medicine-categories', MedicineCategoryController::class);
+            });
+        });
+
+        Route::get('lookups/medicine-categories', MedicineCategoryOptionsController::class)
+            ->name('lookups.medicine-categories')
+            ->middleware('menu:'.implode(',', [MedicineCategory::MENU_LINK, 'masterdata/obat/']));
+
+        Route::middleware('menu:'.MedicineUnit::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['medicine_unit' => '[0-9]+'])->group(function () {
+                Route::patch('medicine-units/{medicine_unit}/status', [MedicineUnitController::class, 'status'])
+                    ->name('medicine-units.status');
+                Route::apiResource('medicine-units', MedicineUnitController::class);
+            });
+        });
+
+        Route::get('lookups/medicine-units', MedicineUnitOptionsController::class)
+            ->name('lookups.medicine-units')
+            ->middleware('menu:'.implode(',', [MedicineUnit::MENU_LINK, 'masterdata/obat/']));
+
+        Route::middleware('menu:'.Medicine::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['medicine' => '[0-9]+', 'generic_medicine' => '[0-9]+'])->group(function () {
+                Route::patch('medicines/{medicine}/status', [MedicineController::class, 'status'])
+                    ->name('medicines.status');
+                Route::apiResource('medicines', MedicineController::class);
+
+                Route::apiResource('generic-medicines', GenericMedicineController::class)
+                    ->only(['index', 'show', 'store']);
+            });
+
+            Route::get('lookups/medicine-classifications', MedicineClassificationOptionsController::class)->name('lookups.medicine-classifications');
+            Route::get('lookups/generic-medicines', GenericMedicineOptionsController::class)->name('lookups.generic-medicines');
+        });
+
+        Route::get('lookups/medicines', MedicineOptionsController::class)
+            ->name('lookups.medicines')
+            ->middleware('menu:'.implode(',', [Medicine::MENU_LINK, MedicinePackage::MENU_LINK]));
+
+        Route::middleware('menu:'.MedicineRoute::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['medicine_route' => '[0-9]+'])->group(function () {
+                Route::patch('medicine-routes/{medicine_route}/status', [MedicineRouteController::class, 'status'])
+                    ->name('medicine-routes.status');
+                Route::apiResource('medicine-routes', MedicineRouteController::class);
+            });
+        });
+
+        Route::get('lookups/medicine-routes', MedicineRouteOptionsController::class)
+            ->name('lookups.medicine-routes')
+            ->middleware('menu:'.implode(',', [MedicineRoute::MENU_LINK, Medicine::MENU_LINK]));
+
+        Route::middleware('menu:'.Supplier::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['supplier' => '[0-9]+'])->group(function () {
+                Route::patch('suppliers/{supplier}/status', [SupplierController::class, 'status'])
+                    ->name('suppliers.status');
+                Route::apiResource('suppliers', SupplierController::class);
+            });
+
+            Route::get('lookups/suppliers', SupplierOptionsController::class)->name('lookups.suppliers');
+        });
+
+        Route::middleware('menu:'.Warehouse::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['warehouse' => '[0-9]+'])->group(function () {
+                Route::patch('warehouses/{warehouse}/status', [WarehouseController::class, 'status'])
+                    ->name('warehouses.status');
+                Route::apiResource('warehouses', WarehouseController::class);
+            });
+        });
+
+        Route::get('lookups/warehouses', WarehouseOptionsController::class)
+            ->name('lookups.warehouses')
+            ->middleware('menu:'.implode(',', [Warehouse::MENU_LINK, Polyclinic::MENU_LINK]));
+
+        Route::middleware('menu:'.MedicationSigna::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['medication_signa' => '[0-9]+'])->group(function () {
+                Route::patch('medication-signas/{medication_signa}/status', [MedicationSignaController::class, 'status'])
+                    ->name('medication-signas.status');
+                Route::apiResource('medication-signas', MedicationSignaController::class);
+            });
+
+            Route::get('lookups/medication-signas', MedicationSignaOptionsController::class)
+                ->name('lookups.medication-signas');
+        });
+
+        Route::middleware('menu:'.MedicinePackage::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['medicine_package' => '[0-9]+'])->group(function () {
+                Route::patch('medicine-packages/{medicine_package}/status', [MedicinePackageController::class, 'status'])
+                    ->name('medicine-packages.status');
+                Route::apiResource('medicine-packages', MedicinePackageController::class);
+            });
+
+            Route::get('lookups/medicine-packages', MedicinePackageOptionsController::class)
+                ->name('lookups.medicine-packages');
+        });
     });
 });

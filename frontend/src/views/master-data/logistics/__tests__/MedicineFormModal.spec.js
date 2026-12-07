@@ -372,4 +372,70 @@ describe('MedicineFormModal.vue', () => {
 
     expect(wrapper.find('.no-options').text()).toContain('Data generik tidak ditemukan');
   });
+
+  it('validates max lengths and locks inputs when isLoadingDetail or detailError is present', async () => {
+    const wrapper = mountModal();
+    await flushPromises();
+
+    await wrapper.find('input#code').setValue('C'.repeat(256));
+    await wrapper.find('input#name').setValue('N'.repeat(256));
+    await wrapper.find('input#kfa_code').setValue('K'.repeat(256));
+    await wrapper.find('input#function').setValue('F'.repeat(256));
+    await wrapper.find('textarea#description').setValue('D'.repeat(1001));
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.text()).toContain('Kode obat maksimal 255 karakter.');
+    expect(wrapper.text()).toContain('Nama obat maksimal 255 karakter.');
+    expect(wrapper.text()).toContain('Kode KFA maksimal 255 karakter.');
+    expect(wrapper.text()).toContain('Fungsi obat maksimal 255 karakter.');
+    expect(wrapper.text()).toContain('Deskripsi obat maksimal 1000 karakter.');
+
+    const loadingWrapper = mountModal({ isLoadingDetail: true });
+    await flushPromises();
+    expect(loadingWrapper.text()).toContain('Memuat detail obat...');
+    expect(loadingWrapper.find('input#name').attributes('disabled')).toBeDefined();
+    expect(loadingWrapper.find('button[type="submit"]').attributes('disabled')).toBeDefined();
+
+    const errorWrapper = mountModal({ detailError: 'Gagal memuat detail obat.' });
+    await flushPromises();
+    expect(errorWrapper.text()).toContain('Gagal memuat detail obat.');
+    expect(errorWrapper.find('button[type="submit"]').attributes('disabled')).toBeDefined();
+  });
+
+  it('ignores stale generic search responses and preserves selected parent options via ids', async () => {
+    let resolveFirstSearch;
+    let resolveSecondSearch;
+    lookupService.getGenericMedicines
+      .mockResolvedValueOnce([{ id: 1, name: 'Paracetamol' }])
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirstSearch = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecondSearch = resolve; }));
+
+    const wrapper = mountModal({
+      medicine: {
+        id: 8,
+        name: 'Obat Khusus',
+        medicine_unit_id: 99,
+        unit: { id: 99, name: 'Unit Nonaktif' }
+      }
+    });
+    await flushPromises();
+
+    expect(lookupService.getMedicineUnits).toHaveBeenCalledWith({ ids: 99 });
+    expect(wrapper.find('select#medicine_unit_id').element.value).toBe('99');
+
+    const searchableSelect = wrapper.findComponent({ name: 'SearchableSelect' });
+    searchableSelect.vm.$emit('search', 'Amox');
+    searchableSelect.vm.$emit('search', 'Omep');
+    await flushPromises();
+
+    resolveSecondSearch([{ id: 3, name: 'Omeprazole' }]);
+    await flushPromises();
+    resolveFirstSearch([{ id: 2, name: 'Amoxicillin' }]);
+    await flushPromises();
+
+    expect(wrapper.find('select#generic_medicine_id').text()).toContain('Omeprazole');
+    expect(wrapper.find('select#generic_medicine_id').text()).not.toContain('Amoxicillin');
+  });
 });

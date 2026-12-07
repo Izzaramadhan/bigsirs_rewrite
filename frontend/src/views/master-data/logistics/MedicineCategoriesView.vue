@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue';
 import { useMedicineCategories } from '@/composables/useMedicineCategories';
+import { medicineCategoriesService } from '@/services/master-data/medicineCategories.service';
 import MedicineCategoryTable from './components/MedicineCategoryTable.vue';
 import MedicineCategoryFilters from './components/MedicineCategoryFilters.vue';
 import MedicineCategoryFormModal from './components/MedicineCategoryFormModal.vue';
@@ -32,6 +33,9 @@ const deleteDialogOpen = ref(false);
 const selectedCategory = ref(null);
 const categoryToDelete = ref(null);
 const formErrors = ref({});
+const isLoadingDetail = ref(false);
+const detailError = ref(null);
+let latestEditRequest = 0;
 
 const toast = ref({
   show: false,
@@ -49,15 +53,48 @@ const closeToast = () => {
 };
 
 const openAddModal = () => {
+  latestEditRequest += 1;
   selectedCategory.value = null;
   formErrors.value = {};
+  isLoadingDetail.value = false;
+  detailError.value = null;
   formModalOpen.value = true;
 };
 
-const openEditModal = (item) => {
+const openEditModal = async (item) => {
+  const requestId = ++latestEditRequest;
   selectedCategory.value = { ...item };
   formErrors.value = {};
+  isLoadingDetail.value = true;
+  detailError.value = null;
   formModalOpen.value = true;
+
+  try {
+    const response = await medicineCategoriesService.getMedicineCategory(item.id);
+    if (requestId !== latestEditRequest) return;
+    const detail = response?.data ?? response;
+    if (detail && typeof detail === 'object') {
+      selectedCategory.value = detail;
+    }
+  } catch (err) {
+    if (requestId !== latestEditRequest) return;
+    detailError.value =
+      err.response?.data?.message || 'Gagal memuat detail kategori obat. Silakan coba lagi.';
+  } finally {
+    if (requestId === latestEditRequest) {
+      isLoadingDetail.value = false;
+    }
+  }
+};
+
+const closeFormModal = () => {
+  if (submitting.value) return;
+  latestEditRequest += 1;
+  formModalOpen.value = false;
+  isLoadingDetail.value = false;
+  detailError.value = null;
+  formErrors.value = {};
+  selectedCategory.value = null;
 };
 
 const openDeleteDialog = (item) => {
@@ -73,6 +110,12 @@ const closeDeleteDialog = () => {
 
 const handleFilter = ({ key, value }) => {
   filters[key] = value;
+  pagination.current_page = 1;
+  fetchMedicineCategories();
+};
+
+const resetFilters = () => {
+  filters.search = '';
   pagination.current_page = 1;
   fetchMedicineCategories();
 };
@@ -143,6 +186,9 @@ const handleDeleteConfirm = async () => {
 
     fetchMedicineCategories();
   } else {
+    deleteDialogOpen.value = false;
+    categoryToDelete.value = null;
+
     let errorMessage = 'Kategori obat gagal dihapus. Silakan coba lagi.';
     if (typeof result.error === 'string') {
       errorMessage = result.error;
@@ -215,8 +261,13 @@ onMounted(() => {
           v-if="!loading && items.length === 0"
           :is-search="!!filters.search"
         >
-          <template #action v-if="!filters.search">
-            <button class="btn-primary" @click="openAddModal">Tambah Kategori Obat</button>
+          <template #action>
+            <button v-if="filters.search" type="button" class="btn-secondary" @click="resetFilters">
+              Atur Ulang Filter
+            </button>
+            <button v-else type="button" class="btn-primary" @click="openAddModal">
+              Tambah Kategori Obat
+            </button>
           </template>
         </MasterDataEmptyState>
 
@@ -246,8 +297,10 @@ onMounted(() => {
       :is-open="formModalOpen"
       :category="selectedCategory"
       :is-submitting="submitting"
+      :is-loading-detail="isLoadingDetail"
+      :detail-error="detailError"
       :errors="formErrors"
-      @close="formModalOpen = false"
+      @close="closeFormModal"
       @submit="handleFormSubmit"
     />
 

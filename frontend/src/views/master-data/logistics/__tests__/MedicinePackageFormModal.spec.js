@@ -1,23 +1,23 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import MedicinePackageFormModal from '../components/MedicinePackageFormModal.vue';
-import { medicinesService } from '@/services/master-data/medicines.service';
+import lookupService from '@/services/lookup.service';
 
-vi.mock('@/services/master-data/medicines.service', () => ({
-  medicinesService: {
-    getMedicines: vi.fn(),
-    getMedicine: vi.fn()
+vi.mock('@/services/lookup.service', () => ({
+  default: {
+    getMedicinesPage: vi.fn()
   }
 }));
 
 describe('MedicinePackageFormModal.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    medicinesService.getMedicines.mockResolvedValue({
+    lookupService.getMedicinesPage.mockResolvedValue({
       data: [
-        { id: 1, name: 'Paracetamol 500mg', code: 'MED001', selling_price_per_unit: 5000, unit: { name: 'Tablet' } },
-        { id: 2, name: 'Amoxicillin 500mg', code: 'MED002', selling_price_per_unit: 10000, unit: { name: 'Kapsul' } }
-      ]
+        { id: 1, name: 'Paracetamol 500mg', code: 'MED001', selling_price_per_unit: 5000, unit: 'Tablet' },
+        { id: 2, name: 'Amoxicillin 500mg', code: 'MED002', selling_price_per_unit: 10000, unit: 'Kapsul' }
+      ],
+      meta: { current_page: 1, last_page: 1, per_page: 8, total: 2 }
     });
   });
 
@@ -231,16 +231,17 @@ describe('MedicinePackageFormModal.vue', () => {
   });
 
   it('automatically fills unit price and calculates subtotal when medicine with price (e.g. Amoxan Drop) is selected', async () => {
-    medicinesService.getMedicines.mockResolvedValue({
+    lookupService.getMedicinesPage.mockResolvedValue({
       data: [
         {
           id: 303,
           name: 'Amoxan Drop',
           code: 'DRG000002151',
           selling_price_per_unit: 2251.7,
-          unit: { name: 'Botol 15 ml' }
+          unit: 'Botol 15 ml'
         }
-      ]
+      ],
+      meta: { current_page: 1, last_page: 1, per_page: 8, total: 1 }
     });
 
     const wrapper = mountModal();
@@ -285,16 +286,17 @@ describe('MedicinePackageFormModal.vue', () => {
   });
 
   it('handles medicine with missing price by showing warning indicator and blocking submit until price entered', async () => {
-    medicinesService.getMedicines.mockResolvedValue({
+    lookupService.getMedicinesPage.mockResolvedValue({
       data: [
         {
           id: 99,
           name: 'Obat Tanpa Harga',
           code: 'MED-NOL',
           selling_price_per_unit: null,
-          unit: { name: 'Vial' }
+          unit: 'Vial'
         }
-      ]
+      ],
+      meta: { current_page: 1, last_page: 1, per_page: 8, total: 1 }
     });
 
     const wrapper = mountModal();
@@ -337,5 +339,70 @@ describe('MedicinePackageFormModal.vue', () => {
 
     expect(wrapper.emitted('submit')).toBeTruthy();
     expect(wrapper.emitted('submit')[0][0].items[0].unit_price).toBe(5000);
+  });
+
+  it('enforces maxlength 45 on description and rejects > 45 chars on submit', async () => {
+    const wrapper = mountModal({
+      packageData: {
+        id: 1,
+        name: 'Paket Valid',
+        price: 5000,
+        items: [{ medicine_id: 1, medicine: { id: 1, name: 'Paracetamol' }, quantity: 1, unit_price: 5000, subtotal: 5000 }]
+      }
+    });
+
+    const descInput = wrapper.find('textarea#description');
+    expect(descInput.attributes('maxlength')).toBe('45');
+    await descInput.setValue('A'.repeat(46));
+
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.text()).toContain('Deskripsi paket obat maksimal 45 karakter.');
+  });
+
+  it('loads additional lookup pages when clicking "Muat lebih banyak obat"', async () => {
+    lookupService.getMedicinesPage
+      .mockResolvedValueOnce({
+        data: [{ id: 1, name: 'Paracetamol 500mg', code: 'MED001', selling_price_per_unit: 5000, unit: 'Tablet' }],
+        meta: { current_page: 1, last_page: 2, per_page: 8, total: 2 }
+      })
+      .mockResolvedValueOnce({
+        data: [{ id: 2, name: 'Paracetamol Syrup', code: 'MED002', selling_price_per_unit: 12000, unit: 'Botol' }],
+        meta: { current_page: 2, last_page: 2, per_page: 8, total: 2 }
+      });
+
+    const wrapper = mountModal();
+    const searchInput = wrapper.find('input#medicine_search');
+    await searchInput.setValue('Paracetamol');
+    await searchInput.trigger('input');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await flushPromises();
+
+    const loadMoreBtn = wrapper.find('button.autocomplete-load-more');
+    expect(loadMoreBtn.exists()).toBe(true);
+    await loadMoreBtn.trigger('click');
+    await flushPromises();
+
+    expect(lookupService.getMedicinesPage).toHaveBeenLastCalledWith({ search: 'Paracetamol', per_page: 8, page: 2 });
+    expect(wrapper.text()).toContain('Paracetamol Syrup');
+  });
+
+  it('shows detail loading and error banners and blocks submission', async () => {
+    const loadingWrapper = mountModal({
+      isLoadingDetail: true
+    });
+    expect(loadingWrapper.text()).toContain('Memuat detail paket obat...');
+    expect(loadingWrapper.find('button[type="submit"]').attributes('disabled')).toBeDefined();
+
+    const errorWrapper = mountModal({
+      detailError: 'Gagal memuat detail paket obat.',
+      packageData: { id: 1, name: 'Paket Demo', price: 5000, items: [] }
+    });
+    expect(errorWrapper.text()).toContain('Gagal memuat detail paket obat.');
+    expect(errorWrapper.find('input#name').attributes('disabled')).toBeDefined();
+    await errorWrapper.find('form').trigger('submit');
+    expect(errorWrapper.emitted('submit')).toBeFalsy();
   });
 });

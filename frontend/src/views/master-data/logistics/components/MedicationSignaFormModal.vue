@@ -19,6 +19,14 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  isLoadingDetail: {
+    type: Boolean,
+    default: false
+  },
+  detailError: {
+    type: String,
+    default: ''
+  },
   errors: {
     type: Object,
     default: () => ({})
@@ -91,9 +99,13 @@ const fieldError = (field) => {
 const validateClient = () => {
   Object.keys(clientErrors).forEach((k) => delete clientErrors[k]);
   let isValid = true;
+  const trimmedName = form.name ? form.name.trim() : '';
 
-  if (!form.name || !form.name.trim()) {
+  if (!trimmedName) {
     clientErrors.name = 'Nama signa obat wajib diisi.';
+    isValid = false;
+  } else if (trimmedName.length > 255) {
+    clientErrors.name = 'Nama signa obat maksimal 255 karakter.';
     isValid = false;
   }
 
@@ -101,7 +113,7 @@ const validateClient = () => {
 };
 
 const handleSubmit = () => {
-  if (props.isSubmitting) return;
+  if (props.isSubmitting || props.isLoadingDetail || Boolean(props.detailError)) return;
   if (!validateClient()) return;
 
   const payload = {
@@ -117,12 +129,20 @@ const handleSubmit = () => {
     :is-open="isOpen"
     :title="currentSigna() ? 'Edit Signa Obat' : 'Tambah Signa Obat'"
     :submit-text="currentSigna() ? 'Perbarui' : 'Simpan'"
-    :is-submitting="isSubmitting"
+    :is-submitting="isSubmitting || isLoadingDetail"
     size="md"
     @close="emit('close')"
     @submit="handleSubmit"
   >
     <div class="modal-form-container">
+      <!-- Detail State Banners -->
+      <div v-if="isLoadingDetail" class="alert-info" role="status">
+        Memuat detail signa obat...
+      </div>
+      <div v-else-if="detailError" class="alert-error" role="alert">
+        {{ detailError }}
+      </div>
+
       <!-- General Error Alert -->
       <div v-if="errors?.general" class="alert-error" role="alert">
         {{ errors.general }}
@@ -141,7 +161,7 @@ const handleSubmit = () => {
             placeholder="Masukkan nama signa obat"
             maxlength="255"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('name')"
             required
             autofocus
@@ -160,6 +180,15 @@ const handleSubmit = () => {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
+}
+
+.alert-info {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
 }
 
 .alert-error {

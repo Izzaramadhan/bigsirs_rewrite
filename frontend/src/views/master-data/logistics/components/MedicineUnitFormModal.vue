@@ -15,6 +15,14 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  isLoadingDetail: {
+    type: Boolean,
+    default: false
+  },
+  detailError: {
+    type: String,
+    default: null
+  },
   errors: {
     type: Object,
     default: () => ({})
@@ -88,13 +96,21 @@ const validateClient = () => {
   if (!form.name || !form.name.trim()) {
     clientErrors.name = 'Nama satuan obat wajib diisi.';
     isValid = false;
+  } else if (form.name.trim().length > 255) {
+    clientErrors.name = 'Nama satuan obat maksimal 255 karakter.';
+    isValid = false;
+  }
+
+  if (form.description && form.description.trim().length > 1000) {
+    clientErrors.description = 'Deskripsi satuan obat maksimal 1000 karakter.';
+    isValid = false;
   }
 
   return isValid;
 };
 
 const handleSubmit = () => {
-  if (props.isSubmitting) return;
+  if (props.isSubmitting || props.isLoadingDetail || props.detailError) return;
   if (!validateClient()) return;
 
   const payload = {
@@ -112,11 +128,20 @@ const handleSubmit = () => {
     :title="unit ? 'Edit Satuan Obat' : 'Tambah Satuan Obat'"
     :submit-text="unit ? 'Perbarui' : 'Simpan'"
     :is-submitting="isSubmitting"
+    :is-submit-disabled="isLoadingDetail || Boolean(detailError)"
     size="md"
     @close="emit('close')"
     @submit="handleSubmit"
   >
     <div class="modal-form-container">
+      <!-- Detail Loading / Error Alerts -->
+      <div v-if="isLoadingDetail" class="alert-info" role="status">
+        Memuat detail satuan obat...
+      </div>
+      <div v-else-if="detailError" class="alert-error" role="alert">
+        {{ detailError }}
+      </div>
+
       <!-- General Error Alert -->
       <div v-if="errors?.general" class="alert-error" role="alert">
         {{ errors.general }}
@@ -135,7 +160,7 @@ const handleSubmit = () => {
             placeholder="Masukkan nama satuan obat"
             maxlength="255"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('name')"
             required
           />
@@ -155,7 +180,7 @@ const handleSubmit = () => {
             placeholder="Masukkan deskripsi satuan obat"
             rows="3"
             maxlength="1000"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('description')"
           ></textarea>
           <div v-if="fieldError('description')" class="invalid-feedback">
@@ -172,6 +197,15 @@ const handleSubmit = () => {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
+}
+
+.alert-info {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
 }
 
 .alert-error {

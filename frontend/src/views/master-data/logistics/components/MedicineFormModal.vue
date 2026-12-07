@@ -23,6 +23,14 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  isLoadingDetail: {
+    type: Boolean,
+    default: false
+  },
+  detailError: {
+    type: String,
+    default: null
+  },
   errors: {
     type: Object,
     default: () => ({})
@@ -57,12 +65,24 @@ const generics = ref([]);
 
 const genericSearchQuery = ref('');
 const genericError = ref('');
+const lookupError = ref('');
 const loadingLookups = ref(false);
 const loadingGenerics = ref(false);
+let latestLookupRequest = 0;
+let latestGenericSearchRequest = 0;
+
+const ensureSelectedOption = (list, selectedId, relatedObj) => {
+  if (!selectedId || !relatedObj) return;
+  if (!list.some((item) => String(item.id) === String(selectedId))) {
+    list.unshift(relatedObj);
+  }
+};
 
 const fetchLookups = async () => {
+  const requestId = ++latestLookupRequest;
   loadingLookups.value = true;
   genericError.value = '';
+  lookupError.value = '';
   try {
     const currentMed = currentMedicine();
     const genericParams = { search: '' };
@@ -70,43 +90,56 @@ const fetchLookups = async () => {
       genericParams.ids = currentMed.generic_medicine_id;
     }
 
+    const unitArgs = currentMed?.medicine_unit_id ? [{ ids: currentMed.medicine_unit_id }] : [];
+    const categoryArgs = currentMed?.medicine_category_id ? [{ ids: currentMed.medicine_category_id }] : [];
+    const classificationArgs = currentMed?.medicine_classification_id ? [{ ids: currentMed.medicine_classification_id }] : [];
+    const routeArgs = currentMed?.medicine_route_id ? [{ ids: currentMed.medicine_route_id }] : [];
+
     const [uns, cats, clss, rts, gens] = await Promise.all([
-      lookupService.getMedicineUnits(),
-      lookupService.getMedicineCategories(),
-      lookupService.getMedicineClassifications(),
-      lookupService.getMedicineRoutes(),
+      lookupService.getMedicineUnits(...unitArgs),
+      lookupService.getMedicineCategories(...categoryArgs),
+      lookupService.getMedicineClassifications(...classificationArgs),
+      lookupService.getMedicineRoutes(...routeArgs),
       lookupService.getGenericMedicines(genericParams)
     ]);
-    units.value = uns || [];
-    categories.value = cats || [];
-    classifications.value = clss || [];
-    routes.value = rts || [];
-    generics.value = gens || [];
+    if (requestId !== latestLookupRequest) return;
 
-    // Ensure selected generic is in generics options
-    if (currentMed?.generic_medicine_id && currentMed.generic) {
-      const exists = generics.value.some((g) => String(g.id) === String(currentMed.generic_medicine_id));
-      if (!exists) {
-        generics.value.unshift(currentMed.generic);
-      }
+    units.value = [...(uns || [])];
+    categories.value = [...(cats || [])];
+    classifications.value = [...(clss || [])];
+    routes.value = [...(rts || [])];
+    generics.value = [...(gens || [])];
+
+    const latestMed = currentMedicine();
+    if (latestMed) {
+      ensureSelectedOption(units.value, latestMed.medicine_unit_id, latestMed.unit);
+      ensureSelectedOption(categories.value, latestMed.medicine_category_id, latestMed.category);
+      ensureSelectedOption(classifications.value, latestMed.medicine_classification_id, latestMed.classification);
+      ensureSelectedOption(routes.value, latestMed.medicine_route_id, latestMed.route);
+      ensureSelectedOption(generics.value, latestMed.generic_medicine_id, latestMed.generic);
     }
   } catch (err) {
+    if (requestId !== latestLookupRequest) return;
     console.error('Gagal memuat referensi obat:', err);
+    lookupError.value = 'Sebagian data referensi obat gagal dimuat.';
     genericError.value = 'Gagal memuat referensi obat.';
   } finally {
-    loadingLookups.value = false;
+    if (requestId === latestLookupRequest) {
+      loadingLookups.value = false;
+    }
   }
 };
 
 const handleSearchGeneric = async (query) => {
+  const requestId = ++latestGenericSearchRequest;
   genericSearchQuery.value = query;
   loadingGenerics.value = true;
   genericError.value = '';
   try {
     const res = await lookupService.getGenericMedicines({ search: query });
-    generics.value = res || [];
+    if (requestId !== latestGenericSearchRequest) return;
+    generics.value = [...(res || [])];
 
-    // If form already has a selected generic that is not in the new search results, keep it
     const currentGenId = form.generic_medicine_id;
     if (currentGenId && !generics.value.some((g) => String(g.id) === String(currentGenId))) {
       const itemObj = currentMedicine();
@@ -115,10 +148,13 @@ const handleSearchGeneric = async (query) => {
       }
     }
   } catch (err) {
+    if (requestId !== latestGenericSearchRequest) return;
     console.error('Gagal mencari obat generik:', err);
     genericError.value = 'Gagal memuat data generik.';
   } finally {
-    loadingGenerics.value = false;
+    if (requestId === latestGenericSearchRequest) {
+      loadingGenerics.value = false;
+    }
   }
 };
 
@@ -273,8 +309,31 @@ const validateClient = () => {
   Object.keys(clientErrors).forEach((k) => delete clientErrors[k]);
   let isValid = true;
 
+  if (form.code && form.code.trim().length > 255) {
+    clientErrors.code = 'Kode obat maksimal 255 karakter.';
+    isValid = false;
+  }
+
   if (!form.name || !form.name.trim()) {
     clientErrors.name = 'Nama obat wajib diisi.';
+    isValid = false;
+  } else if (form.name.trim().length > 255) {
+    clientErrors.name = 'Nama obat maksimal 255 karakter.';
+    isValid = false;
+  }
+
+  if (form.kfa_code && form.kfa_code.trim().length > 255) {
+    clientErrors.kfa_code = 'Kode KFA maksimal 255 karakter.';
+    isValid = false;
+  }
+
+  if (form.function && form.function.trim().length > 255) {
+    clientErrors.function = 'Fungsi obat maksimal 255 karakter.';
+    isValid = false;
+  }
+
+  if (form.description && form.description.trim().length > 1000) {
+    clientErrors.description = 'Deskripsi obat maksimal 1000 karakter.';
     isValid = false;
   }
 
@@ -282,7 +341,7 @@ const validateClient = () => {
 };
 
 const handleSubmit = () => {
-  if (props.isSubmitting) return;
+  if (props.isSubmitting || props.isLoadingDetail || props.detailError) return;
   if (!validateClient()) return;
 
   const payload = {
@@ -308,11 +367,22 @@ const handleSubmit = () => {
     :title="currentMedicine() ? 'Edit Obat' : 'Tambah Obat'"
     :submit-text="currentMedicine() ? 'Perbarui' : 'Simpan'"
     :is-submitting="isSubmitting"
+    :is-submit-disabled="isLoadingDetail || Boolean(detailError)"
     size="lg"
     @close="emit('close')"
     @submit="handleSubmit"
   >
     <div class="modal-form-container">
+      <div v-if="isLoadingDetail" class="alert-info" role="status">
+        Memuat detail obat...
+      </div>
+      <div v-else-if="detailError" class="alert-error" role="alert">
+        {{ detailError }}
+      </div>
+      <div v-if="lookupError" class="alert-error" role="alert">
+        {{ lookupError }}
+      </div>
+
       <!-- General Error Alert -->
       <div v-if="errors?.general" class="alert-error" role="alert">
         {{ errors.general }}
@@ -331,7 +401,7 @@ const handleSubmit = () => {
             placeholder="Masukkan kode obat"
             maxlength="255"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('code')"
           />
           <div v-if="fieldError('code')" class="invalid-feedback">
@@ -351,7 +421,7 @@ const handleSubmit = () => {
             placeholder="Masukkan nama obat"
             maxlength="255"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('name')"
             required
           />
@@ -372,7 +442,7 @@ const handleSubmit = () => {
             placeholder="Masukkan kode KFA"
             maxlength="255"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('kfa_code')"
           />
           <div v-if="fieldError('kfa_code')" class="invalid-feedback">
@@ -392,7 +462,7 @@ const handleSubmit = () => {
             placeholder="Masukkan fungsi obat"
             maxlength="255"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('function')"
           />
           <div v-if="fieldError('function')" class="invalid-feedback">
@@ -408,7 +478,7 @@ const handleSubmit = () => {
             v-model="form.medicine_unit_id"
             class="form-control form-select"
             :class="{ 'is-invalid': fieldError('medicine_unit_id') }"
-            :disabled="isSubmitting || loadingLookups"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError) || loadingLookups"
             @change="clearFieldError('medicine_unit_id')"
           >
             <option value="">-- Pilih Satuan Obat --</option>
@@ -429,7 +499,7 @@ const handleSubmit = () => {
             v-model="form.medicine_category_id"
             class="form-control form-select"
             :class="{ 'is-invalid': fieldError('medicine_category_id') }"
-            :disabled="isSubmitting || loadingLookups"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError) || loadingLookups"
             @change="clearFieldError('medicine_category_id')"
           >
             <option value="">-- Pilih Kategori Obat --</option>
@@ -450,7 +520,7 @@ const handleSubmit = () => {
             v-model="form.medicine_classification_id"
             class="form-control form-select"
             :class="{ 'is-invalid': fieldError('medicine_classification_id') }"
-            :disabled="isSubmitting || loadingLookups"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError) || loadingLookups"
             @change="clearFieldError('medicine_classification_id')"
           >
             <option value="">-- Pilih Golongan Obat --</option>
@@ -471,7 +541,7 @@ const handleSubmit = () => {
             v-model="form.medicine_route_id"
             class="form-control form-select"
             :class="{ 'is-invalid': fieldError('medicine_route_id') }"
-            :disabled="isSubmitting || loadingLookups"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError) || loadingLookups"
             @change="clearFieldError('medicine_route_id')"
           >
             <option value="">-- Pilih Jalur Masuk Obat --</option>
@@ -497,7 +567,7 @@ const handleSubmit = () => {
             :loading="loadingGenerics || loadingLookups"
             :error="genericError"
             :is-invalid="!!fieldError('generic_medicine_id')"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             server-search
             clearable
             creatable
@@ -521,7 +591,7 @@ const handleSubmit = () => {
             placeholder="Masukkan deskripsi obat"
             rows="3"
             maxlength="1000"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('description')"
           ></textarea>
           <div v-if="fieldError('description')" class="invalid-feedback">
@@ -547,6 +617,15 @@ const handleSubmit = () => {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
+}
+
+.alert-info {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
 }
 
 .alert-error {

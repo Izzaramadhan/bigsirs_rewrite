@@ -31,8 +31,10 @@ export function useMedicineUnits() {
   const loading = ref(false);
   const submitting = ref(false);
   const error = ref(null);
+  let latestFetchRequest = 0;
 
   const fetchMedicineUnits = async (customParams = {}) => {
+    const requestId = ++latestFetchRequest;
     loading.value = true;
     error.value = null;
 
@@ -52,6 +54,9 @@ export function useMedicineUnits() {
       }
 
       const response = await medicineUnitsService.getMedicineUnits(params);
+      if (requestId !== latestFetchRequest) {
+        return { success: false, stale: true };
+      }
 
       const dataList = response.data || [];
       items.value = Array.isArray(dataList) ? dataList : (dataList.data || []);
@@ -75,11 +80,16 @@ export function useMedicineUnits() {
 
       return { success: true, data: response };
     } catch (err) {
+      if (requestId !== latestFetchRequest) {
+        return { success: false, stale: true };
+      }
       const msg = err.response?.data?.message || 'Gagal memuat data satuan obat.';
       error.value = msg;
       return { success: false, error: err };
     } finally {
-      loading.value = false;
+      if (requestId === latestFetchRequest) {
+        loading.value = false;
+      }
     }
   };
 
@@ -147,6 +157,7 @@ export function useMedicineUnits() {
       pagination.current_page = page;
       return fetchMedicineUnits();
     }
+    return Promise.resolve({ success: false });
   };
 
   const setSort = (column) => {

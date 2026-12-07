@@ -19,6 +19,14 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  isLoadingDetail: {
+    type: Boolean,
+    default: false
+  },
+  detailError: {
+    type: String,
+    default: ''
+  },
   errors: {
     type: Object,
     default: () => ({})
@@ -94,9 +102,19 @@ const fieldError = (field) => {
 const validateClient = () => {
   Object.keys(clientErrors).forEach((k) => delete clientErrors[k]);
   let isValid = true;
+  const trimmedName = form.name ? form.name.trim() : '';
+  const trimmedObjectCode = form.object_code ? form.object_code.trim() : '';
 
-  if (!form.name || !form.name.trim()) {
+  if (!trimmedName) {
     clientErrors.name = 'Nama jalur masuk obat wajib diisi.';
+    isValid = false;
+  } else if (trimmedName.length > 50) {
+    clientErrors.name = 'Nama jalur masuk obat maksimal 50 karakter.';
+    isValid = false;
+  }
+
+  if (trimmedObjectCode.length > 15) {
+    clientErrors.object_code = 'Objek jalur masuk obat maksimal 15 karakter.';
     isValid = false;
   }
 
@@ -104,7 +122,7 @@ const validateClient = () => {
 };
 
 const handleSubmit = () => {
-  if (props.isSubmitting) return;
+  if (props.isSubmitting || props.isLoadingDetail || Boolean(props.detailError)) return;
   if (!validateClient()) return;
 
   const payload = {
@@ -121,12 +139,20 @@ const handleSubmit = () => {
     :is-open="isOpen"
     :title="currentRoute() ? 'Edit Jalur Masuk Obat' : 'Tambah Jalur Masuk Obat'"
     :submit-text="currentRoute() ? 'Perbarui' : 'Simpan'"
-    :is-submitting="isSubmitting"
+    :is-submitting="isSubmitting || isLoadingDetail"
     size="md"
     @close="emit('close')"
     @submit="handleSubmit"
   >
     <div class="modal-form-container">
+      <!-- Detail State Banners -->
+      <div v-if="isLoadingDetail" class="alert-info" role="status">
+        Memuat detail jalur masuk obat...
+      </div>
+      <div v-else-if="detailError" class="alert-error" role="alert">
+        {{ detailError }}
+      </div>
+
       <!-- General Error Alert -->
       <div v-if="errors?.general" class="alert-error" role="alert">
         {{ errors.general }}
@@ -143,9 +169,9 @@ const handleSubmit = () => {
             class="form-control"
             :class="{ 'is-invalid': fieldError('name') }"
             placeholder="Masukkan nama jalur masuk obat"
-            maxlength="255"
+            maxlength="50"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('name')"
             required
           />
@@ -164,9 +190,9 @@ const handleSubmit = () => {
             class="form-control"
             :class="{ 'is-invalid': fieldError('object_code') }"
             placeholder="Masukkan objek jalur masuk obat"
-            maxlength="50"
+            maxlength="15"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('object_code')"
           />
           <div v-if="fieldError('object_code')" class="invalid-feedback">
@@ -183,6 +209,15 @@ const handleSubmit = () => {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
+}
+
+.alert-info {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
 }
 
 .alert-error {

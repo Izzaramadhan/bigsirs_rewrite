@@ -19,6 +19,14 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  isLoadingDetail: {
+    type: Boolean,
+    default: false
+  },
+  detailError: {
+    type: String,
+    default: null
+  },
   errors: {
     type: Object,
     default: () => ({})
@@ -101,13 +109,26 @@ const validateClient = () => {
   if (!form.name || !form.name.trim()) {
     clientErrors.name = 'Nama supplier wajib diisi.';
     isValid = false;
+  } else if (form.name.trim().length > 50) {
+    clientErrors.name = 'Nama supplier maksimal 50 karakter.';
+    isValid = false;
+  }
+
+  if (form.phone && form.phone.trim().length > 15) {
+    clientErrors.phone = 'Nomor telepon supplier maksimal 15 karakter.';
+    isValid = false;
+  }
+
+  if (form.address && form.address.trim().length > 255) {
+    clientErrors.address = 'Alamat supplier maksimal 255 karakter.';
+    isValid = false;
   }
 
   return isValid;
 };
 
 const handleSubmit = () => {
-  if (props.isSubmitting) return;
+  if (props.isSubmitting || props.isLoadingDetail || props.detailError) return;
   if (!validateClient()) return;
 
   const payload = {
@@ -126,11 +147,20 @@ const handleSubmit = () => {
     :title="currentSupplier() ? 'Edit Supplier' : 'Tambah Supplier'"
     :submit-text="currentSupplier() ? 'Perbarui' : 'Simpan'"
     :is-submitting="isSubmitting"
+    :is-submit-disabled="isLoadingDetail || Boolean(detailError)"
     size="md"
     @close="emit('close')"
     @submit="handleSubmit"
   >
     <div class="modal-form-container">
+      <!-- Detail Loading / Error Alerts -->
+      <div v-if="isLoadingDetail" class="alert-info" role="status">
+        Memuat detail supplier...
+      </div>
+      <div v-else-if="detailError" class="alert-error" role="alert">
+        {{ detailError }}
+      </div>
+
       <!-- General Error Alert -->
       <div v-if="errors?.general" class="alert-error" role="alert">
         {{ errors.general }}
@@ -147,9 +177,9 @@ const handleSubmit = () => {
             class="form-control"
             :class="{ 'is-invalid': fieldError('name') }"
             placeholder="Masukkan nama supplier"
-            maxlength="150"
+            maxlength="50"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('name')"
             required
           />
@@ -168,9 +198,9 @@ const handleSubmit = () => {
             class="form-control"
             :class="{ 'is-invalid': fieldError('phone') }"
             placeholder="Masukkan nomor telepon supplier"
-            maxlength="50"
+            maxlength="15"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('phone')"
           />
           <div v-if="fieldError('phone')" class="invalid-feedback">
@@ -188,8 +218,8 @@ const handleSubmit = () => {
             :class="{ 'is-invalid': fieldError('address') }"
             placeholder="Masukkan alamat supplier"
             rows="3"
-            maxlength="500"
-            :disabled="isSubmitting"
+            maxlength="255"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('address')"
           ></textarea>
           <div v-if="fieldError('address')" class="invalid-feedback">
@@ -206,6 +236,15 @@ const handleSubmit = () => {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
+}
+
+.alert-info {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
 }
 
 .alert-error {

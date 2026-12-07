@@ -8,6 +8,7 @@ use App\Models\MasterData\Doctor;
 use App\Models\MasterData\DoctorSchedule;
 use App\Models\MasterData\Education;
 use App\Models\MasterData\Employee;
+use App\Models\MasterData\GenericMedicine;
 use App\Models\MasterData\Guarantor;
 use App\Models\MasterData\Icd9Cm;
 use App\Models\MasterData\LaboratoryCategory;
@@ -19,6 +20,14 @@ use App\Models\MasterData\MedicalProcedure;
 use App\Models\MasterData\MedicalProcedurePolyclinic;
 use App\Models\MasterData\MedicalProcedureReportGroup;
 use App\Models\MasterData\MedicalProcedureTariffComponent;
+use App\Models\MasterData\MedicationSigna;
+use App\Models\MasterData\Medicine;
+use App\Models\MasterData\MedicineCategory;
+use App\Models\MasterData\MedicineClassification;
+use App\Models\MasterData\MedicinePackage;
+use App\Models\MasterData\MedicinePackageItem;
+use App\Models\MasterData\MedicineRoute;
+use App\Models\MasterData\MedicineUnit;
 use App\Models\MasterData\Occupation;
 use App\Models\MasterData\Polyclinic;
 use App\Models\MasterData\Position;
@@ -37,10 +46,12 @@ use App\Models\MasterData\Regency;
 use App\Models\MasterData\ReportGroup;
 use App\Models\MasterData\ServiceType;
 use App\Models\MasterData\Specialization;
+use App\Models\MasterData\Supplier;
 use App\Models\MasterData\TariffComponent;
 use App\Models\MasterData\TariffType;
 use App\Models\MasterData\TariffTypeComponent;
 use App\Models\MasterData\Village;
+use App\Models\MasterData\Warehouse;
 use App\Models\User;
 use Database\Seeders\DevelopmentSeeder;
 
@@ -51,7 +62,7 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
     $this->seed(DevelopmentSeeder::class);
 
     expect(User::query()->count())->toBe(1)
-        ->and(GroupMenu::query()->count())->toBe(29)
+        ->and(GroupMenu::query()->count())->toBe(37)
         ->and(Polyclinic::query()->count())->toBe(4)
         ->and(Province::query()->count())->toBe(1)
         ->and(Regency::query()->count())->toBe(2)
@@ -91,7 +102,18 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->and(RadiologyItemGroup::query()->count())->toBe(4)
         ->and(RadiologyItem::query()->count())->toBe(4)
         ->and(RadiologyGroup::query()->count())->toBe(4)
-        ->and(RadiologyGroupItemGroup::query()->count())->toBe(4);
+        ->and(RadiologyGroupItemGroup::query()->count())->toBe(4)
+        ->and(MedicineCategory::query()->count())->toBe(5)
+        ->and(MedicineUnit::query()->count())->toBe(5)
+        ->and(MedicineClassification::query()->count())->toBe(4)
+        ->and(MedicineRoute::query()->count())->toBe(4)
+        ->and(GenericMedicine::query()->count())->toBe(4)
+        ->and(Medicine::query()->count())->toBe(4)
+        ->and(Supplier::query()->count())->toBe(4)
+        ->and(Warehouse::query()->count())->toBe(4)
+        ->and(MedicationSigna::query()->count())->toBe(4)
+        ->and(MedicinePackage::query()->count())->toBe(3)
+        ->and(MedicinePackageItem::query()->count())->toBeGreaterThanOrEqual(3);
 
     Polyclinic::query()->where('kode', 'DEMO-UMUM')->firstOrFail()->delete();
     $this->seed(DevelopmentSeeder::class);
@@ -127,7 +149,15 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->assertJsonFragment(['link' => RadiologyType::MENU_LINK])
         ->assertJsonFragment(['link' => RadiologyItemGroup::MENU_LINK])
         ->assertJsonFragment(['link' => RadiologyItem::MENU_LINK])
-        ->assertJsonFragment(['link' => RadiologyGroup::MENU_LINK]);
+        ->assertJsonFragment(['link' => RadiologyGroup::MENU_LINK])
+        ->assertJsonFragment(['link' => MedicineCategory::MENU_LINK])
+        ->assertJsonFragment(['link' => MedicineUnit::MENU_LINK])
+        ->assertJsonFragment(['link' => Medicine::MENU_LINK])
+        ->assertJsonFragment(['link' => Supplier::MENU_LINK])
+        ->assertJsonFragment(['link' => Warehouse::MENU_LINK])
+        ->assertJsonFragment(['link' => MedicineRoute::MENU_LINK])
+        ->assertJsonFragment(['link' => MedicationSigna::MENU_LINK])
+        ->assertJsonFragment(['link' => MedicinePackage::MENU_LINK]);
 });
 
 it('melewati database yang berisi akun SIMRS dan tidak memiliki akun demo', function () {

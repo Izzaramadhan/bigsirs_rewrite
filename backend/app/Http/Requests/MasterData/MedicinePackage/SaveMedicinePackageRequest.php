@@ -1,0 +1,157 @@
+<?php
+
+namespace App\Http\Requests\MasterData\MedicinePackage;
+
+use App\Enums\ActiveFlag;
+use Closure;
+use Illuminate\Foundation\Http\FormRequest;
+
+final class SaveMedicinePackageRequest extends FormRequest
+{
+    protected function prepareForValidation(): void
+    {
+        $merge = [];
+
+        foreach (['name', 'description'] as $key) {
+            if (! $this->exists($key)) {
+                continue;
+            }
+
+            $value = $this->input($key);
+            if (is_string($value)) {
+                $trimmed = trim($value);
+                $merge[$key] = $trimmed === '' ? null : $trimmed;
+            }
+        }
+
+        if ($this->has('is_active')) {
+            $bool = match ($this->input('is_active')) {
+                true, 1, '1', 'true' => true,
+                false, 0, '0', 'false' => false,
+                default => null,
+            };
+
+            if ($bool !== null) {
+                $merge['is_active'] = $bool;
+            }
+        }
+
+        if ($merge !== []) {
+            $this->merge($merge);
+        }
+    }
+
+    /** @return array<string, array<int, mixed>> */
+    public function rules(): array
+    {
+        $required = $this->isMethod('patch') ? ['sometimes', 'required'] : ['required'];
+
+        return [
+            'name' => ['bail', ...$required, 'string', 'max:255', $this->utf8Bmp()],
+            'price' => ['bail', ...$required, 'numeric', 'min:0', 'max:2147483647'],
+            'quantity' => ['bail', 'nullable', 'integer', 'min:0', 'max:2147483647'],
+            'description' => ['bail', 'nullable', 'string', 'max:45', $this->utf8Bmp()],
+            'is_active' => ['sometimes', 'boolean'],
+            'items' => ['bail', ...$required, 'array', 'min:1'],
+            'items.*.id' => ['nullable', 'integer', 'min:1'],
+            'items.*.medicine_id' => ['required', 'integer', 'min:1', 'distinct'],
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:2147483647'],
+            'items.*.unit_price' => ['required', 'numeric', 'min:0', 'max:2147483647'],
+            'items.*.subtotal' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:2147483647'],
+        ];
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return [
+            'name.required' => 'Nama paket obat wajib diisi.',
+            'name.max' => 'Nama paket obat maksimal 255 karakter.',
+            'price.required' => 'Harga paket wajib diisi.',
+            'price.numeric' => 'Harga paket harus berupa angka.',
+            'price.min' => 'Harga paket tidak boleh negatif.',
+            'quantity.integer' => 'Jumlah paket harus berupa bilangan bulat.',
+            'quantity.min' => 'Jumlah paket tidak boleh negatif.',
+            'description.max' => 'Deskripsi paket obat maksimal 45 karakter.',
+            'is_active.boolean' => 'Status paket obat harus bernilai boolean.',
+            'items.required' => 'Paket obat harus memiliki minimal satu item obat.',
+            'items.min' => 'Paket obat harus memiliki minimal satu item obat.',
+            'items.*.medicine_id.required' => 'Obat wajib dipilih.',
+            'items.*.medicine_id.distinct' => 'Obat yang sama tidak boleh dipilih lebih dari sekali dalam satu paket.',
+            'items.*.quantity.required' => 'Jumlah obat wajib diisi.',
+            'items.*.quantity.min' => 'Jumlah obat harus lebih dari 0.',
+            'items.*.unit_price.required' => 'Harga satuan obat belum tersedia atau wajib diisi.',
+            'items.*.unit_price.min' => 'Harga satuan tidak boleh negatif.',
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    public function toColumns(): array
+    {
+        $validated = $this->validated();
+        $columns = [];
+
+        if (array_key_exists('name', $validated)) {
+            $columns['nama'] = (string) $validated['name'];
+        }
+
+        if (array_key_exists('price', $validated)) {
+            $columns['harga'] = (int) round((float) $validated['price']);
+        }
+
+        if (array_key_exists('quantity', $validated)) {
+            $columns['jumlah'] = $validated['quantity'] !== null ? (int) $validated['quantity'] : null;
+        }
+
+        if (array_key_exists('description', $validated)) {
+            $columns['deskripsi'] = $validated['description'];
+        }
+
+        if (array_key_exists('is_active', $validated)) {
+            $columns['status'] = $this->boolean('is_active') ? ActiveFlag::Active : ActiveFlag::Inactive;
+        }
+
+        return $columns;
+    }
+
+    /** @return array<int, array{id: int|null, medicine_id: int, quantity: int, unit_price: float, subtotal: int}>|null */
+    public function itemInputs(): ?array
+    {
+        $validated = $this->validated();
+        if (! array_key_exists('items', $validated) || ! is_array($validated['items'])) {
+            return null;
+        }
+
+        $items = [];
+        foreach ($validated['items'] as $item) {
+            $quantity = (int) $item['quantity'];
+            $unitPrice = (float) $item['unit_price'];
+            $subtotal = isset($item['subtotal'])
+                ? (int) round((float) $item['subtotal'])
+                : (int) round($quantity * $unitPrice);
+
+            $items[] = [
+                'id' => isset($item['id']) ? (int) $item['id'] : null,
+                'medicine_id' => (int) $item['medicine_id'],
+                'quantity' => $quantity,
+                'unit_price' => $unitPrice,
+                'subtotal' => $subtotal,
+            ];
+        }
+
+        return $items;
+    }
+
+    private function utf8Bmp(): Closure
+    {
+        return static function (string $attribute, mixed $value, Closure $fail): void {
+            if (! is_string($value)) {
+                return;
+            }
+
+            if (preg_match('/[\x{10000}-\x{10FFFF}]/u', $value) === 1) {
+                $fail('Kolom :attribute berisi karakter yang tidak didukung skema SIMRS.');
+            }
+        };
+    }
+}

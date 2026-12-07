@@ -31,8 +31,10 @@ export function useWarehouses() {
   const loading = ref(false);
   const submitting = ref(false);
   const error = ref(null);
+  let latestFetchRequest = 0;
 
   const fetchWarehouses = async (customParams = {}) => {
+    const requestId = ++latestFetchRequest;
     loading.value = true;
     error.value = null;
 
@@ -52,6 +54,10 @@ export function useWarehouses() {
       }
 
       const response = await warehouseService.getWarehouses(params);
+
+      if (requestId !== latestFetchRequest) {
+        return { success: false, stale: true };
+      }
 
       const dataList = response.data || [];
       items.value = Array.isArray(dataList) ? dataList : (dataList.data || []);
@@ -75,11 +81,16 @@ export function useWarehouses() {
 
       return { success: true, data: response };
     } catch (err) {
+      if (requestId !== latestFetchRequest) {
+        return { success: false, stale: true };
+      }
       const msg = err.response?.data?.message || 'Gagal memuat data gudang.';
       error.value = msg;
       return { success: false, error: err };
     } finally {
-      loading.value = false;
+      if (requestId === latestFetchRequest) {
+        loading.value = false;
+      }
     }
   };
 
@@ -147,6 +158,7 @@ export function useWarehouses() {
       pagination.current_page = page;
       return fetchWarehouses();
     }
+    return Promise.resolve({ success: false });
   };
 
   const setSort = (column) => {

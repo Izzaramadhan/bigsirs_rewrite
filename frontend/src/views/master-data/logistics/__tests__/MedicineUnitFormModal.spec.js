@@ -130,4 +130,38 @@ describe('MedicineUnitFormModal.vue', () => {
 
     expect(wrapper.emitted('close')).toBeTruthy();
   });
+
+  it('validates max lengths for name (255) and description (1000)', async () => {
+    const wrapper = mountModal();
+
+    await wrapper.find('input#name').setValue('S'.repeat(256));
+    await wrapper.find('textarea#description').setValue('D'.repeat(1001));
+    await wrapper.find('form').trigger('submit');
+
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.text()).toContain('Nama satuan obat maksimal 255 karakter.');
+    expect(wrapper.text()).toContain('Deskripsi satuan obat maksimal 1000 karakter.');
+  });
+
+  it('locks inputs and submit when isLoadingDetail or detailError is present', async () => {
+    const loadingWrapper = mountModal({
+      isLoadingDetail: true
+    });
+
+    expect(loadingWrapper.text()).toContain('Memuat detail satuan obat...');
+    expect(loadingWrapper.find('input#name').attributes('disabled')).toBeDefined();
+    expect(loadingWrapper.find('textarea#description').attributes('disabled')).toBeDefined();
+    expect(loadingWrapper.find('button[type="submit"]').attributes('disabled')).toBeDefined();
+
+    await loadingWrapper.find('form').trigger('submit');
+    expect(loadingWrapper.emitted('submit')).toBeFalsy();
+
+    const errorWrapper = mountModal({
+      detailError: 'Gagal memuat detail satuan obat.'
+    });
+
+    expect(errorWrapper.text()).toContain('Gagal memuat detail satuan obat.');
+    expect(errorWrapper.find('input#name').attributes('disabled')).toBeDefined();
+    expect(errorWrapper.find('button[type="submit"]').attributes('disabled')).toBeDefined();
+  });
 });

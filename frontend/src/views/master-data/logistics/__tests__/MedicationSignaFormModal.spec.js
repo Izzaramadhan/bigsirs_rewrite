@@ -110,4 +110,32 @@ describe('MedicationSignaFormModal.vue', () => {
 
     expect(wrapper.emitted('close')).toBeTruthy();
   });
+
+  it('rejects name longer than 255 characters on submit', async () => {
+    const wrapper = mountModal();
+
+    expect(wrapper.find('input#name').attributes('maxlength')).toBe('255');
+    await wrapper.find('input#name').setValue('A'.repeat(256));
+    await wrapper.find('form').trigger('submit');
+
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.text()).toContain('Nama signa obat maksimal 255 karakter.');
+  });
+
+  it('shows detail loading and error banners and blocks submission', async () => {
+    const loadingWrapper = mountModal({
+      isLoadingDetail: true
+    });
+    expect(loadingWrapper.text()).toContain('Memuat detail signa obat...');
+    expect(loadingWrapper.find('button[type="submit"]').attributes('disabled')).toBeDefined();
+
+    const errorWrapper = mountModal({
+      detailError: 'Gagal memuat detail signa obat.',
+      signa: { id: 1, name: '3 x 1 sehari' }
+    });
+    expect(errorWrapper.text()).toContain('Gagal memuat detail signa obat.');
+    expect(errorWrapper.find('input#name').attributes('disabled')).toBeDefined();
+    await errorWrapper.find('form').trigger('submit');
+    expect(errorWrapper.emitted('submit')).toBeFalsy();
+  });
 });

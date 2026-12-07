@@ -1,7 +1,7 @@
 <script setup>
 import { reactive, ref, computed, watch } from 'vue';
 import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue';
-import { medicinesService } from '@/services/master-data/medicines.service';
+import lookupService from '@/services/lookup.service';
 
 const props = defineProps({
   isOpen: {
@@ -19,6 +19,14 @@ const props = defineProps({
   isSubmitting: {
     type: Boolean,
     default: false
+  },
+  isLoadingDetail: {
+    type: Boolean,
+    default: false
+  },
+  detailError: {
+    type: String,
+    default: ''
   },
   errors: {
     type: Object,
@@ -44,8 +52,17 @@ const clientErrors = reactive({});
 const searchQuery = ref('');
 const searchResults = ref([]);
 const isSearching = ref(false);
+const isLoadingMore = ref(false);
+const searchPage = ref(1);
+const searchLastPage = ref(1);
 const searchErrorMessage = ref(null);
 let searchDebounceTimer = null;
+let latestSearchRequest = 0;
+
+const resolveUnitName = (med) => {
+  if (!med || !med.unit) return '';
+  return typeof med.unit === 'string' ? med.unit : (med.unit.name || '');
+};
 
 const calculatedTotal = computed(() => {
   const sum = form.items.reduce((total, item) => total + (Number(item.subtotal) || 0), 0);
@@ -59,16 +76,28 @@ const formatRupiah = (val) => {
   return 'Rp' + new Intl.NumberFormat('id-ID', { minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(num);
 };
 
+const resetSearchState = () => {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+  latestSearchRequest++;
+  searchQuery.value = '';
+  searchResults.value = [];
+  isSearching.value = false;
+  isLoadingMore.value = false;
+  searchPage.value = 1;
+  searchLastPage.value = 1;
+  searchErrorMessage.value = null;
+};
+
 const resetForm = () => {
   form.name = '';
   form.price = 0;
   form.quantity = 0;
   form.description = '';
   form.items = [];
-  searchQuery.value = '';
-  searchResults.value = [];
-  isSearching.value = false;
-  searchErrorMessage.value = null;
+  resetSearchState();
   Object.keys(clientErrors).forEach((key) => delete clientErrors[key]);
 };
 
@@ -105,10 +134,7 @@ const populateForm = (data) => {
     form.items = [];
   }
 
-  searchQuery.value = '';
-  searchResults.value = [];
-  isSearching.value = false;
-  searchErrorMessage.value = null;
+  resetSearchState();
   Object.keys(clientErrors).forEach((key) => delete clientErrors[key]);
 };
 
@@ -141,15 +167,57 @@ watch(
   }
 );
 
+const executeMedicineSearch = async (query, page = 1, append = false) => {
+  const requestId = ++latestSearchRequest;
+  if (append) {
+    isLoadingMore.value = true;
+  } else {
+    isSearching.value = true;
+  }
+  searchErrorMessage.value = null;
+
+  try {
+    const params = { search: query, per_page: 8 };
+    if (page > 1) {
+      params.page = page;
+    }
+    const res = await lookupService.getMedicinesPage(params);
+    if (requestId !== latestSearchRequest) return;
+
+    const list = res?.data || [];
+    const normalized = Array.isArray(list) ? list : (list.data || []);
+    searchResults.value = append ? [...searchResults.value, ...normalized] : normalized;
+    searchPage.value = res?.meta?.current_page ?? page;
+    searchLastPage.value = res?.meta?.last_page ?? page;
+  } catch (err) {
+    if (requestId !== latestSearchRequest) return;
+    console.error('Failed to search medicines:', err);
+    searchErrorMessage.value = 'Gagal mencari obat. Silakan coba lagi.';
+    if (!append) {
+      searchResults.value = [];
+    }
+  } finally {
+    if (requestId === latestSearchRequest) {
+      isSearching.value = false;
+      isLoadingMore.value = false;
+    }
+  }
+};
+
 const onSearchInput = () => {
   if (searchDebounceTimer) {
     clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
   }
 
   const query = searchQuery.value ? searchQuery.value.trim() : '';
   if (!query || query.length < 2) {
+    latestSearchRequest++;
     searchResults.value = [];
     isSearching.value = false;
+    isLoadingMore.value = false;
+    searchPage.value = 1;
+    searchLastPage.value = 1;
     searchErrorMessage.value = null;
     return;
   }
@@ -157,19 +225,17 @@ const onSearchInput = () => {
   isSearching.value = true;
   searchErrorMessage.value = null;
 
-  searchDebounceTimer = setTimeout(async () => {
-    try {
-      const res = await medicinesService.getMedicines({ search: query, per_page: 8 });
-      const list = res.data || [];
-      searchResults.value = Array.isArray(list) ? list : (list.data || []);
-    } catch (err) {
-      console.error('Failed to search medicines:', err);
-      searchErrorMessage.value = 'Gagal mencari obat. Silakan coba lagi.';
-      searchResults.value = [];
-    } finally {
-      isSearching.value = false;
-    }
+  searchDebounceTimer = setTimeout(() => {
+    executeMedicineSearch(query, 1, false);
   }, 350);
+};
+
+const loadMoreMedicines = () => {
+  const query = searchQuery.value ? searchQuery.value.trim() : '';
+  if (!query || isSearching.value || isLoadingMore.value || searchPage.value >= searchLastPage.value) {
+    return;
+  }
+  executeMedicineSearch(query, searchPage.value + 1, true);
 };
 
 const addMedicine = (medicine) => {
@@ -195,7 +261,7 @@ const addMedicine = (medicine) => {
   form.items.push({
     medicine_id: medicine.id,
     medicine_name: medicine.name,
-    medicine_unit: medicine.unit?.name || '',
+    medicine_unit: resolveUnitName(medicine),
     quantity: qty,
     unit_price: unitPrice,
     subtotal: subtotal,
@@ -205,8 +271,7 @@ const addMedicine = (medicine) => {
   // Automatically update package total price
   form.price = calculatedTotal.value;
 
-  searchQuery.value = '';
-  searchResults.value = [];
+  resetSearchState();
 };
 
 const updateItemSubtotal = (item) => {
@@ -246,9 +311,19 @@ const fieldError = (field) => {
 const validateClient = () => {
   Object.keys(clientErrors).forEach((k) => delete clientErrors[k]);
   let isValid = true;
+  const trimmedName = form.name ? form.name.trim() : '';
+  const trimmedDescription = form.description ? form.description.trim() : '';
 
-  if (!form.name || !form.name.trim()) {
+  if (!trimmedName) {
     clientErrors.name = 'Nama paket obat wajib diisi.';
+    isValid = false;
+  } else if (trimmedName.length > 255) {
+    clientErrors.name = 'Nama paket obat maksimal 255 karakter.';
+    isValid = false;
+  }
+
+  if (trimmedDescription.length > 45) {
+    clientErrors.description = 'Deskripsi paket obat maksimal 45 karakter.';
     isValid = false;
   }
 
@@ -281,7 +356,7 @@ const validateClient = () => {
 };
 
 const handleSubmit = () => {
-  if (props.isSubmitting) return;
+  if (props.isSubmitting || props.isLoadingDetail || Boolean(props.detailError)) return;
   if (!validateClient()) return;
 
   const payload = {
@@ -306,12 +381,20 @@ const handleSubmit = () => {
     :is-open="isOpen"
     :title="currentPackage() ? 'Edit Paket Obat' : 'Tambah Paket Obat'"
     :submit-text="currentPackage() ? 'Perbarui' : 'Simpan'"
-    :is-submitting="isSubmitting"
+    :is-submitting="isSubmitting || isLoadingDetail"
     size="xl"
     @close="emit('close')"
     @submit="handleSubmit"
   >
     <div class="modal-form-container">
+      <!-- Detail State Banners -->
+      <div v-if="isLoadingDetail" class="alert-info" role="status">
+        Memuat detail paket obat...
+      </div>
+      <div v-else-if="detailError" class="alert-error" role="alert">
+        {{ detailError }}
+      </div>
+
       <!-- General Error Alert -->
       <div v-if="errors?.general" class="alert-error" role="alert">
         {{ errors.general }}
@@ -330,7 +413,7 @@ const handleSubmit = () => {
             placeholder="Masukkan nama paket obat"
             maxlength="255"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('name')"
             required
             autofocus
@@ -364,7 +447,7 @@ const handleSubmit = () => {
               :class="{ 'is-invalid': fieldError('search') }"
               placeholder="Ketik minimal 2 huruf untuk mencari obat..."
               autocomplete="off"
-              :disabled="isSubmitting"
+              :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
               @input="onSearchInput"
             />
             <span v-if="isSearching" class="search-spinner" aria-hidden="true"></span>
@@ -390,7 +473,7 @@ const handleSubmit = () => {
                 <div class="autocomplete-title">{{ med.name }}</div>
                 <div class="autocomplete-subtitle">
                   <span v-if="med.code" class="code-badge">{{ med.code }}</span>
-                  <span v-if="med.unit?.name">{{ med.unit.name }}</span>
+                  <span v-if="resolveUnitName(med)">{{ resolveUnitName(med) }}</span>
                   <span v-if="med.category?.name">• {{ med.category.name }}</span>
                 </div>
               </div>
@@ -402,6 +485,15 @@ const handleSubmit = () => {
                   Harga belum tersedia
                 </span>
               </div>
+            </button>
+            <button
+              v-if="searchPage < searchLastPage"
+              type="button"
+              class="autocomplete-load-more"
+              :disabled="isLoadingMore"
+              @click="loadMoreMedicines"
+            >
+              {{ isLoadingMore ? 'Memuat...' : 'Muat lebih banyak obat' }}
             </button>
           </div>
           <div
@@ -539,10 +631,16 @@ const handleSubmit = () => {
               id="description"
               v-model="form.description"
               rows="4"
+              maxlength="45"
               class="form-control"
+              :class="{ 'is-invalid': fieldError('description') }"
               placeholder="Masukkan deskripsi paket obat"
-              :disabled="isSubmitting"
+              :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
+              @input="clearFieldError('description')"
             ></textarea>
+            <div v-if="fieldError('description')" class="invalid-feedback">
+              {{ fieldError('description') }}
+            </div>
           </div>
 
           <!-- 4. Harga Paket & 5. Jumlah -->
@@ -597,6 +695,15 @@ const handleSubmit = () => {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
+}
+
+.alert-info {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
 }
 
 .alert-error {
@@ -781,6 +888,27 @@ const handleSubmit = () => {
   padding: 0.2rem 0.5rem;
   border-radius: 4px;
   white-space: nowrap;
+}
+
+.autocomplete-load-more {
+  width: 100%;
+  padding: 0.5rem 1rem;
+  border: none;
+  background: #f8fafc;
+  color: var(--color-primary, #0f766e);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: center;
+}
+
+.autocomplete-load-more:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.autocomplete-load-more:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .price-cell-wrapper {

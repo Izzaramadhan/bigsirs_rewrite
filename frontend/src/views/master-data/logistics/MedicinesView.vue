@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue';
 import { useMedicines } from '@/composables/useMedicines';
+import { medicinesService } from '@/services/master-data/medicines.service';
 import MedicineTable from './components/MedicineTable.vue';
 import MedicineFilters from './components/MedicineFilters.vue';
 import MedicineFormModal from './components/MedicineFormModal.vue';
@@ -32,6 +33,9 @@ const deleteDialogOpen = ref(false);
 const selectedMedicine = ref(null);
 const medicineToDelete = ref(null);
 const formErrors = ref({});
+const isLoadingDetail = ref(false);
+const detailError = ref(null);
+let latestEditRequest = 0;
 
 const toast = ref({
   show: false,
@@ -49,15 +53,48 @@ const closeToast = () => {
 };
 
 const openAddModal = () => {
+  latestEditRequest += 1;
   selectedMedicine.value = null;
   formErrors.value = {};
+  isLoadingDetail.value = false;
+  detailError.value = null;
   formModalOpen.value = true;
 };
 
-const openEditModal = (item) => {
+const openEditModal = async (item) => {
+  const requestId = ++latestEditRequest;
   selectedMedicine.value = { ...item };
   formErrors.value = {};
+  isLoadingDetail.value = true;
+  detailError.value = null;
   formModalOpen.value = true;
+
+  try {
+    const response = await medicinesService.getMedicine(item.id);
+    if (requestId !== latestEditRequest) return;
+    const detail = response?.data ?? response;
+    if (detail && typeof detail === 'object') {
+      selectedMedicine.value = detail;
+    }
+  } catch (err) {
+    if (requestId !== latestEditRequest) return;
+    detailError.value =
+      err.response?.data?.message || 'Gagal memuat detail obat. Silakan coba lagi.';
+  } finally {
+    if (requestId === latestEditRequest) {
+      isLoadingDetail.value = false;
+    }
+  }
+};
+
+const closeFormModal = () => {
+  if (submitting.value) return;
+  latestEditRequest += 1;
+  formModalOpen.value = false;
+  isLoadingDetail.value = false;
+  detailError.value = null;
+  formErrors.value = {};
+  selectedMedicine.value = null;
 };
 
 const openDeleteDialog = (item) => {
@@ -73,6 +110,14 @@ const closeDeleteDialog = () => {
 
 const handleFilter = ({ key, value }) => {
   filters[key] = value;
+  pagination.current_page = 1;
+  fetchMedicines();
+};
+
+const resetFilters = () => {
+  filters.search = '';
+  filters.category_id = '';
+  filters.classification_id = '';
   pagination.current_page = 1;
   fetchMedicines();
 };
@@ -143,6 +188,9 @@ const handleDeleteConfirm = async () => {
 
     fetchMedicines();
   } else {
+    deleteDialogOpen.value = false;
+    medicineToDelete.value = null;
+
     let errorMessage = 'Obat gagal dihapus. Silakan coba lagi.';
     if (typeof result.error === 'string') {
       errorMessage = result.error;
@@ -213,10 +261,20 @@ onMounted(() => {
       <template v-else>
         <MasterDataEmptyState
           v-if="!loading && items.length === 0"
-          :is-search="!!filters.search"
+          :is-search="Boolean(filters.search || filters.category_id || filters.classification_id)"
         >
-          <template #action v-if="!filters.search">
-            <button class="btn-primary" @click="openAddModal">Tambah Obat</button>
+          <template #action>
+            <button
+              v-if="filters.search || filters.category_id || filters.classification_id"
+              type="button"
+              class="btn-secondary"
+              @click="resetFilters"
+            >
+              Atur Ulang Filter
+            </button>
+            <button v-else type="button" class="btn-primary" @click="openAddModal">
+              Tambah Obat
+            </button>
           </template>
         </MasterDataEmptyState>
 
@@ -246,8 +304,10 @@ onMounted(() => {
       :is-open="formModalOpen"
       :medicine="selectedMedicine"
       :is-submitting="submitting"
+      :is-loading-detail="isLoadingDetail"
+      :detail-error="detailError"
       :errors="formErrors"
-      @close="formModalOpen = false"
+      @close="closeFormModal"
       @submit="handleFormSubmit"
       @toast="showToast"
     />

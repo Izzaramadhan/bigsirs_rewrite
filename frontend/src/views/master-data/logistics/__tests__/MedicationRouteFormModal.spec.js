@@ -132,4 +132,37 @@ describe('MedicationRouteFormModal.vue', () => {
 
     expect(wrapper.emitted('close')).toBeTruthy();
   });
+
+  it('enforces maxlength 50 on name and 15 on object_code and rejects oversized values on submit', async () => {
+    const wrapper = mountModal();
+
+    expect(wrapper.find('input#name').attributes('maxlength')).toBe('50');
+    expect(wrapper.find('input#object_code').attributes('maxlength')).toBe('15');
+
+    await wrapper.find('input#name').setValue('A'.repeat(51));
+    await wrapper.find('input#object_code').setValue('B'.repeat(16));
+
+    await wrapper.find('form').trigger('submit');
+
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.text()).toContain('Nama jalur masuk obat maksimal 50 karakter.');
+    expect(wrapper.text()).toContain('Objek jalur masuk obat maksimal 15 karakter.');
+  });
+
+  it('shows detail loading and error banners and blocks submission', async () => {
+    const loadingWrapper = mountModal({
+      isLoadingDetail: true
+    });
+    expect(loadingWrapper.text()).toContain('Memuat detail jalur masuk obat...');
+    expect(loadingWrapper.find('button[type="submit"]').attributes('disabled')).toBeDefined();
+
+    const errorWrapper = mountModal({
+      detailError: 'Gagal memuat detail jalur masuk obat.',
+      route: { id: 1, name: 'ORAL' }
+    });
+    expect(errorWrapper.text()).toContain('Gagal memuat detail jalur masuk obat.');
+    expect(errorWrapper.find('input#name').attributes('disabled')).toBeDefined();
+    await errorWrapper.find('form').trigger('submit');
+    expect(errorWrapper.emitted('submit')).toBeFalsy();
+  });
 });

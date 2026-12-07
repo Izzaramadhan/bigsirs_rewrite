@@ -1,0 +1,365 @@
+<?php
+
+use App\Enums\ActiveFlag;
+use App\Models\MasterData\District;
+use App\Models\MasterData\Medicine;
+use App\Models\MasterData\MedicinePackage;
+use App\Models\MasterData\MedicinePackageItem;
+use App\Models\MasterData\MedicineUnit;
+use App\Models\User;
+use App\Support\Editor;
+use Illuminate\Support\Facades\DB;
+use Tests\Support\Auth;
+
+beforeEach(function () {
+    $this->staff = User::factory()->create();
+});
+
+function createTestMedicine(int $userId, array $attributes, ?int $price = null): Medicine
+{
+    return Editor::actAs($userId, static function () use ($attributes, $price): Medicine {
+        $medicine = new Medicine($attributes);
+        if ($price !== null) {
+            $medicine->harga_jual = $price;
+        }
+        $medicine->save();
+
+        return $medicine;
+    });
+}
+
+it('mengatur izin CRUD Master Paket Obat dan lookup obat terkait berdasarkan izin menu', function () {
+    $this->getJson(route('v1.master-data.medicine-packages.index'))->assertUnauthorized();
+    $this->postJson(route('v1.master-data.medicine-packages.store'), [])->assertUnauthorized();
+    $this->getJson(route('v1.lookups.medicine-packages'))->assertUnauthorized();
+    $this->getJson(route('v1.lookups.medicines'))->assertUnauthorized();
+
+    Auth::signIn(User::factory()->create(), menus: [District::MENU_LINK]);
+    $this->getJson(route('v1.master-data.medicine-packages.index'))->assertForbidden();
+    $this->postJson(route('v1.master-data.medicine-packages.store'), [])->assertForbidden();
+    $this->getJson(route('v1.lookups.medicine-packages'))->assertForbidden();
+    $this->getJson(route('v1.lookups.medicines'))->assertForbidden();
+
+    $unit = Editor::actAs($this->staff->id, fn (): MedicineUnit => MedicineUnit::create(['nama' => 'Tablet', 'status' => '1']));
+    $medicine = createTestMedicine($this->staff->id, [
+        'kode' => 'OBT-001',
+        'nama' => 'Paracetamol 500mg',
+        'id_satuan_obat' => $unit->id,
+        'status' => '1',
+    ], 5000);
+
+    $package = Editor::actAs($this->staff->id, function () use ($medicine): MedicinePackage {
+        $pkg = MedicinePackage::create([
+            'nama' => 'Paket Demam',
+            'harga' => 10000,
+            'jumlah' => 2,
+            'deskripsi' => 'Paket standar',
+            'status' => ActiveFlag::Active,
+            'created_at' => (float) now()->timestamp,
+        ]);
+
+        MedicinePackageItem::create([
+            'id_ref_paket_obat' => $pkg->id,
+            'id_ref_obat' => $medicine->id,
+            'jumlah' => 2,
+            'sub_total' => 10000,
+            'status' => ActiveFlag::Active,
+        ]);
+
+        return $pkg;
+    });
+
+    // Pemilik menu Obat bisa baca /lookups/medicines tetapi ditolak pada CRUD/lookup Master Paket Obat
+    Auth::signIn(User::factory()->create(), menus: [Medicine::MENU_LINK]);
+    $this->getJson(route('v1.lookups.medicines'))->assertOk()->assertJsonCount(1, 'data');
+    $this->getJson(route('v1.master-data.medicine-packages.index'))->assertForbidden();
+    $this->getJson(route('v1.lookups.medicine-packages'))->assertForbidden();
+
+    // Pemilik menu Master Paket Obat bisa CRUD paket + lookup obat + lookup paket, tapi 403 di CRUD Obat
+    Auth::signIn($this->staff, menus: [MedicinePackage::MENU_LINK]);
+    $this->getJson(route('v1.master-data.medicines.index'))->assertForbidden();
+    $this->getJson(route('v1.lookups.medicines'))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.name', 'Paracetamol 500mg')
+        ->assertJsonPath('data.0.unit', 'Tablet');
+    $this->getJson(route('v1.master-data.medicine-packages.index'))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.items.0.medicine.name', 'Paracetamol 500mg');
+    $this->getJson(route('v1.master-data.medicine-packages.show', $package))
+        ->assertOk()
+        ->assertJsonPath('data.name', 'Paket Demam')
+        ->assertJsonPath('data.items.0.unit_price', 5000);
+    $this->getJson(route('v1.lookups.medicine-packages'))
+        ->assertOk()
+        ->assertJsonCount(1, 'data');
+});
+
+it('menambah, membaca, memperbarui item & parsial, memfilter, dan mempaginasi lookup paket obat', function () {
+    $unit = Editor::actAs($this->staff->id, fn (): MedicineUnit => MedicineUnit::create(['nama' => 'Tablet', 'status' => '1']));
+    $medA = createTestMedicine($this->staff->id, [
+        'kode' => 'OBT-A',
+        'nama' => 'Paracetamol',
+        'id_satuan_obat' => $unit->id,
+        'status' => '1',
+    ], 5000);
+    $medB = createTestMedicine($this->staff->id, [
+        'kode' => 'OBT-B',
+        'nama' => 'Ibuprofen',
+        'id_satuan_obat' => $unit->id,
+        'status' => '1',
+    ], 7500);
+
+    Auth::signIn($this->staff, menus: [MedicinePackage::MENU_LINK]);
+
+    $created = $this->postJson(route('v1.master-data.medicine-packages.store'), [
+        'name' => ' Paket Demam Dewasa ',
+        'price' => 25000,
+        'quantity' => 1,
+        'description' => ' Deskripsi paket ',
+        'items' => [
+            ['medicine_id' => $medA->id, 'quantity' => 2, 'unit_price' => 5000, 'subtotal' => 10000],
+            ['medicine_id' => $medB->id, 'quantity' => 2, 'unit_price' => 7500, 'subtotal' => 15000],
+        ],
+    ])
+        ->assertCreated()
+        ->assertJsonPath('data.name', 'Paket Demam Dewasa')
+        ->assertJsonPath('data.price', 25000)
+        ->assertJsonPath('data.quantity', 1)
+        ->assertJsonPath('data.description', 'Deskripsi paket')
+        ->assertJsonPath('data.is_active', true)
+        ->assertJsonCount(2, 'data.items');
+
+    $packageId = $created->json('data.id');
+
+    $this->assertDatabaseHas('ref_paket_obat', [
+        'id' => $packageId,
+        'nama' => 'Paket Demam Dewasa',
+        'harga' => 25000,
+        'jumlah' => 1,
+        'deskripsi' => 'Deskripsi paket',
+        'status' => '1',
+    ]);
+
+    expect((int) MedicinePackage::query()->findOrFail($packageId)->id_user)->toBe($this->staff->id);
+
+    // PATCH parsial tanpa items menjaga item paket tetap ada
+    $this->patchJson(route('v1.master-data.medicine-packages.update', $packageId), [
+        'name' => 'Paket Demam Revisi',
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.name', 'Paket Demam Revisi')
+        ->assertJsonPath('data.price', 25000)
+        ->assertJsonCount(2, 'data.items');
+
+    // PUT mengganti daftar item (hapus medA, simpan medB dengan jumlah baru) -> pivot medA ter-soft-delete
+    $this->putJson(route('v1.master-data.medicine-packages.update', $packageId), [
+        'name' => 'Paket Nyeri Dewasa',
+        'price' => 22500,
+        'quantity' => 2,
+        'description' => null,
+        'items' => [
+            ['medicine_id' => $medB->id, 'quantity' => 3, 'unit_price' => 7500, 'subtotal' => 22500],
+        ],
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.name', 'Paket Nyeri Dewasa')
+        ->assertJsonPath('data.description', null)
+        ->assertJsonCount(1, 'data.items')
+        ->assertJsonPath('data.items.0.medicine_id', $medB->id)
+        ->assertJsonPath('data.items.0.quantity', 3);
+
+    expect(MedicinePackageItem::query()->where('id_ref_paket_obat', $packageId)->count())->toBe(1)
+        ->and(MedicinePackageItem::query()->withDeleted()->where('id_ref_paket_obat', $packageId)->count())->toBe(2);
+
+    // Toggle status via endpoint status
+    $this->patchJson(route('v1.master-data.medicine-packages.status', $packageId), ['is_active' => false])
+        ->assertOk()
+        ->assertJsonPath('data.is_active', false);
+
+    $this->patchJson(route('v1.master-data.medicine-packages.status', $packageId), ['is_active' => true])
+        ->assertOk()
+        ->assertJsonPath('data.is_active', true);
+
+    // Pencarian literal wildcard '%', filter is_active, dan paginasi lookup
+    $percentId = $this->postJson(route('v1.master-data.medicine-packages.store'), [
+        'name' => 'Paket 100% Herbal',
+        'price' => 15000,
+        'items' => [['medicine_id' => $medA->id, 'quantity' => 3, 'unit_price' => 5000]],
+    ])->assertCreated()->json('data.id');
+
+    $inactiveId = $this->postJson(route('v1.master-data.medicine-packages.store'), [
+        'name' => 'Paket Nonaktif',
+        'price' => 5000,
+        'is_active' => false,
+        'items' => [['medicine_id' => $medA->id, 'quantity' => 1, 'unit_price' => 5000]],
+    ])->assertCreated()->json('data.id');
+
+    $this->getJson(route('v1.master-data.medicine-packages.index', ['search' => '%']))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $percentId);
+
+    $this->getJson(route('v1.master-data.medicine-packages.index', ['is_active' => 'false']))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $inactiveId);
+
+    $this->getJson(route('v1.lookups.medicine-packages', ['per_page' => 1]))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('meta.total', 2)
+        ->assertJsonPath('meta.last_page', 2);
+
+    $this->getJson(route('v1.lookups.medicine-packages', ['is_active' => 'true', 'ids' => (string) $inactiveId]))
+        ->assertOk()
+        ->assertJsonCount(3, 'data')
+        ->assertJsonFragment(['id' => $inactiveId, 'is_active' => false]);
+});
+
+it('memvalidasi batas kolom, karakter utf8 BMP, duplikasi item/nama, dan soft-delete berjenjang', function () {
+    $medActive = createTestMedicine($this->staff->id, [
+        'kode' => 'OBT-ACT',
+        'nama' => 'Amoxicillin',
+        'status' => '1',
+    ], 3000);
+    $medInactive = createTestMedicine($this->staff->id, [
+        'kode' => 'OBT-OFF',
+        'nama' => 'Obat Nonaktif',
+        'status' => '0',
+    ], 2000);
+
+    Auth::signIn($this->staff, menus: [MedicinePackage::MENU_LINK]);
+
+    $this->postJson(route('v1.master-data.medicine-packages.store'), [
+        'name' => 'Paket Salah',
+        'price' => -10,
+        'description' => str_repeat('a', 46),
+        'items' => [],
+    ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['price', 'description', 'items']);
+
+    $this->postJson(route('v1.master-data.medicine-packages.store'), [
+        'name' => 'Paket 💊',
+        'price' => 3000,
+        'items' => [
+            ['medicine_id' => $medActive->id, 'quantity' => 1, 'unit_price' => 3000],
+        ],
+    ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['name']);
+
+    $this->postJson(route('v1.master-data.medicine-packages.store'), [
+        'name' => 'Paket Obat Nonaktif',
+        'price' => 2000,
+        'items' => [
+            ['medicine_id' => $medInactive->id, 'quantity' => 1, 'unit_price' => 2000],
+        ],
+    ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['items.0.medicine_id']);
+
+    // Duplikasi medicine_id dalam satu paket ditolak
+    $this->postJson(route('v1.master-data.medicine-packages.store'), [
+        'name' => 'Paket Ganda',
+        'price' => 6000,
+        'items' => [
+            ['medicine_id' => $medActive->id, 'quantity' => 1, 'unit_price' => 3000],
+            ['medicine_id' => $medActive->id, 'quantity' => 1, 'unit_price' => 3000],
+        ],
+    ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['items.0.medicine_id', 'items.1.medicine_id']);
+
+    $packageId = $this->postJson(route('v1.master-data.medicine-packages.store'), [
+        'name' => 'Paket Anak ≥ 5 Thn',
+        'price' => 6000,
+        'description' => 'Aman untuk anak usia sekolah',
+        'items' => [
+            ['medicine_id' => $medActive->id, 'quantity' => 2, 'unit_price' => 3000, 'subtotal' => 6000],
+        ],
+    ])->assertCreated()->json('data.id');
+
+    // Nama duplikat case-insensitive ditolak
+    $this->postJson(route('v1.master-data.medicine-packages.store'), [
+        'name' => 'paket anak ≥ 5 thn',
+        'price' => 6000,
+        'items' => [
+            ['medicine_id' => $medActive->id, 'quantity' => 2, 'unit_price' => 3000],
+        ],
+    ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['name']);
+
+    // Jika obat dinonaktifkan setelah masuk paket, edit jumlah pada item lama tetap diizinkan
+    Editor::actAs($this->staff->id, fn () => $medActive->update(['status' => '0']));
+
+    $this->putJson(route('v1.master-data.medicine-packages.update', $packageId), [
+        'name' => 'Paket Anak ≥ 5 Thn',
+        'price' => 9000,
+        'items' => [
+            ['medicine_id' => $medActive->id, 'quantity' => 3, 'unit_price' => 3000, 'subtotal' => 9000],
+        ],
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.items.0.quantity', 3);
+
+    // Arsip paket juga mengarsipkan seluruh pivot map_paket_obat, dan nama dapat dipakai lagi
+    $this->deleteJson(route('v1.master-data.medicine-packages.destroy', $packageId))->assertNoContent();
+    expect(MedicinePackage::query()->find($packageId))->toBeNull()
+        ->and(MedicinePackage::query()->withDeleted()->find($packageId)?->status)->toBe(ActiveFlag::Inactive)
+        ->and(MedicinePackageItem::query()->where('id_ref_paket_obat', $packageId)->count())->toBe(0);
+
+    Editor::actAs($this->staff->id, fn () => $medActive->update(['status' => '1']));
+
+    $this->postJson(route('v1.master-data.medicine-packages.store'), [
+        'name' => 'Paket Anak ≥ 5 Thn',
+        'price' => 3000,
+        'items' => [
+            ['medicine_id' => $medActive->id, 'quantity' => 1, 'unit_price' => 3000],
+        ],
+    ])->assertCreated();
+});
+
+it('menjaga jumlah query daftar konstan dengan eager loading saat per_page berubah', function () {
+    Auth::signIn($this->staff, menus: [MedicinePackage::MENU_LINK]);
+
+    $med = createTestMedicine($this->staff->id, [
+        'kode' => 'OBT-Q',
+        'nama' => 'Vitamin C',
+        'status' => '1',
+    ], 1000);
+
+    for ($i = 1; $i <= 5; $i++) {
+        Editor::actAs($this->staff->id, function () use ($i, $med): void {
+            $pkg = MedicinePackage::create([
+                'nama' => sprintf('Paket Query %02d', $i),
+                'harga' => 1000,
+                'status' => ActiveFlag::Active,
+                'created_at' => (float) now()->timestamp,
+            ]);
+
+            MedicinePackageItem::create([
+                'id_ref_paket_obat' => $pkg->id,
+                'id_ref_obat' => $med->id,
+                'jumlah' => 1,
+                'sub_total' => 1000,
+                'status' => ActiveFlag::Active,
+            ]);
+        });
+    }
+
+    $countQueries = function (int $perPage): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->getJson(route('v1.master-data.medicine-packages.index', ['per_page' => $perPage]))->assertOk();
+        $count = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        return $count;
+    };
+
+    expect($countQueries(2))->toBe($countQueries(10));
+});
