@@ -18,6 +18,7 @@ use App\Models\MasterData\DoctorSchedule;
 use App\Models\MasterData\Education;
 use App\Models\MasterData\Employee;
 use App\Models\MasterData\Floor;
+use App\Models\MasterData\FollowUpHandling;
 use App\Models\MasterData\GenericMedicine;
 use App\Models\MasterData\Guarantor;
 use App\Models\MasterData\Icd10Code;
@@ -147,6 +148,7 @@ final class DevelopmentSeeder extends Seeder
                     RoomClass::MENU_LINK => 'Kelas',
                     Icd10Code::MENU_LINK => 'ICD-10',
                     Icd9Cm::MENU_LINK => 'ICD-9',
+                    FollowUpHandling::MENU_LINK => 'Penanganan Lanjutan',
                 ];
 
                 foreach ($menus as $link => $name) {
@@ -219,6 +221,7 @@ final class DevelopmentSeeder extends Seeder
                 $this->seedRooms();
                 $this->seedBeds();
                 $this->seedIcd10Codes();
+                $this->seedFollowUpHandlings();
             });
         });
     }
@@ -2038,6 +2041,25 @@ final class DevelopmentSeeder extends Seeder
 
         foreach ($codes as $code) {
             Icd10Code::create($code);
+        }
+    }
+
+    private function seedFollowUpHandlings(): void
+    {
+        if (FollowUpHandling::query()->withDeleted()->lockForUpdate()->first(['id']) !== null) {
+            return;
+        }
+
+        $handlings = [
+            ['nama' => 'Pulang / Sembuh', 'kode_inacbg' => 1, 'status' => 1],
+            ['nama' => 'Kontrol Rawat Jalan', 'kode_inacbg' => 2, 'status' => 1],
+            ['nama' => 'Rawat Inap', 'kode_inacbg' => 3, 'status' => 1],
+            ['nama' => 'Rujuk Eksternal', 'kode_inacbg' => 4, 'status' => 1],
+            ['nama' => 'Meninggal Dunia (Arsip Lama)', 'kode_inacbg' => 5, 'status' => 0],
+        ];
+
+        foreach ($handlings as $handling) {
+            FollowUpHandling::create($handling);
         }
     }
 

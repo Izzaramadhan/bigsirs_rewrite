@@ -11,6 +11,7 @@ use App\Models\MasterData\DoctorSchedule;
 use App\Models\MasterData\Education;
 use App\Models\MasterData\Employee;
 use App\Models\MasterData\Floor;
+use App\Models\MasterData\FollowUpHandling;
 use App\Models\MasterData\GenericMedicine;
 use App\Models\MasterData\Guarantor;
 use App\Models\MasterData\Icd10Code;
@@ -69,7 +70,7 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
     $this->seed(DevelopmentSeeder::class);
 
     expect(User::query()->count())->toBe(1)
-        ->and(GroupMenu::query()->count())->toBe(45)
+        ->and(GroupMenu::query()->count())->toBe(46)
         ->and(Polyclinic::query()->count())->toBe(4)
         ->and(Province::query()->count())->toBe(1)
         ->and(Regency::query()->count())->toBe(2)
@@ -127,7 +128,8 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->and(RoomClass::query()->count())->toBe(4)
         ->and(Room::query()->count())->toBe(4)
         ->and(Bed::query()->count())->toBe(4)
-        ->and(Icd10Code::query()->count())->toBe(4);
+        ->and(Icd10Code::query()->count())->toBe(4)
+        ->and(FollowUpHandling::query()->count())->toBe(5);
 
     Polyclinic::query()->where('kode', 'DEMO-UMUM')->firstOrFail()->delete();
     $this->seed(DevelopmentSeeder::class);
@@ -179,7 +181,8 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->assertJsonFragment(['link' => Bed::MENU_LINK])
         ->assertJsonFragment(['link' => RoomClass::MENU_LINK])
         ->assertJsonFragment(['link' => Icd10Code::MENU_LINK])
-        ->assertJsonFragment(['link' => Icd9Cm::MENU_LINK]);
+        ->assertJsonFragment(['link' => Icd9Cm::MENU_LINK])
+        ->assertJsonFragment(['link' => FollowUpHandling::MENU_LINK]);
 });
 
 it('melewati database yang berisi akun SIMRS dan tidak memiliki akun demo', function () {

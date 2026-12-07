@@ -23,6 +23,8 @@ use App\Http\Controllers\Api\V1\MasterData\EmployeeController;
 use App\Http\Controllers\Api\V1\MasterData\EmployeeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\FloorController;
 use App\Http\Controllers\Api\V1\MasterData\FloorOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\FollowUpHandlingController;
+use App\Http\Controllers\Api\V1\MasterData\FollowUpHandlingOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\GenericMedicineController;
 use App\Http\Controllers\Api\V1\MasterData\GenericMedicineOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\GuarantorController;
@@ -108,6 +110,7 @@ use App\Models\MasterData\DoctorSchedule;
 use App\Models\MasterData\Education;
 use App\Models\MasterData\Employee;
 use App\Models\MasterData\Floor;
+use App\Models\MasterData\FollowUpHandling;
 use App\Models\MasterData\Guarantor;
 use App\Models\MasterData\Icd10Code;
 use App\Models\MasterData\Icd9Cm;
@@ -649,5 +652,17 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::get('lookups/icd10-codes', Icd10CodeOptionsController::class)
             ->name('lookups.icd10-codes')
             ->middleware('menu:'.Icd10Code::MENU_LINK);
+
+        Route::middleware('menu:'.FollowUpHandling::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['follow_up_handling' => '[0-9]+'])->group(function () {
+                Route::patch('follow-up-handlings/{follow_up_handling}/status', [FollowUpHandlingController::class, 'status'])
+                    ->name('follow-up-handlings.status');
+                Route::apiResource('follow-up-handlings', FollowUpHandlingController::class);
+            });
+        });
+
+        Route::get('lookups/follow-up-handlings', FollowUpHandlingOptionsController::class)
+            ->name('lookups.follow-up-handlings')
+            ->middleware('menu:'.FollowUpHandling::MENU_LINK);
     });
 });

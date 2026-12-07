@@ -5,6 +5,7 @@ namespace App\Actions\MasterData\Icd9Cm;
 use App\Enums\DeletedMarker;
 use App\Models\MasterData\Icd9Cm;
 use App\Models\Scopes\NotDeletedScope;
+use App\Support\Editor;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
@@ -48,7 +49,11 @@ final class SaveIcd9Cm
             ) {
                 $procedureQuery = DB::table('ref_tarif_tindakan')->where('icd9_code', $previousCode);
                 NotDeletedScope::constrain($procedureQuery, 'deleted_at', DeletedMarker::ZeroDate);
-                $procedureQuery->lockForUpdate()->update(['icd9_code' => $record->kode]);
+                $procedureQuery->lockForUpdate()->update([
+                    'icd9_code' => $record->kode,
+                    'id_user' => Editor::id(),
+                    'updated_at' => $record->freshTimestampString(),
+                ]);
             }
 
             return $record->refresh();

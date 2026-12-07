@@ -3,6 +3,7 @@
 namespace App\Actions\MasterData\Icd10Code;
 
 use App\Enums\ActiveFlag;
+use App\Enums\DeletedMarker;
 use App\Models\MasterData\Icd10Code;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -28,6 +29,13 @@ final class SaveIcd10Code
                     throw ValidationException::withMessages(['code' => 'Kode ICD-10 sudah digunakan.']);
                 }
             }
+
+            if (array_key_exists('code', $columns) && is_string($columns['code']) && $columns['code'] !== '') {
+                $columns['code_root'] = substr(explode('.', $columns['code'], 2)[0], 0, 11);
+            }
+
+            // Pastikan baris non-arsip (termasuk data legacy dengan deleted_at bertanggal) tetap terbaca sebagai aktif/nonaktif normal.
+            $columns['deleted_at'] = DeletedMarker::ZERO;
 
             $record = $locked ?? new Icd10Code([
                 'riwayat_penyakit' => ActiveFlag::Inactive,

@@ -37,6 +37,7 @@
 --   ref_kamar
 --   ref_bed
 --   ref_diagnosa
+--   ref_penanganan_lanjutan
 
 -- MySQL dump 10.13  Distrib 5.7.44, for Linux (x86_64)
 --
@@ -2152,26 +2153,6 @@ CREATE TABLE `ref_pasien_dokumen` (
   `id_user` int(11) NOT NULL,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Table structure for table `ref_penanganan_lanjutan`
---
-
-DROP TABLE IF EXISTS `ref_penanganan_lanjutan`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_penanganan_lanjutan` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `nama` varchar(250) NOT NULL,
-  `status` int(11) NOT NULL DEFAULT '1',
-  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL,
-  `deleted_at` datetime NOT NULL,
-  `id_user` int(11) NOT NULL,
-  `kode_inacbg` int(11) DEFAULT NULL,
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=10 DEFAULT CHARSET=latin1;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --

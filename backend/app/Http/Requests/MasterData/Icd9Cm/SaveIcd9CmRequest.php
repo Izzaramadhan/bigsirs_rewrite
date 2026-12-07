@@ -7,6 +7,8 @@ use Illuminate\Foundation\Http\FormRequest;
 
 final class SaveIcd9CmRequest extends FormRequest
 {
+    public const MAX_FLOAT_AMOUNT = 16777200;
+
     protected function prepareForValidation(): void
     {
         $merge = [];
@@ -62,10 +64,10 @@ final class SaveIcd9CmRequest extends FormRequest
             'name' => ['bail', ...$required, 'string', 'max:65535', self::latin1()],
             'inacbg_code' => ['bail', 'sometimes', 'nullable', 'string', 'max:100', self::latin1()],
             'inacbg_name' => ['bail', 'sometimes', 'nullable', 'string', 'max:65535', self::latin1()],
-            'class_1_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999'],
-            'class_2_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999'],
-            'class_3_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999'],
-            'outpatient_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999'],
+            'class_1_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', 'max:'.self::MAX_FLOAT_AMOUNT, self::floatPrecision()],
+            'class_2_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', 'max:'.self::MAX_FLOAT_AMOUNT, self::floatPrecision()],
+            'class_3_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', 'max:'.self::MAX_FLOAT_AMOUNT, self::floatPrecision()],
+            'outpatient_tariff' => ['bail', 'sometimes', 'nullable', 'numeric', 'min:0', 'max:'.self::MAX_FLOAT_AMOUNT, self::floatPrecision()],
             'is_active' => ['sometimes', 'boolean'],
         ];
     }
@@ -81,16 +83,16 @@ final class SaveIcd9CmRequest extends FormRequest
             'inacbg_code.max' => 'Kode INACBG maksimal 100 karakter.',
             'class_1_tariff.numeric' => 'Tarif Kelas 1 harus berupa angka.',
             'class_1_tariff.min' => 'Tarif Kelas 1 tidak boleh bernilai negatif.',
-            'class_1_tariff.max' => 'Tarif Kelas 1 terlalu besar.',
+            'class_1_tariff.max' => 'Tarif Kelas 1 maksimal Rp16.777.200 sesuai batas kolom FLOAT SIMRS.',
             'class_2_tariff.numeric' => 'Tarif Kelas 2 harus berupa angka.',
             'class_2_tariff.min' => 'Tarif Kelas 2 tidak boleh bernilai negatif.',
-            'class_2_tariff.max' => 'Tarif Kelas 2 terlalu besar.',
+            'class_2_tariff.max' => 'Tarif Kelas 2 maksimal Rp16.777.200 sesuai batas kolom FLOAT SIMRS.',
             'class_3_tariff.numeric' => 'Tarif Kelas 3 harus berupa angka.',
             'class_3_tariff.min' => 'Tarif Kelas 3 tidak boleh bernilai negatif.',
-            'class_3_tariff.max' => 'Tarif Kelas 3 terlalu besar.',
+            'class_3_tariff.max' => 'Tarif Kelas 3 maksimal Rp16.777.200 sesuai batas kolom FLOAT SIMRS.',
             'outpatient_tariff.numeric' => 'Tarif rawat jalan harus berupa angka.',
             'outpatient_tariff.min' => 'Tarif rawat jalan tidak boleh bernilai negatif.',
-            'outpatient_tariff.max' => 'Tarif rawat jalan terlalu besar.',
+            'outpatient_tariff.max' => 'Tarif rawat jalan maksimal Rp16.777.200 sesuai batas kolom FLOAT SIMRS.',
             'is_active.boolean' => 'Status ICD-9 harus bernilai boolean.',
         ];
     }
@@ -151,6 +153,22 @@ final class SaveIcd9CmRequest extends FormRequest
 
             if (mb_convert_encoding($encoded, 'UTF-8', 'Windows-1252') !== $value) {
                 $fail('Kolom :attribute berisi karakter yang tidak didukung skema SIMRS.');
+            }
+        };
+    }
+
+    public static function floatPrecision(): Closure
+    {
+        return static function (string $attribute, mixed $value, Closure $fail): void {
+            if ($value === null || ! is_numeric($value)) {
+                return;
+            }
+
+            $numeric = (float) $value;
+            $rounded = (float) sprintf('%.6G', $numeric);
+
+            if (abs($rounded - $numeric) > 1e-6) {
+                $fail('Nominal tarif maksimal 6 digit signifikan agar tersimpan presisi di kolom FLOAT SIMRS.');
             }
         };
     }

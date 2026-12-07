@@ -38,8 +38,10 @@ export function useFollowUpHandlings() {
   const loading = ref(false);
   const submitting = ref(false);
   const error = ref(null);
+  let latestFetchId = 0;
 
   const fetchHandlings = async (pageOrParams = 1) => {
+    const fetchId = ++latestFetchId;
     loading.value = true;
     error.value = null;
 
@@ -71,6 +73,8 @@ export function useFollowUpHandlings() {
       }
 
       const response = await followUpHandlingsService.getFollowUpHandlings(params);
+      if (fetchId !== latestFetchId) return;
+
       const data = response?.data || [];
       const meta = response?.meta || {};
 
@@ -90,10 +94,13 @@ export function useFollowUpHandlings() {
         pagination.to = data.length;
       }
     } catch (err) {
+      if (fetchId !== latestFetchId) return;
       error.value = err.response?.data?.message || 'Data Penanganan Lanjutan gagal dimuat.';
       console.error('Failed to fetch follow-up handlings:', err);
     } finally {
-      loading.value = false;
+      if (fetchId === latestFetchId) {
+        loading.value = false;
+      }
     }
   };
 

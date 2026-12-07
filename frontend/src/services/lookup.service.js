@@ -87,6 +87,10 @@ class LookupService {
     return this.fetchAllPages('/lookups/icd10-codes', params)
   }
 
+  async getFollowUpHandlings(params = {}) {
+    return this.fetchAllPages('/lookups/follow-up-handlings', params)
+  }
+
   async getReportGroups(params = {}) {
     return this.fetchAllPages('/lookups/report-groups', params)
   }

@@ -87,6 +87,11 @@ const handleSubmit = () => {
     return;
   }
 
+  if (trimmedName.length > 250) {
+    clientErrors.name = 'Nama penanganan lanjutan maksimal 250 karakter.';
+    return;
+  }
+
   const payload = {
     name: trimmedName
   };
@@ -121,7 +126,9 @@ const handleSubmit = () => {
           class="form-control"
           :class="{ 'is-invalid': fieldError('name') }"
           placeholder="Masukkan nama penanganan lanjutan"
+          maxlength="250"
           autocomplete="off"
+          @input="clientErrors.name = ''"
           required
         />
         <div v-if="fieldError('name')" class="invalid-feedback">

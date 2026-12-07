@@ -147,15 +147,22 @@ const handleSubmit = () => {
   const class2Tariff = parseTariff(form.class_2_tariff);
   const class3Tariff = parseTariff(form.class_3_tariff);
 
-  if (class1Tariff !== null && class1Tariff < 0) {
-    nextErrors.class_1_tariff = 'Tarif Kelas 1 tidak boleh bernilai negatif.';
-  }
-  if (class2Tariff !== null && class2Tariff < 0) {
-    nextErrors.class_2_tariff = 'Tarif Kelas 2 tidak boleh bernilai negatif.';
-  }
-  if (class3Tariff !== null && class3Tariff < 0) {
-    nextErrors.class_3_tariff = 'Tarif Kelas 3 tidak boleh bernilai negatif.';
-  }
+  const validateTariff = (value, label) => {
+    if (value === null) return null;
+    if (value < 0) return `${label} tidak boleh bernilai negatif.`;
+    if (value > 16777200) return `${label} maksimal Rp16.777.200 sesuai batas kolom FLOAT SIMRS.`;
+    if (Number(value.toPrecision(6)) !== value) {
+      return `${label} maksimal 6 digit signifikan agar tersimpan presisi di kolom FLOAT SIMRS.`;
+    }
+    return null;
+  };
+
+  const c1Err = validateTariff(class1Tariff, 'Tarif Kelas 1');
+  if (c1Err) nextErrors.class_1_tariff = c1Err;
+  const c2Err = validateTariff(class2Tariff, 'Tarif Kelas 2');
+  if (c2Err) nextErrors.class_2_tariff = c2Err;
+  const c3Err = validateTariff(class3Tariff, 'Tarif Kelas 3');
+  if (c3Err) nextErrors.class_3_tariff = c3Err;
 
   clientErrors.value = nextErrors;
   if (Object.keys(nextErrors).length > 0) return;

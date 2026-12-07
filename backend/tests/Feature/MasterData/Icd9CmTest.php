@@ -151,7 +151,14 @@ it('membuat, menampilkan, memperbarui, menyinkronkan kode pada tindakan, dan men
         ->assertOk()
         ->assertJsonPath('data.outpatient_tariff', 250000);
 
-    // Ubah kode ICD-9 dan pastikan icd9_code pada ref_tarif_tindakan ikut tersinkron
+    $editorTwo = User::factory()->create();
+    DB::table('ref_tarif_tindakan')->where('id', $procedure->id)->update([
+        'updated_at' => '2020-01-01 08:00:00',
+        'id_user' => $this->staff->id,
+    ]);
+
+    // Ubah kode ICD-9 oleh user lain dan pastikan icd9_code + audit (id_user, updated_at) di ref_tarif_tindakan ikut diperbarui
+    Auth::signIn($editorTwo, [Icd9Cm::MENU_LINK]);
     $this->putJson(route('v1.master-data.icd9-cms.update', $id), [
         'code' => '89.53',
         'name' => 'Vectorcardiogram (with ECG)',
@@ -169,7 +176,10 @@ it('membuat, menampilkan, memperbarui, menyinkronkan kode pada tindakan, dan men
         ->assertJsonPath('data.class_3_tariff', null)
         ->assertJsonPath('data.outpatient_tariff', 250000);
 
-    expect($procedure->refresh()->icd9_code)->toBe('89.53');
+    $syncedProc = $procedure->refresh();
+    expect($syncedProc->icd9_code)->toBe('89.53')
+        ->and($syncedProc->id_user)->toBe($editorTwo->id)
+        ->and($syncedProc->updated_at->format('Y-m-d'))->not->toBe('2020-01-01');
 
     // PATCH status nonaktifkan tanpa mengarsipkan baris
     $this->patchJson(route('v1.master-data.icd9-cms.status', $id), ['is_active' => false])
@@ -193,11 +203,15 @@ it('memvalidasi batas kolom, latin1, tarif, dan keunikan kode ICD-9', function (
         'name' => 'Prosedur 😀',
         'inacbg_code' => str_repeat('I', 101),
         'class_1_tariff' => -10,
+        'class_2_tariff' => 16777217,
+        'class_3_tariff' => 1500001,
     ])->assertUnprocessable()->assertJsonValidationErrors([
         'code',
         'name',
         'inacbg_code',
         'class_1_tariff',
+        'class_2_tariff',
+        'class_3_tariff',
     ]);
 
     $first = Editor::actAs($this->staff->id, fn (): Icd9Cm => Icd9Cm::create([

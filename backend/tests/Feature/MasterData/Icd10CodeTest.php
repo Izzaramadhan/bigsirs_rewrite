@@ -99,7 +99,7 @@ it('membuat, menampilkan, memperbarui, dan mengubah status ICD-10 serta memeliha
     Auth::signIn($this->staff, [Icd10Code::MENU_LINK]);
 
     $response = $this->postJson(route('v1.master-data.icd10.store'), [
-        'code' => ' A09 ',
+        'code' => ' Z94.4 ',
         'name' => 'Diare   dan gastroenteritis',
         'english_name' => 'Diarrhoea and gastroenteritis',
         'description' => 'Infeksi saluran cerna akut',
@@ -112,7 +112,8 @@ it('membuat, menampilkan, memperbarui, dan mengubah status ICD-10 serta memeliha
     ]);
 
     $response->assertCreated()
-        ->assertJsonPath('data.code', 'A09')
+        ->assertJsonPath('data.code', 'Z94.4')
+        ->assertJsonPath('data.code_root', 'Z94')
         ->assertJsonPath('data.name', 'Diare dan gastroenteritis')
         ->assertJsonPath('data.english_name', 'Diarrhoea and gastroenteritis')
         ->assertJsonPath('data.description', 'Infeksi saluran cerna akut')
@@ -127,7 +128,8 @@ it('membuat, menampilkan, memperbarui, dan mengubah status ICD-10 serta memeliha
     $id = $response->json('data.id');
     $row = DB::table('ref_diagnosa')->where('id', $id)->first();
     expect($row)->not->toBeNull()
-        ->and($row->code)->toBe('A09')
+        ->and($row->code)->toBe('Z94.4')
+        ->and($row->code_root)->toBe('Z94')
         ->and($row->nama)->toBe('Diare dan gastroenteritis')
         ->and($row->riwayat_penyakit)->toBe('1')
         ->and($row->status)->toBe('1')
@@ -136,20 +138,21 @@ it('membuat, menampilkan, memperbarui, dan mengubah status ICD-10 serta memeliha
 
     // Simulasikan kolom integrasi/lama yang tidak dikirim oleh UI
     DB::table('ref_diagnosa')->where('id', $id)->update([
-        'code_root' => 'A00-A09',
-        'ihs_id' => 'ihs-icd10-a09',
+        'code_root' => 'Z96',
+        'code' => 'Z96.1',
+        'ihs_id' => 'ihs-icd10-z961',
         'tarif_rawat_jalan' => 175000,
     ]);
 
     $this->getJson(route('v1.master-data.icd10.show', $id))
         ->assertOk()
-        ->assertJsonPath('data.code', 'A09')
-        ->assertJsonPath('data.code_root', 'A00-A09')
+        ->assertJsonPath('data.code', 'Z96.1')
+        ->assertJsonPath('data.code_root', 'Z96')
         ->assertJsonPath('data.outpatient_tariff', 175000);
 
-    // Perbarui dan pastikan kolom lama yang tidak dikirim tetap utuh
+    // Perbarui kode -> code_root ikut turun dari kode baru, sedangkan kolom integrasi lain tetap utuh
     $this->putJson(route('v1.master-data.icd10.update', $id), [
-        'code' => 'A09',
+        'code' => 'Z97.1',
         'name' => 'Gastroenteritis akut',
         'english_name' => '',
         'description' => '',
@@ -160,6 +163,8 @@ it('membuat, menampilkan, memperbarui, dan mengubah status ICD-10 serta memeliha
         'class_2_tariff' => 2800000,
         'class_3_tariff' => '',
     ])->assertOk()
+        ->assertJsonPath('data.code', 'Z97.1')
+        ->assertJsonPath('data.code_root', 'Z97')
         ->assertJsonPath('data.name', 'Gastroenteritis akut')
         ->assertJsonPath('data.english_name', null)
         ->assertJsonPath('data.description', null)
@@ -168,14 +173,14 @@ it('membuat, menampilkan, memperbarui, dan mengubah status ICD-10 serta memeliha
         ->assertJsonPath('data.class_1_tariff', null)
         ->assertJsonPath('data.class_2_tariff', 2800000)
         ->assertJsonPath('data.class_3_tariff', null)
-        ->assertJsonPath('data.code_root', 'A00-A09')
         ->assertJsonPath('data.outpatient_tariff', 175000);
 
-    expect(DB::table('ref_diagnosa')->where('id', $id)->value('ihs_id'))->toBe('ihs-icd10-a09');
+    expect(DB::table('ref_diagnosa')->where('id', $id)->value('ihs_id'))->toBe('ihs-icd10-z961');
 
-    // PATCH status nonaktifkan tanpa mengarsipkan baris
+    // PATCH status nonaktifkan tanpa mengubah code_root ataupun mengarsipkan baris
     $this->patchJson(route('v1.master-data.icd10.status', $id), ['is_active' => false])
         ->assertOk()
+        ->assertJsonPath('data.code_root', 'Z97')
         ->assertJsonPath('data.is_active', false)
         ->assertJsonPath('data.status', '0');
 
@@ -213,6 +218,30 @@ it('memvalidasi panjang kolom SIMRS, latin1, angka tarif, dan keunikan kode ICD-
         'code' => 'A01',
         'name' => 'Demam 😀',
     ])->assertUnprocessable()->assertJsonValidationErrors(['name']);
+
+    // Nominal tarif melebihi presisi 6 digit signifikan / batas FLOAT (16.777.200) ditolak 422
+    $this->postJson(route('v1.master-data.icd10.store'), [
+        'code' => 'A02',
+        'name' => 'Salmonelosis',
+        'class_1_tariff' => 16777217,
+        'class_2_tariff' => 16777216,
+        'class_3_tariff' => 1500001,
+    ])->assertUnprocessable()->assertJsonValidationErrors([
+        'class_1_tariff',
+        'class_2_tariff',
+        'class_3_tariff',
+    ]);
+
+    $this->postJson(route('v1.master-data.icd10.store'), [
+        'code' => 'A02',
+        'name' => 'Salmonelosis',
+        'class_1_tariff' => 16777200,
+        'class_2_tariff' => 999999,
+        'class_3_tariff' => 3500000,
+    ])->assertCreated()
+        ->assertJsonPath('data.class_1_tariff', 16777200)
+        ->assertJsonPath('data.class_2_tariff', 999999)
+        ->assertJsonPath('data.class_3_tariff', 3500000);
 
     // Kode unik case-insensitive pada baris non-arsip
     $first = Editor::actAs($this->staff->id, fn (): Icd10Code => Icd10Code::create([
@@ -407,4 +436,24 @@ it('membaca baris legacy dengan deleted_at timestamp non-nol selama status aktif
     ]))->assertOk();
     $selectedIds = collect($lookupWithSelected->json('data'))->pluck('id')->all();
     expect($selectedIds)->toContain($inactive->id);
+
+    // Nonaktifkan baris legacy bertanggal deleted_at tetap terbaca, bisa diaktifkan kembali, dan tetap mencegah duplikat kode
+    $this->patchJson(route('v1.master-data.icd10.status', $legacyActiveId), ['is_active' => false])
+        ->assertOk()
+        ->assertJsonPath('data.is_active', false);
+
+    expect(DB::table('ref_diagnosa')->where('id', $legacyActiveId)->value('deleted_at'))->toStartWith('0000-00-00');
+
+    $this->getJson(route('v1.master-data.icd10.show', $legacyActiveId))
+        ->assertOk()
+        ->assertJsonPath('data.is_active', false);
+
+    $this->postJson(route('v1.master-data.icd10.store'), [
+        'code' => 'K35.8',
+        'name' => 'Duplikat kode nonaktif',
+    ])->assertUnprocessable()->assertJsonValidationErrors(['code']);
+
+    $this->patchJson(route('v1.master-data.icd10.status', $legacyActiveId), ['is_active' => true])
+        ->assertOk()
+        ->assertJsonPath('data.is_active', true);
 });

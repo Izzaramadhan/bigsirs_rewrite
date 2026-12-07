@@ -185,6 +185,16 @@ describe('Icd9CmFormModal.vue', () => {
     expect(wrapper.emitted('submit')).toBeFalsy();
     expect(wrapper.text()).toContain('Kode ICD-9 maksimal 255 karakter.');
     expect(wrapper.text()).toContain('Tarif Kelas 1 tidak boleh bernilai negatif.');
+
+    await wrapper.find('#code').setValue('89.52');
+    await wrapper.find('#name').setValue('Prosedur Presisi');
+    await wrapper.find('#class_1_tariff').setValue('16777217');
+    await wrapper.find('#class_2_tariff').setValue('1500001');
+    await wrapper.find('form').trigger('submit.prevent');
+
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.text()).toContain('Tarif Kelas 1 maksimal Rp16.777.200');
+    expect(wrapper.text()).toContain('Tarif Kelas 2 maksimal 6 digit signifikan');
   });
 
   it('shows warning fallback when detail fetch fails during edit', async () => {

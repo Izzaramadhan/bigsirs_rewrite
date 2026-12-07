@@ -88,4 +88,16 @@ describe('FollowUpHandlingFormModal.vue', () => {
 
     expect(wrapper.text()).toContain('Nama penanganan lanjutan sudah digunakan.');
   });
+
+  it('enforces maxlength="250" matching ref_penanganan_lanjutan.nama and blocks >250 chars on client', async () => {
+    const wrapper = mountModal();
+
+    expect(wrapper.find('#name').attributes('maxlength')).toBe('250');
+
+    await wrapper.find('#name').setValue('A'.repeat(251));
+    await wrapper.find('form').trigger('submit.prevent');
+
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.text()).toContain('Nama penanganan lanjutan maksimal 250 karakter.');
+  });
 });
