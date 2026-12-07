@@ -42,6 +42,16 @@ use App\Http\Controllers\Api\V1\MasterData\ProcedurePackageController;
 use App\Http\Controllers\Api\V1\MasterData\ProcedurePackageOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\ProcedureUserMappingController;
 use App\Http\Controllers\Api\V1\MasterData\ProvinceOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\RadiologyCategoryController;
+use App\Http\Controllers\Api\V1\MasterData\RadiologyCategoryOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\RadiologyGroupController;
+use App\Http\Controllers\Api\V1\MasterData\RadiologyGroupOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\RadiologyItemController;
+use App\Http\Controllers\Api\V1\MasterData\RadiologyItemGroupController;
+use App\Http\Controllers\Api\V1\MasterData\RadiologyItemGroupOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\RadiologyItemOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\RadiologyTypeController;
+use App\Http\Controllers\Api\V1\MasterData\RadiologyTypeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\RegencyController;
 use App\Http\Controllers\Api\V1\MasterData\RegencyOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\ReportGroupOptionsController;
@@ -74,6 +84,11 @@ use App\Models\MasterData\Position;
 use App\Models\MasterData\ProcedureCategory;
 use App\Models\MasterData\ProcedurePackage;
 use App\Models\MasterData\ProcedureUserMapping;
+use App\Models\MasterData\RadiologyCategory;
+use App\Models\MasterData\RadiologyGroup;
+use App\Models\MasterData\RadiologyItem;
+use App\Models\MasterData\RadiologyItemGroup;
+use App\Models\MasterData\RadiologyType;
 use App\Models\MasterData\Regency;
 use App\Models\MasterData\ServiceType;
 use App\Models\MasterData\Specialization;
@@ -166,7 +181,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('master-data/activity-types/lookup', ActivityTypeOptionsController::class)
             ->name('master-data.activity-types.lookup')
-            ->middleware('menu:'.implode(',', [ActivityType::MENU_LINK, 'masterdata/grup_rad/']));
+            ->middleware('menu:'.implode(',', [ActivityType::MENU_LINK, RadiologyGroup::MENU_LINK]));
 
         Route::middleware('menu:'.ActivityType::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['activity_type' => '[0-9]+'])->group(function () {
@@ -330,5 +345,65 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::get('lookups/laboratory-groups', LaboratoryGroupOptionsController::class)
                 ->name('lookups.laboratory-groups');
         });
+
+        Route::middleware('menu:'.RadiologyCategory::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['radiology_category' => '[0-9]+'])->group(function () {
+                Route::patch('radiology-categories/{radiology_category}/status', [RadiologyCategoryController::class, 'status'])
+                    ->name('radiology-categories.status');
+                Route::apiResource('radiology-categories', RadiologyCategoryController::class);
+            });
+        });
+
+        Route::get('lookups/radiology-categories', RadiologyCategoryOptionsController::class)
+            ->name('lookups.radiology-categories')
+            ->middleware('menu:'.implode(',', [RadiologyCategory::MENU_LINK, RadiologyGroup::MENU_LINK]));
+
+        Route::middleware('menu:'.RadiologyType::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['radiology_type' => '[0-9]+'])->group(function () {
+                Route::patch('radiology-types/{radiology_type}/status', [RadiologyTypeController::class, 'status'])
+                    ->name('radiology-types.status');
+                Route::apiResource('radiology-types', RadiologyTypeController::class);
+            });
+        });
+
+        Route::get('lookups/radiology-types', RadiologyTypeOptionsController::class)
+            ->name('lookups.radiology-types')
+            ->middleware('menu:'.implode(',', [RadiologyType::MENU_LINK, RadiologyGroup::MENU_LINK]));
+
+        Route::middleware('menu:'.RadiologyItemGroup::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['radiology_item_group' => '[0-9]+'])->group(function () {
+                Route::patch('radiology-item-groups/{radiology_item_group}/status', [RadiologyItemGroupController::class, 'status'])
+                    ->name('radiology-item-groups.status');
+                Route::apiResource('radiology-item-groups', RadiologyItemGroupController::class);
+            });
+        });
+
+        Route::get('lookups/radiology-item-groups', RadiologyItemGroupOptionsController::class)
+            ->name('lookups.radiology-item-groups')
+            ->middleware('menu:'.implode(',', [RadiologyItemGroup::MENU_LINK, RadiologyItem::MENU_LINK, RadiologyGroup::MENU_LINK]));
+
+        Route::middleware('menu:'.RadiologyItem::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['radiology_item' => '[0-9]+'])->group(function () {
+                Route::patch('radiology-items/{radiology_item}/status', [RadiologyItemController::class, 'status'])
+                    ->name('radiology-items.status');
+                Route::apiResource('radiology-items', RadiologyItemController::class);
+            });
+        });
+
+        Route::get('lookups/radiology-items', RadiologyItemOptionsController::class)
+            ->name('lookups.radiology-items')
+            ->middleware('menu:'.RadiologyItem::MENU_LINK);
+
+        Route::middleware('menu:'.RadiologyGroup::MENU_LINK)->group(function () {
+            Route::prefix('master-data')->name('master-data.')->where(['radiology_group' => '[0-9]+'])->group(function () {
+                Route::patch('radiology-groups/{radiology_group}/status', [RadiologyGroupController::class, 'status'])
+                    ->name('radiology-groups.status');
+                Route::apiResource('radiology-groups', RadiologyGroupController::class);
+            });
+        });
+
+        Route::get('lookups/radiology-groups', RadiologyGroupOptionsController::class)
+            ->name('lookups.radiology-groups')
+            ->middleware('menu:'.RadiologyGroup::MENU_LINK);
     });
 });

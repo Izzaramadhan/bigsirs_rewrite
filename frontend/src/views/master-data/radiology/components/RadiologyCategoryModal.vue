@@ -11,6 +11,14 @@ const props = defineProps({
     type: Object,
     default: null
   },
+  isLoadingDetail: {
+    type: Boolean,
+    default: false
+  },
+  detailError: {
+    type: String,
+    default: null
+  },
   isSubmitting: {
     type: Boolean,
     default: false
@@ -76,8 +84,12 @@ watch(
 watch(
   () => props.category,
   (newCategory) => {
-    if (props.isOpen && newCategory) {
-      populateForm(newCategory);
+    if (props.isOpen) {
+      if (newCategory) {
+        populateForm(newCategory);
+      } else {
+        resetForm();
+      }
     }
   }
 );
@@ -113,6 +125,9 @@ const validateClient = () => {
   if (!form.name || !form.name.trim()) {
     clientErrors.name = 'Kategori radiologi wajib diisi.';
     isValid = false;
+  } else if (form.name.trim().length > 255) {
+    clientErrors.name = 'Nama kategori radiologi maksimal 255 karakter.';
+    isValid = false;
   }
 
   if (form.loinc_url && form.loinc_url.trim()) {
@@ -133,6 +148,7 @@ const validateClient = () => {
 };
 
 const handleSubmit = () => {
+  if (props.isLoadingDetail || props.detailError) return;
   if (!validateClient()) return;
 
   const payload = {
@@ -152,14 +168,23 @@ const handleSubmit = () => {
 <template>
   <MasterDataFormModal
     :is-open="isOpen"
-    :title="category ? 'Edit Kategori Radiologi' : 'Tambah Kategori Radiologi'"
-    :submit-text="category ? 'Simpan Perubahan' : 'Simpan'"
+    :title="category || isLoadingDetail || detailError ? 'Edit Kategori Radiologi' : 'Tambah Kategori Radiologi'"
+    :submit-text="isLoadingDetail ? 'Memuat...' : (category ? 'Simpan Perubahan' : 'Simpan')"
     :is-submitting="isSubmitting"
+    :is-submit-disabled="isLoadingDetail || Boolean(detailError)"
     size="lg"
     @close="emit('close')"
     @submit="handleSubmit"
   >
     <div class="modal-form-container">
+      <div v-if="isLoadingDetail" class="helper-loading" role="status">
+        Memuat detail kategori radiologi...
+      </div>
+
+      <div v-if="detailError" class="alert-error" role="alert">
+        {{ detailError }}
+      </div>
+
       <!-- General Error Alert -->
       <div v-if="errors?.general" class="alert-error" role="alert">
         {{ errors.general }}
@@ -178,7 +203,7 @@ const handleSubmit = () => {
             placeholder="Contoh: Radiografi Konvensional"
             maxlength="255"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('name')"
             required
           />
@@ -270,7 +295,7 @@ const handleSubmit = () => {
             class="form-control"
             :class="{ 'is-invalid': fieldError('loinc_url') }"
             placeholder="https://loinc.org/... (opsional)"
-            maxlength="255"
+            maxlength="2048"
             autocomplete="off"
             :disabled="isSubmitting"
             @input="clearFieldError('loinc_url')"
@@ -310,7 +335,7 @@ const handleSubmit = () => {
             class="form-control"
             :class="{ 'is-invalid': fieldError('snomed_url') }"
             placeholder="https://snomed.info/... (opsional)"
-            maxlength="255"
+            maxlength="2048"
             autocomplete="off"
             :disabled="isSubmitting"
             @input="clearFieldError('snomed_url')"
@@ -335,6 +360,16 @@ const handleSubmit = () => {
   border: 1px solid #fecaca;
   color: #dc2626;
   padding: 0.75rem 1rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
+  margin-bottom: 1.25rem;
+}
+
+.helper-loading {
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  color: #0f766e;
+  padding: 0.65rem 1rem;
   border-radius: 6px;
   font-size: 0.875rem;
   margin-bottom: 1.25rem;

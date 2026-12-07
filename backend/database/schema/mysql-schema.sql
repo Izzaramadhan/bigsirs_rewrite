@@ -19,6 +19,11 @@
 --   ref_kategori_lab
 --   ref_item_lab
 --   ref_grup_lab, map_grup_item_lab
+--   ref_kategori_rad
+--   ref_tipe_rad
+--   ref_kelompok_item_rad
+--   ref_item_rad
+--   ref_grup_rad, map_grup_kelompok_rad
 
 -- MySQL dump 10.13  Distrib 5.7.44, for Linux (x86_64)
 --
@@ -1534,28 +1539,6 @@ CREATE TABLE `map_form_item` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
--- Table structure for table `map_grup_kelompok_rad`
---
-
-DROP TABLE IF EXISTS `map_grup_kelompok_rad`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `map_grup_kelompok_rad` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `id_grup_rad` int(11) DEFAULT NULL,
-  `id_kelompok_rad` int(11) DEFAULT NULL,
-  `status` int(11) NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL DEFAULT '0000-00-00 00:00:00' ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` datetime NOT NULL,
-  `id_user` int(11) NOT NULL,
-  PRIMARY KEY (`id`),
-  KEY `id_grup_rad` (`id_grup_rad`),
-  KEY `id_kelompok_rad` (`id_kelompok_rad`)
-) ENGINE=InnoDB AUTO_INCREMENT=114 DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
 -- Table structure for table `map_koas_dpjp`
 --
 
@@ -1945,35 +1928,6 @@ CREATE TABLE `ref_generik` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
--- Table structure for table `ref_grup_rad`
---
-
-DROP TABLE IF EXISTS `ref_grup_rad`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_grup_rad` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `id_kategori_rad` int(11) DEFAULT NULL,
-  `id_tipe_rad` int(11) DEFAULT NULL,
-  `nama` varchar(255) DEFAULT NULL,
-  `harga` int(11) DEFAULT NULL,
-  `harga_interpretasi` int(11) DEFAULT NULL,
-  `deskripsi` varchar(255) DEFAULT NULL,
-  `status` int(11) NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime DEFAULT NULL,
-  `deleted_at` datetime DEFAULT NULL,
-  `id_user` int(11) NOT NULL DEFAULT '1',
-  `id_ref_jenis_kegiatan` int(11) DEFAULT NULL,
-  `loinc_code` text,
-  `loinc_url` text,
-  PRIMARY KEY (`id`),
-  KEY `ref_grup_rad_ibfk_1` (`id_ref_jenis_kegiatan`),
-  CONSTRAINT `ref_grup_rad_ibfk_1` FOREIGN KEY (`id_ref_jenis_kegiatan`) REFERENCES `ref_jenis_kegiatan` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
-) ENGINE=InnoDB AUTO_INCREMENT=76 DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
 -- Table structure for table `ref_hambatan_belajar`
 --
 
@@ -2058,25 +2012,6 @@ CREATE TABLE `ref_interaksi_obat` (
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
---
--- Table structure for table `ref_item_rad`
---
-
-DROP TABLE IF EXISTS `ref_item_rad`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_item_rad` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `id_kelompok_item_rad` int(11) DEFAULT NULL,
-  `nama` varchar(255) DEFAULT NULL,
-  `status` int(11) NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL DEFAULT '0000-00-00 00:00:00' ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` datetime NOT NULL,
-  `id_user` int(11) NOT NULL,
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=51 DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `ref_jenis_diet`
@@ -2173,30 +2108,6 @@ CREATE TABLE `ref_kategori_pertanyaan` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
--- Table structure for table `ref_kategori_rad`
---
-
-DROP TABLE IF EXISTS `ref_kategori_rad`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_kategori_rad` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `nama` varchar(255) DEFAULT NULL,
-  `deskripsi` text,
-  `status` enum('0','1','2') DEFAULT '1',
-  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` datetime DEFAULT NULL,
-  `id_user` int(11) DEFAULT NULL,
-  `loinc_code` text,
-  `loinc_url` text,
-  `snomed_code` text,
-  `snomed_url` text,
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=31 DEFAULT CHARSET=utf8mb4;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
 -- Table structure for table `ref_kategori_radiologi`
 --
 
@@ -2279,25 +2190,6 @@ CREATE TABLE `ref_kelas` (
 ) ENGINE=InnoDB AUTO_INCREMENT=19 DEFAULT CHARSET=latin1;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
---
--- Table structure for table `ref_kelompok_item_rad`
---
-
-DROP TABLE IF EXISTS `ref_kelompok_item_rad`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_kelompok_item_rad` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `nama` varchar(255) DEFAULT NULL,
-  `deskripsi` varchar(255) DEFAULT NULL,
-  `status` enum('0','1') NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL DEFAULT '0000-00-00 00:00:00' ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` datetime NOT NULL,
-  `id_user` int(11) NOT NULL,
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=11 DEFAULT CHARSET=latin1;
-/*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `ref_kriteria_discharge_planing`
@@ -2994,26 +2886,6 @@ CREATE TABLE `ref_tb_wilayah` (
   `id_kabupaten` char(4) CHARACTER SET utf8 COLLATE utf8_unicode_ci NOT NULL,
   `id_provinsi` char(2) CHARACTER SET utf8 COLLATE utf8_unicode_ci NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Table structure for table `ref_tipe_rad`
---
-
-DROP TABLE IF EXISTS `ref_tipe_rad`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8 */;
-CREATE TABLE `ref_tipe_rad` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `nama` varchar(255) DEFAULT NULL,
-  `deskripsi` varchar(255) DEFAULT NULL,
-  `status` int(11) NOT NULL DEFAULT '1',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NOT NULL DEFAULT '0000-00-00 00:00:00' ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` datetime NOT NULL,
-  `id_user` int(11) NOT NULL,
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=3 DEFAULT CHARSET=latin1;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --

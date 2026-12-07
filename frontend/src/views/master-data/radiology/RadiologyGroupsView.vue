@@ -1,6 +1,7 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { computed, ref, onMounted } from 'vue';
 import { useRadiologyGroups } from '@/composables/useRadiologyGroups';
+import { radiologyGroupsService } from '@/services/master-data/radiologyGroups.service';
 import RadiologyGroupTable from './components/RadiologyGroupTable.vue';
 import RadiologyGroupFilters from './components/RadiologyGroupFilters.vue';
 import RadiologyGroupModal from './components/RadiologyGroupModal.vue';
@@ -32,6 +33,11 @@ const deleteDialogOpen = ref(false);
 const selectedItem = ref(null);
 const itemToDelete = ref(null);
 const formErrors = ref({});
+const isLoadingDetail = ref(false);
+const detailError = ref(null);
+let latestEditRequest = 0;
+
+const hasFilters = computed(() => Boolean(filters.search || filters.category_id || filters.type_id));
 
 const toast = ref({
   show: false,
@@ -49,15 +55,62 @@ const closeToast = () => {
 };
 
 const openAddModal = () => {
+  latestEditRequest += 1;
   selectedItem.value = null;
   formErrors.value = {};
+  isLoadingDetail.value = false;
+  detailError.value = null;
   formModalOpen.value = true;
 };
 
-const openEditModal = (item) => {
-  selectedItem.value = { ...item };
+const openEditModal = async (item) => {
+  const requestId = ++latestEditRequest;
+  selectedItem.value = null;
   formErrors.value = {};
+  detailError.value = null;
+  isLoadingDetail.value = true;
   formModalOpen.value = true;
+
+  try {
+    const response = await radiologyGroupsService.getById(item.id);
+    if (requestId !== latestEditRequest) return;
+
+    const detail = response?.data?.data ?? response?.data ?? response;
+    if (detail?.id) {
+      selectedItem.value = detail;
+    } else {
+      detailError.value = 'Detail grup radiologi tidak ditemukan.';
+    }
+  } catch (err) {
+    if (requestId !== latestEditRequest) return;
+    detailError.value = err.response?.data?.message || 'Gagal memuat detail grup radiologi. Silakan tutup dan coba lagi.';
+    showToast({
+      type: 'error',
+      title: 'Gagal Memuat Detail',
+      message: detailError.value
+    });
+  } finally {
+    if (requestId === latestEditRequest) {
+      isLoadingDetail.value = false;
+    }
+  }
+};
+
+const closeFormModal = () => {
+  latestEditRequest += 1;
+  formModalOpen.value = false;
+  selectedItem.value = null;
+  formErrors.value = {};
+  isLoadingDetail.value = false;
+  detailError.value = null;
+};
+
+const resetFilters = () => {
+  filters.search = '';
+  filters.category_id = null;
+  filters.type_id = null;
+  pagination.current_page = 1;
+  fetchItems();
 };
 
 const openDeleteDialog = (item) => {
@@ -150,6 +203,8 @@ const handleDeleteConfirm = async () => {
       errorMessage = result.error.response.data.message;
     }
 
+    deleteDialogOpen.value = false;
+    itemToDelete.value = null;
     showToast({
       type: 'error',
       title: 'Gagal Menghapus',
@@ -213,10 +268,15 @@ onMounted(() => {
       <template v-else>
         <MasterDataEmptyState 
           v-if="!loading && items.length === 0" 
-          :is-search="!!filters.search"
+          :is-search="hasFilters"
         >
-          <template #action v-if="!filters.search">
-            <button class="btn-primary" @click="openAddModal">Tambah Grup Rad</button>
+          <template #action>
+            <button v-if="hasFilters" type="button" class="btn-secondary" @click="resetFilters">
+              Atur Ulang Filter
+            </button>
+            <button v-else type="button" class="btn-primary" @click="openAddModal">
+              Tambah Grup Rad
+            </button>
           </template>
         </MasterDataEmptyState>
         
@@ -245,9 +305,11 @@ onMounted(() => {
     <RadiologyGroupModal 
       :is-open="formModalOpen"
       :group="selectedItem"
+      :is-loading-detail="isLoadingDetail"
+      :detail-error="detailError"
       :is-submitting="submitting"
       :errors="formErrors"
-      @close="formModalOpen = false"
+      @close="closeFormModal"
       @submit="handleFormSubmit"
     />
     

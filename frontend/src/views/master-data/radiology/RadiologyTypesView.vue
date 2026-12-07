@@ -1,6 +1,7 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { computed, ref, onMounted } from 'vue';
 import { useRadiologyTypes } from '@/composables/useRadiologyTypes';
+import { radiologyTypesService } from '@/services/master-data/radiologyTypes.service';
 import RadiologyTypeTable from './components/RadiologyTypeTable.vue';
 import RadiologyTypeFilters from './components/RadiologyTypeFilters.vue';
 import RadiologyTypeModal from './components/RadiologyTypeModal.vue';
@@ -32,6 +33,12 @@ const deleteDialogOpen = ref(false);
 const selectedType = ref(null);
 const typeToDelete = ref(null);
 const formErrors = ref({});
+const isLoadingDetail = ref(false);
+const detailError = ref(null);
+let latestEditRequest = 0;
+
+const hasFilters = computed(() => Boolean(filters.search));
+const showEmptyState = computed(() => !loading.value && !error.value && items.value.length === 0);
 
 const toast = ref({
   show: false,
@@ -49,15 +56,55 @@ const closeToast = () => {
 };
 
 const openAddModal = () => {
+  latestEditRequest += 1;
   selectedType.value = null;
   formErrors.value = {};
+  isLoadingDetail.value = false;
+  detailError.value = null;
   formModalOpen.value = true;
 };
 
-const openEditModal = (item) => {
-  selectedType.value = { ...item };
+const openEditModal = async (item) => {
+  const requestId = ++latestEditRequest;
+  selectedType.value = null;
   formErrors.value = {};
+  detailError.value = null;
+  isLoadingDetail.value = true;
   formModalOpen.value = true;
+
+  try {
+    const response = await radiologyTypesService.getById(item.id);
+    if (requestId !== latestEditRequest) return;
+
+    const detail = response?.data?.data ?? response?.data ?? response;
+    if (detail?.id) {
+      selectedType.value = detail;
+    } else {
+      detailError.value = 'Detail tipe radiologi tidak ditemukan.';
+    }
+  } catch (err) {
+    if (requestId !== latestEditRequest) return;
+    detailError.value = err.response?.data?.message || 'Gagal memuat detail tipe radiologi. Silakan tutup dan coba lagi.';
+    showToast({
+      type: 'error',
+      title: 'Gagal Memuat Detail',
+      message: detailError.value
+    });
+  } finally {
+    if (requestId === latestEditRequest) {
+      isLoadingDetail.value = false;
+    }
+  }
+};
+
+const closeFormModal = () => {
+  if (submitting.value) return;
+  latestEditRequest += 1;
+  formModalOpen.value = false;
+  selectedType.value = null;
+  formErrors.value = {};
+  isLoadingDetail.value = false;
+  detailError.value = null;
 };
 
 const openDeleteDialog = (item) => {
@@ -72,12 +119,20 @@ const closeDeleteDialog = () => {
 };
 
 const handleFilter = ({ key, value }) => {
+  if (filters[key] === value) return;
   filters[key] = value;
   pagination.current_page = 1;
   fetchTypes();
 };
 
+const resetFilters = () => {
+  filters.search = '';
+  pagination.current_page = 1;
+  fetchTypes();
+};
+
 const handleFormSubmit = async (payload) => {
+  if (isLoadingDetail.value || detailError.value) return;
   formErrors.value = {};
 
   const isEditing = Boolean(selectedType.value);
@@ -150,6 +205,8 @@ const handleDeleteConfirm = async () => {
       errorMessage = result.error.response.data.message;
     }
 
+    deleteDialogOpen.value = false;
+    typeToDelete.value = null;
     showToast({
       type: 'error',
       title: 'Gagal Menghapus',
@@ -212,11 +269,14 @@ onMounted(() => {
       
       <template v-else>
         <MasterDataEmptyState 
-          v-if="!loading && items.length === 0" 
-          :is-search="!!filters.search"
+          v-if="showEmptyState" 
+          :is-search="hasFilters"
         >
-          <template #action v-if="!filters.search">
-            <button class="btn-primary" @click="openAddModal">Tambah Item Rad</button>
+          <template #action>
+            <button v-if="hasFilters" type="button" class="btn-outline" @click="resetFilters">
+              Atur Ulang Filter
+            </button>
+            <button v-else class="btn-primary" @click="openAddModal">Tambah Item Rad</button>
           </template>
         </MasterDataEmptyState>
         
@@ -245,9 +305,11 @@ onMounted(() => {
     <RadiologyTypeModal 
       :is-open="formModalOpen"
       :type="selectedType"
+      :is-loading-detail="isLoadingDetail"
+      :detail-error="detailError"
       :is-submitting="submitting"
       :errors="formErrors"
-      @close="formModalOpen = false"
+      @close="closeFormModal"
       @submit="handleFormSubmit"
     />
     

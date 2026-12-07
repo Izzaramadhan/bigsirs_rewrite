@@ -27,6 +27,12 @@ use App\Models\MasterData\ProcedurePackage;
 use App\Models\MasterData\ProcedurePackageItem;
 use App\Models\MasterData\ProcedureUserMapping;
 use App\Models\MasterData\Province;
+use App\Models\MasterData\RadiologyCategory;
+use App\Models\MasterData\RadiologyGroup;
+use App\Models\MasterData\RadiologyGroupItemGroup;
+use App\Models\MasterData\RadiologyItem;
+use App\Models\MasterData\RadiologyItemGroup;
+use App\Models\MasterData\RadiologyType;
 use App\Models\MasterData\Regency;
 use App\Models\MasterData\ReportGroup;
 use App\Models\MasterData\ServiceType;
@@ -45,7 +51,7 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
     $this->seed(DevelopmentSeeder::class);
 
     expect(User::query()->count())->toBe(1)
-        ->and(GroupMenu::query()->count())->toBe(24)
+        ->and(GroupMenu::query()->count())->toBe(29)
         ->and(Polyclinic::query()->count())->toBe(4)
         ->and(Province::query()->count())->toBe(1)
         ->and(Regency::query()->count())->toBe(2)
@@ -79,7 +85,13 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->and(LaboratoryCategory::query()->count())->toBe(5)
         ->and(LaboratoryItem::query()->count())->toBe(5)
         ->and(LaboratoryGroup::query()->count())->toBe(3)
-        ->and(LaboratoryGroupItem::query()->count())->toBe(4);
+        ->and(LaboratoryGroupItem::query()->count())->toBe(4)
+        ->and(RadiologyCategory::query()->count())->toBe(4)
+        ->and(RadiologyType::query()->count())->toBe(4)
+        ->and(RadiologyItemGroup::query()->count())->toBe(4)
+        ->and(RadiologyItem::query()->count())->toBe(4)
+        ->and(RadiologyGroup::query()->count())->toBe(4)
+        ->and(RadiologyGroupItemGroup::query()->count())->toBe(4);
 
     Polyclinic::query()->where('kode', 'DEMO-UMUM')->firstOrFail()->delete();
     $this->seed(DevelopmentSeeder::class);
@@ -110,7 +122,12 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->assertJsonFragment(['link' => ProcedureUserMapping::MENU_LINK])
         ->assertJsonFragment(['link' => LaboratoryCategory::MENU_LINK])
         ->assertJsonFragment(['link' => LaboratoryItem::MENU_LINK])
-        ->assertJsonFragment(['link' => LaboratoryGroup::MENU_LINK]);
+        ->assertJsonFragment(['link' => LaboratoryGroup::MENU_LINK])
+        ->assertJsonFragment(['link' => RadiologyCategory::MENU_LINK])
+        ->assertJsonFragment(['link' => RadiologyType::MENU_LINK])
+        ->assertJsonFragment(['link' => RadiologyItemGroup::MENU_LINK])
+        ->assertJsonFragment(['link' => RadiologyItem::MENU_LINK])
+        ->assertJsonFragment(['link' => RadiologyGroup::MENU_LINK]);
 });
 
 it('melewati database yang berisi akun SIMRS dan tidak memiliki akun demo', function () {

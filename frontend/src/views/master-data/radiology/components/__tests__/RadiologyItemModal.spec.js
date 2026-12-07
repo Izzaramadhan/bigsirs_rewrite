@@ -204,4 +204,104 @@ describe('RadiologyItemModal.vue', () => {
 
     expect(wrapper.emitted('close')).toBeTruthy();
   });
+
+  it('membatasi panjang nama maksimal 255 karakter dan mengunci submit saat detail sedang dimuat atau gagal', async () => {
+    const wrapper = mountModal();
+    await flushPromises();
+
+    await wrapper.find('input#name').setValue('I'.repeat(256));
+    await wrapper.find('select#radiology_item_group_id').setValue('10');
+    await wrapper.find('form').trigger('submit.prevent');
+
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.text()).toContain('Nama item radiologi maksimal 255 karakter.');
+
+    await wrapper.setProps({ isLoadingDetail: true });
+    expect(wrapper.text()).toContain('Memuat detail item radiologi...');
+    await wrapper.find('form').trigger('submit.prevent');
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.find('.btn-cancel').element.disabled).toBe(false);
+
+    await wrapper.setProps({
+      isLoadingDetail: false,
+      detailError: 'Gagal memuat detail item radiologi.'
+    });
+    expect(wrapper.text()).toContain('Gagal memuat detail item radiologi.');
+    await wrapper.find('form').trigger('submit.prevent');
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.find('.btn-cancel').element.disabled).toBe(false);
+  });
+
+  it('mendukung paginasi lookup kelompok item berikutnya dan mengabaikan respons lookup yang terlambat', async () => {
+    axios.get
+      .mockResolvedValueOnce({
+        data: {
+          data: [{ id: 10, name: 'Halaman 1 Kelompok', is_active: true }],
+          meta: { current_page: 1, last_page: 2, per_page: 1, total: 2 }
+        }
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: [{ id: 21, name: 'Halaman 2 Kelompok', is_active: true }],
+          meta: { current_page: 2, last_page: 2, per_page: 1, total: 2 }
+        }
+      });
+
+    const wrapper = mountModal();
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Halaman 1 Kelompok');
+    const loadMoreBtn = wrapper.find('.btn-load-more');
+    expect(loadMoreBtn.exists()).toBe(true);
+
+    await loadMoreBtn.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Halaman 2 Kelompok');
+    await wrapper.find('select#radiology_item_group_id').setValue('21');
+    await wrapper.find('input#name').setValue('Item Halaman 2');
+    await wrapper.find('form').trigger('submit.prevent');
+
+    expect(wrapper.emitted('submit')).toBeTruthy();
+    expect(wrapper.emitted('submit')[0][0]).toEqual(
+      expect.objectContaining({
+        name: 'Item Halaman 2',
+        radiology_item_group_id: 21
+      })
+    );
+
+    vi.useFakeTimers();
+    let resolveSlow;
+    let resolveFast;
+    axios.get
+      .mockReturnValueOnce(new Promise((res) => { resolveSlow = res; }))
+      .mockReturnValueOnce(new Promise((res) => { resolveFast = res; }));
+
+    const searchInput = wrapper.find('input#group_search');
+    await searchInput.setValue('Lambat');
+    await vi.advanceTimersByTimeAsync(350);
+
+    await searchInput.setValue('Cepat');
+    await vi.advanceTimersByTimeAsync(350);
+
+    resolveFast({
+      data: {
+        data: [{ id: 30, name: 'Kelompok Cepat', is_active: true }],
+        meta: { current_page: 1, last_page: 1 }
+      }
+    });
+    await flushPromises();
+
+    resolveSlow({
+      data: {
+        data: [{ id: 31, name: 'Kelompok Lambat', is_active: true }],
+        meta: { current_page: 1, last_page: 1 }
+      }
+    });
+    await flushPromises();
+    vi.useRealTimers();
+
+    expect(wrapper.text()).toContain('Kelompok Cepat');
+    expect(wrapper.text()).not.toContain('Kelompok Lambat');
+  });
 });

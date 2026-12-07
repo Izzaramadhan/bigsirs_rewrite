@@ -2,7 +2,6 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import RadiologyItemsView from '../RadiologyItemsView.vue';
 import { radiologyItemsService } from '@/services/master-data/radiologyItems.service';
-import axios from '@/utils/axios';
 
 vi.mock('@/services/master-data/radiologyItems.service', () => ({
   radiologyItemsService: {
@@ -57,6 +56,9 @@ describe('RadiologyItemsView.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     radiologyItemsService.getItems.mockResolvedValue(mockPaginatedResponse);
+    radiologyItemsService.getItem.mockImplementation((id) => Promise.resolve({
+      data: mockPaginatedResponse.data.find((item) => item.id === id) || mockPaginatedResponse.data[0],
+    }));
   });
 
   const mountView = () =>
@@ -305,5 +307,74 @@ describe('RadiologyItemsView.vue', () => {
 
     expect(radiologyItemsService.deleteItem).toHaveBeenCalledWith(1);
     expect(wrapper.text()).toContain('Item radiologi berhasil dihapus.');
+  });
+
+  it('mengabaikan respons daftar lama yang datang terlambat', async () => {
+    vi.useFakeTimers();
+    let resolveFirst;
+    let resolveSecond;
+    radiologyItemsService.getItems
+      .mockReturnValueOnce(new Promise((res) => { resolveFirst = res; }))
+      .mockReturnValueOnce(new Promise((res) => { resolveSecond = res; }));
+
+    const wrapper = mountView();
+    const searchInput = wrapper.find('.search-input');
+    await searchInput.setValue('BNO');
+    await vi.advanceTimersByTimeAsync(450);
+
+    resolveSecond({
+      data: [mockPaginatedResponse.data[1]],
+      meta: { current_page: 1, last_page: 1, per_page: 10, total: 1 }
+    });
+    await flushPromises();
+
+    resolveFirst(mockPaginatedResponse);
+    await flushPromises();
+    vi.useRealTimers();
+
+    expect(wrapper.text()).toContain('Rontgen BNO-IVP');
+    expect(wrapper.text()).not.toContain('Rontgen Thorax PA');
+  });
+
+  it('mengunci simpan jika detail edit gagal, menutup dialog saat arsip ditolak, dan menyediakan reset filter saat hasil kosong', async () => {
+    radiologyItemsService.getItem.mockRejectedValueOnce({
+      response: { status: 500, data: { message: 'Gagal memuat detail item radiologi.' } }
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    await wrapper.find('.btn-action.edit').trigger('click');
+    await flushPromises();
+
+    expect(radiologyItemsService.getItem).toHaveBeenCalledWith(1);
+    expect(wrapper.find('input#name').element.value).toBe('');
+    expect(wrapper.text()).toContain('Gagal memuat detail item radiologi.');
+    await wrapper.find('form.modal-form-wrapper').trigger('submit');
+    expect(radiologyItemsService.updateItem).not.toHaveBeenCalled();
+    await wrapper.find('.btn-cancel').trigger('click');
+
+    radiologyItemsService.deleteItem.mockRejectedValueOnce({
+      response: { status: 422, data: { message: 'Item radiologi masih digunakan oleh transaksi radiologi.' } }
+    });
+    await wrapper.find('.btn-action.delete').trigger('click');
+    await wrapper.find('.modal-footer .btn-danger').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Item radiologi masih digunakan oleh transaksi radiologi.');
+    expect(wrapper.find('.modal-footer .btn-danger').exists()).toBe(false);
+
+    vi.useFakeTimers();
+    radiologyItemsService.getItems.mockResolvedValue({
+      data: [],
+      meta: { current_page: 1, last_page: 1, per_page: 10, total: 0 }
+    });
+    await wrapper.find('.search-input').setValue('TidakAda');
+    await vi.advanceTimersByTimeAsync(450);
+    await flushPromises();
+    vi.useRealTimers();
+
+    const resetBtn = wrapper.findAll('button').find((b) => b.text().includes('Atur Ulang Filter'));
+    expect(resetBtn).toBeTruthy();
   });
 });

@@ -30,16 +30,18 @@ export function useRadiologyItemGroups() {
   const loading = ref(false);
   const submitting = ref(false);
   const error = ref(null);
+  let latestFetchRequest = 0;
 
   const fetchGroups = async (customParams = {}) => {
+    const requestId = ++latestFetchRequest;
     loading.value = true;
     error.value = null;
     try {
       const params = {
         page: pagination.current_page,
         per_page: pagination.per_page,
-        sortBy: sort.column,
-        sortDesc: sort.direction === 'desc',
+        sort: sort.column,
+        direction: sort.direction,
         ...customParams
       };
 
@@ -48,7 +50,11 @@ export function useRadiologyItemGroups() {
       }
 
       const response = await radiologyItemGroupsService.getGroups(params);
-      const resData = response.data ? response : { data: response };
+      if (requestId !== latestFetchRequest) {
+        return { success: false, stale: true };
+      }
+
+      const resData = response?.data ? response : { data: response || [] };
       groups.value = resData.data || [];
 
       if (resData.meta) {
@@ -64,11 +70,16 @@ export function useRadiologyItemGroups() {
 
       return { success: true, data: resData };
     } catch (err) {
+      if (requestId !== latestFetchRequest) {
+        return { success: false, stale: true };
+      }
       const msg = err.response?.data?.message || 'Gagal memuat data kelompok item radiologi.';
       error.value = msg;
       return { success: false, error: err };
     } finally {
-      loading.value = false;
+      if (requestId === latestFetchRequest) {
+        loading.value = false;
+      }
     }
   };
 
@@ -118,6 +129,9 @@ export function useRadiologyItemGroups() {
   };
 
   const setPage = (page) => {
+    if (page < 1 || (pagination.last_page > 0 && page > pagination.last_page)) {
+      return Promise.resolve({ success: false });
+    }
     pagination.current_page = page;
     return fetchGroups();
   };
@@ -134,6 +148,9 @@ export function useRadiologyItemGroups() {
   };
 
   const handlePageChange = (page) => {
+    if (page < 1 || (pagination.last_page > 0 && page > pagination.last_page)) {
+      return;
+    }
     pagination.current_page = page;
     fetchGroups();
   };

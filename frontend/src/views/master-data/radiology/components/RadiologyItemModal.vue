@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, watch, onMounted } from 'vue';
+import { computed, ref, reactive, watch } from 'vue';
 import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue';
 import axios from '@/utils/axios';
 
@@ -10,6 +10,14 @@ const props = defineProps({
   },
   item: {
     type: Object,
+    default: null
+  },
+  isLoadingDetail: {
+    type: Boolean,
+    default: false
+  },
+  detailError: {
+    type: String,
     default: null
   },
   isSubmitting: {
@@ -36,43 +44,86 @@ const clientErrors = reactive({});
 const groups = ref([]);
 const loadingGroups = ref(false);
 const errorGroups = ref(null);
+const groupSearch = ref('');
+const groupMeta = reactive({
+  current_page: 1,
+  last_page: 1
+});
+const hasMoreGroups = computed(() => groupMeta.current_page < groupMeta.last_page);
+let latestGroupsRequest = 0;
+let groupSearchTimeout = null;
+let ignoreNextGroupSearchWatch = false;
 
-const fetchGroups = async (forceGroupId = null) => {
+const mergeSavedGroupOption = (list, savedGroup) => {
+  if (!savedGroup?.id || list.some((g) => g.id === savedGroup.id)) {
+    return list;
+  }
+  return [...list, savedGroup];
+};
+
+const fetchGroups = async (forceGroupId = null, { page = 1, append = false, search = groupSearch.value } = {}) => {
+  const requestId = ++latestGroupsRequest;
   loadingGroups.value = true;
   errorGroups.value = null;
   try {
-    const params = {};
+    const params = { page };
     if (forceGroupId) {
       params.ids = forceGroupId;
     }
+    if (search && search.trim()) {
+      params.search = search.trim();
+    }
     const response = await axios.get('/lookups/radiology-item-groups', { params });
-    const fetched = response.data?.data || response.data || [];
-    groups.value = Array.isArray(fetched) ? fetched : [];
+    if (requestId !== latestGroupsRequest) return;
 
-    // Ensure item's existing group is available in dropdown even if inactive or missing
-    if (props.item?.group && !groups.value.some((g) => g.id === props.item.group.id)) {
-      groups.value.push(props.item.group);
-    }
+    const fetched = response.data?.data || response.data || [];
+    const normalized = Array.isArray(fetched) ? fetched : [];
+    const meta = response.data?.meta;
+
+    groupMeta.current_page = meta?.current_page || page;
+    groupMeta.last_page = meta?.last_page || page;
+
+    let updatedList = append ? [...groups.value] : [];
+    normalized.forEach((grp) => {
+      if (!updatedList.some((existing) => existing.id === grp.id)) {
+        updatedList.push(grp);
+      }
+    });
+
+    updatedList = mergeSavedGroupOption(updatedList, props.item?.group);
+    groups.value = updatedList;
   } catch {
-    // Fallback to master-data endpoint if lookups fails
-    try {
-      const fallback = await axios.get('/master-data/radiology-item-groups', {
-        params: { per_page: 100 }
-      });
-      const fetched = fallback.data?.data || fallback.data || [];
-      groups.value = Array.isArray(fetched) ? fetched : [];
-    } catch {
-      errorGroups.value = 'Gagal memuat kelompok item radiologi.';
-    }
+    if (requestId !== latestGroupsRequest) return;
+    errorGroups.value = 'Gagal memuat kelompok item radiologi.';
   } finally {
-    loadingGroups.value = false;
+    if (requestId === latestGroupsRequest) {
+      loadingGroups.value = false;
+    }
   }
+};
+
+const loadMoreGroups = () => {
+  if (loadingGroups.value || !hasMoreGroups.value) return;
+  fetchGroups(props.item?.radiology_item_group_id || form.radiology_item_group_id || null, {
+    page: groupMeta.current_page + 1,
+    append: true
+  });
 };
 
 const resetForm = () => {
   form.name = '';
   form.radiology_item_group_id = '';
   form.is_active = true;
+  if (groupSearchTimeout) {
+    clearTimeout(groupSearchTimeout);
+    groupSearchTimeout = null;
+  }
+  if (groupSearch.value !== '') {
+    ignoreNextGroupSearchWatch = true;
+    groupSearch.value = '';
+  }
+  groupMeta.current_page = 1;
+  groupMeta.last_page = 1;
   Object.keys(clientErrors).forEach((key) => delete clientErrors[key]);
 };
 
@@ -86,11 +137,9 @@ const populateForm = (data) => {
     : true;
   Object.keys(clientErrors).forEach((key) => delete clientErrors[key]);
 
-  // Ensure groups list contains this item's group
+  // Ensure groups list contains this item's group even if on later page or inactive
   if (data.radiology_item_group_id) {
-    if (data.group && !groups.value.some((g) => g.id === data.group.id)) {
-      groups.value.push(data.group);
-    }
+    groups.value = mergeSavedGroupOption(groups.value, data.group);
   }
 };
 
@@ -98,13 +147,14 @@ watch(
   () => props.isOpen,
   (isOpen) => {
     if (isOpen) {
-      fetchGroups(props.item?.radiology_item_group_id);
       if (props.item) {
         populateForm(props.item);
       } else {
         resetForm();
       }
+      fetchGroups(props.item?.radiology_item_group_id);
     } else {
+      latestGroupsRequest += 1;
       resetForm();
     }
   },
@@ -116,14 +166,26 @@ watch(
   (newItem) => {
     if (props.isOpen && newItem) {
       populateForm(newItem);
+      if (newItem.radiology_item_group_id && !groups.value.some((g) => g.id === newItem.radiology_item_group_id)) {
+        fetchGroups(newItem.radiology_item_group_id);
+      }
     }
   }
 );
 
-onMounted(() => {
-  if (groups.value.length === 0) {
-    fetchGroups();
+watch(groupSearch, (newVal) => {
+  if (ignoreNextGroupSearchWatch) {
+    ignoreNextGroupSearchWatch = false;
+    return;
   }
+  if (groupSearchTimeout) clearTimeout(groupSearchTimeout);
+  groupSearchTimeout = setTimeout(() => {
+    fetchGroups(props.item?.radiology_item_group_id || form.radiology_item_group_id || null, {
+      page: 1,
+      append: false,
+      search: newVal
+    });
+  }, 300);
 });
 
 const clearFieldError = (field) => {
@@ -147,6 +209,9 @@ const validateClient = () => {
   if (!form.name || !form.name.trim()) {
     clientErrors.name = 'Nama item radiologi wajib diisi.';
     isValid = false;
+  } else if (form.name.trim().length > 255) {
+    clientErrors.name = 'Nama item radiologi maksimal 255 karakter.';
+    isValid = false;
   }
 
   if (!form.radiology_item_group_id) {
@@ -158,6 +223,7 @@ const validateClient = () => {
 };
 
 const handleSubmit = () => {
+  if (props.isLoadingDetail || props.detailError) return;
   if (!validateClient()) return;
 
   const payload = {
@@ -173,14 +239,23 @@ const handleSubmit = () => {
 <template>
   <MasterDataFormModal
     :is-open="isOpen"
-    :title="item ? 'Edit Item Radiologi' : 'Tambah Item Radiologi'"
-    :submit-text="item ? 'Simpan Perubahan' : 'Simpan'"
+    :title="item || isLoadingDetail || detailError ? 'Edit Item Radiologi' : 'Tambah Item Radiologi'"
+    :submit-text="isLoadingDetail ? 'Memuat...' : (item ? 'Simpan Perubahan' : 'Simpan')"
     :is-submitting="isSubmitting"
+    :is-submit-disabled="isLoadingDetail || Boolean(detailError)"
     size="md"
     @close="emit('close')"
     @submit="handleSubmit"
   >
     <div class="modal-form-container">
+      <div v-if="isLoadingDetail" class="helper-loading" role="status">
+        Memuat detail item radiologi...
+      </div>
+
+      <div v-if="detailError" class="alert-error" role="alert">
+        {{ detailError }}
+      </div>
+
       <!-- General Error Alert -->
       <div v-if="errors?.general" class="alert-error" role="alert">
         {{ errors.general }}
@@ -199,7 +274,7 @@ const handleSubmit = () => {
             placeholder="Masukkan nama item radiologi"
             maxlength="255"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('name')"
             required
           />
@@ -211,12 +286,21 @@ const handleSubmit = () => {
         <!-- 2. Kelompok Item Radiologi -->
         <div class="form-group form-group--full">
           <label for="radiology_item_group_id" class="form-label required">Kelompok Item Radiologi</label>
+          <input
+            id="group_search"
+            v-model="groupSearch"
+            type="search"
+            class="form-control form-control--search"
+            placeholder="Cari kelompok item radiologi..."
+            autocomplete="off"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
+          />
           <select
             id="radiology_item_group_id"
             v-model="form.radiology_item_group_id"
             class="form-control form-select"
             :class="{ 'is-invalid': fieldError('radiology_item_group_id') }"
-            :disabled="isSubmitting || loadingGroups"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError) || loadingGroups"
             @change="clearFieldError('radiology_item_group_id')"
             required
           >
@@ -232,9 +316,25 @@ const handleSubmit = () => {
           <div v-if="loadingGroups" class="field-hint">
             Memuat daftar kelompok item...
           </div>
+          <div v-if="hasMoreGroups" class="field-hint">
+            <button
+              type="button"
+              class="btn-retry btn-load-more"
+              :disabled="loadingGroups || isSubmitting"
+              @click="loadMoreGroups"
+            >
+              Muat kelompok lainnya
+            </button>
+          </div>
           <div v-if="errorGroups" class="field-error-hint">
             {{ errorGroups }}
-            <button type="button" class="btn-retry" @click="fetchGroups(form.radiology_item_group_id)">Coba Lagi</button>
+            <button
+              type="button"
+              class="btn-retry"
+              @click="fetchGroups(props.item?.radiology_item_group_id || form.radiology_item_group_id || null, { page: 1, append: false })"
+            >
+              Coba Lagi
+            </button>
           </div>
           <div v-if="fieldError('radiology_item_group_id')" class="invalid-feedback">
             {{ fieldError('radiology_item_group_id') }}
@@ -252,7 +352,7 @@ const handleSubmit = () => {
                 v-model="form.is_active"
                 :value="true"
                 name="radiology_item_status"
-                :disabled="isSubmitting"
+                :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
                 @change="clearFieldError('is_active')"
               />
               <span class="status-radio-label">Aktif</span>
@@ -264,7 +364,7 @@ const handleSubmit = () => {
                 v-model="form.is_active"
                 :value="false"
                 name="radiology_item_status"
-                :disabled="isSubmitting"
+                :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
                 @change="clearFieldError('is_active')"
               />
               <span class="status-radio-label">Nonaktif</span>
@@ -283,6 +383,20 @@ const handleSubmit = () => {
 .modal-form-container {
   display: flex;
   flex-direction: column;
+}
+
+.helper-loading {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #475569;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
+  margin-bottom: 1.25rem;
+}
+
+.form-control--search {
+  margin-bottom: 0.5rem;
 }
 
 .alert-error {

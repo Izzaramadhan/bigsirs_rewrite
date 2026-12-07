@@ -11,6 +11,14 @@ const props = defineProps({
     type: Object,
     default: null
   },
+  isLoadingDetail: {
+    type: Boolean,
+    default: false
+  },
+  detailError: {
+    type: String,
+    default: null
+  },
   isSubmitting: {
     type: Boolean,
     default: false
@@ -64,8 +72,12 @@ watch(
 watch(
   () => props.type,
   (newType) => {
-    if (props.isOpen && newType) {
-      populateForm(newType);
+    if (props.isOpen) {
+      if (newType) {
+        populateForm(newType);
+      } else {
+        resetForm();
+      }
     }
   }
 );
@@ -91,12 +103,21 @@ const validateClient = () => {
   if (!form.name || !form.name.trim()) {
     clientErrors.name = 'Tipe radiologi wajib diisi.';
     isValid = false;
+  } else if (form.name.trim().length > 255) {
+    clientErrors.name = 'Nama tipe radiologi maksimal 255 karakter.';
+    isValid = false;
+  }
+
+  if (form.description && form.description.trim().length > 255) {
+    clientErrors.description = 'Deskripsi tipe radiologi maksimal 255 karakter.';
+    isValid = false;
   }
 
   return isValid;
 };
 
 const handleSubmit = () => {
+  if (props.isLoadingDetail || props.detailError) return;
   if (!validateClient()) return;
 
   const payload = {
@@ -112,14 +133,23 @@ const handleSubmit = () => {
 <template>
   <MasterDataFormModal
     :is-open="isOpen"
-    :title="type ? 'Edit Item Radiologi' : 'Tambah Item Radiologi'"
-    :submit-text="type ? 'Simpan Perubahan' : 'Simpan'"
+    :title="type || isLoadingDetail || detailError ? 'Edit Item Radiologi' : 'Tambah Item Radiologi'"
+    :submit-text="isLoadingDetail ? 'Memuat...' : (type ? 'Simpan Perubahan' : 'Simpan')"
     :is-submitting="isSubmitting"
+    :is-submit-disabled="isLoadingDetail || Boolean(detailError)"
     size="md"
     @close="emit('close')"
     @submit="handleSubmit"
   >
     <div class="modal-form-container">
+      <div v-if="isLoadingDetail" class="helper-loading" role="status">
+        Memuat detail tipe radiologi...
+      </div>
+
+      <div v-if="detailError" class="alert-error" role="alert">
+        {{ detailError }}
+      </div>
+
       <!-- General Error Alert -->
       <div v-if="errors?.general" class="alert-error" role="alert">
         {{ errors.general }}
@@ -138,7 +168,7 @@ const handleSubmit = () => {
             placeholder="Masukkan tipe radiologi"
             maxlength="255"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('name')"
             required
           />
@@ -157,8 +187,8 @@ const handleSubmit = () => {
             :class="{ 'is-invalid': fieldError('description') }"
             placeholder="Masukkan deskripsi tipe radiologi"
             rows="4"
-            maxlength="1000"
-            :disabled="isSubmitting"
+            maxlength="255"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('description')"
           ></textarea>
           <div v-if="fieldError('description')" class="invalid-feedback">
@@ -215,6 +245,16 @@ const handleSubmit = () => {
   border: 1px solid #fecaca;
   color: #dc2626;
   padding: 0.75rem 1rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
+  margin-bottom: 1.25rem;
+}
+
+.helper-loading {
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  color: #0f766e;
+  padding: 0.65rem 1rem;
   border-radius: 6px;
   font-size: 0.875rem;
   margin-bottom: 1.25rem;

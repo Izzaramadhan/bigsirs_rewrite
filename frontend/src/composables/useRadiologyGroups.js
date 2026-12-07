@@ -32,8 +32,10 @@ export function useRadiologyGroups() {
   const loading = ref(false);
   const submitting = ref(false);
   const error = ref(null);
+  let latestFetchRequest = 0;
 
   const fetchItems = async (customParams = {}) => {
+    const requestId = ++latestFetchRequest;
     loading.value = true;
     error.value = null;
     try {
@@ -58,6 +60,10 @@ export function useRadiologyGroups() {
       }
 
       const response = await radiologyGroupsService.getAll(params);
+      if (requestId !== latestFetchRequest) {
+        return { success: false, stale: true };
+      }
+
       const resData = response.data;
       const rawItems = Array.isArray(resData) ? resData : (resData.data || []);
       items.value = rawItems;
@@ -76,11 +82,16 @@ export function useRadiologyGroups() {
 
       return { success: true, data: resData };
     } catch (err) {
+      if (requestId !== latestFetchRequest) {
+        return { success: false, stale: true };
+      }
       const msg = err.response?.data?.message || 'Gagal memuat data grup radiologi.';
       error.value = msg;
       return { success: false, error: err };
     } finally {
-      loading.value = false;
+      if (requestId === latestFetchRequest) {
+        loading.value = false;
+      }
     }
   };
 
@@ -130,6 +141,9 @@ export function useRadiologyGroups() {
   };
 
   const setPage = (page) => {
+    if (page < 1 || (pagination.last_page > 0 && page > pagination.last_page)) {
+      return Promise.resolve({ success: false });
+    }
     pagination.current_page = page;
     return fetchItems();
   };

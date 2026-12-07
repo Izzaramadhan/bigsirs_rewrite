@@ -2,7 +2,6 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import RadiologyGroupsView from '../RadiologyGroupsView.vue';
 import { radiologyGroupsService } from '@/services/master-data/radiologyGroups.service';
-import axios from '@/utils/axios';
 
 vi.mock('@/services/master-data/radiologyGroups.service', () => ({
   radiologyGroupsService: {
@@ -76,6 +75,11 @@ describe('RadiologyGroupsView.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     radiologyGroupsService.getAll.mockResolvedValue(mockPaginatedResponse);
+    radiologyGroupsService.getById.mockImplementation((id) => Promise.resolve({
+      data: {
+        data: mockPaginatedResponse.data.data.find((item) => item.id === id) || mockPaginatedResponse.data.data[0],
+      },
+    }));
   });
 
   const mountView = () =>
@@ -215,5 +219,78 @@ describe('RadiologyGroupsView.vue', () => {
 
     expect(radiologyGroupsService.delete).toHaveBeenCalledWith(1);
     expect(wrapper.text()).toContain('Grup radiologi berhasil dihapus.');
+  });
+
+  it('mengabaikan respons daftar lama yang datang terlambat', async () => {
+    vi.useFakeTimers();
+    let resolveFirst;
+    let resolveSecond;
+    radiologyGroupsService.getAll
+      .mockReturnValueOnce(new Promise((res) => { resolveFirst = res; }))
+      .mockReturnValueOnce(new Promise((res) => { resolveSecond = res; }));
+
+    const wrapper = mountView();
+    const searchInput = wrapper.find('.search-input');
+    await searchInput.setValue('USG');
+    await vi.advanceTimersByTimeAsync(450);
+
+    resolveSecond({
+      data: {
+        data: [mockPaginatedResponse.data.data[1]],
+        meta: { current_page: 1, last_page: 1, per_page: 10, total: 1 }
+      }
+    });
+    await flushPromises();
+
+    resolveFirst(mockPaginatedResponse);
+    await flushPromises();
+    vi.useRealTimers();
+
+    expect(wrapper.text()).toContain('USG Abdomen');
+    expect(wrapper.text()).not.toContain('Rontgen Thorax Standar');
+  });
+
+  it('mengunci simpan jika detail edit gagal, menutup dialog saat arsip ditolak, dan menyediakan reset filter saat hasil kosong', async () => {
+    radiologyGroupsService.getById.mockRejectedValueOnce({
+      response: { status: 500, data: { message: 'Gagal memuat detail grup radiologi.' } }
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    await wrapper.find('.btn-action.edit').trigger('click');
+    await flushPromises();
+
+    expect(radiologyGroupsService.getById).toHaveBeenCalledWith(1);
+    expect(wrapper.find('input#name').element.value).toBe('');
+    expect(wrapper.text()).toContain('Gagal memuat detail grup radiologi.');
+    await wrapper.find('form.modal-form-wrapper').trigger('submit');
+    expect(radiologyGroupsService.update).not.toHaveBeenCalled();
+    await wrapper.find('.btn-cancel').trigger('click');
+
+    radiologyGroupsService.delete.mockRejectedValueOnce({
+      response: { status: 422, data: { message: 'Grup radiologi masih digunakan oleh transaksi pemeriksaan radiologi.' } }
+    });
+    await wrapper.find('.btn-action.delete').trigger('click');
+    await wrapper.find('.modal-footer .btn-danger').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Grup radiologi masih digunakan oleh transaksi pemeriksaan radiologi.');
+    expect(wrapper.find('.modal-footer .btn-danger').exists()).toBe(false);
+
+    vi.useFakeTimers();
+    radiologyGroupsService.getAll.mockResolvedValue({
+      data: {
+        data: [],
+        meta: { current_page: 1, last_page: 1, per_page: 10, total: 0 }
+      }
+    });
+    await wrapper.find('.search-input').setValue('TidakAda');
+    await vi.advanceTimersByTimeAsync(450);
+    await flushPromises();
+    vi.useRealTimers();
+
+    const resetBtn = wrapper.findAll('button').find((b) => b.text().includes('Atur Ulang Filter'));
+    expect(resetBtn).toBeTruthy();
   });
 });

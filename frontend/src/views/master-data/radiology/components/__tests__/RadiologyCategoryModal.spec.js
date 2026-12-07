@@ -123,4 +123,30 @@ describe('RadiologyCategoryModal.vue', () => {
 
     expect(wrapper.emitted('close')).toBeTruthy();
   });
+
+  it('membatasi nama maksimal 255 karakter dan mengunci submit saat detail sedang dimuat atau gagal', async () => {
+    const wrapper = mountModal();
+
+    expect(wrapper.find('input#name').attributes('maxlength')).toBe('255');
+    await wrapper.find('input#name').setValue('R'.repeat(256));
+    await wrapper.find('form').trigger('submit.prevent');
+
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.text()).toContain('Nama kategori radiologi maksimal 255 karakter.');
+
+    await wrapper.setProps({ isLoadingDetail: true });
+    expect(wrapper.text()).toContain('Memuat detail kategori radiologi...');
+    await wrapper.find('form').trigger('submit.prevent');
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.find('.btn-cancel').element.disabled).toBe(false);
+
+    await wrapper.setProps({
+      isLoadingDetail: false,
+      detailError: 'Gagal memuat detail kategori radiologi.'
+    });
+    expect(wrapper.text()).toContain('Gagal memuat detail kategori radiologi.');
+    await wrapper.find('form').trigger('submit.prevent');
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.find('.btn-cancel').element.disabled).toBe(false);
+  });
 });

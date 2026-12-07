@@ -1,5 +1,5 @@
 <script setup>
-import { reactive, ref, watch, onMounted } from 'vue';
+import { reactive, ref, watch } from 'vue';
 import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue';
 import SearchableMultiSelect from '@/components/common/SearchableMultiSelect.vue';
 import axios from '@/utils/axios';
@@ -16,6 +16,14 @@ const props = defineProps({
   },
   item: {
     type: Object,
+    default: null
+  },
+  isLoadingDetail: {
+    type: Boolean,
+    default: false
+  },
+  detailError: {
+    type: String,
     default: null
   },
   isSubmitting: {
@@ -52,45 +60,93 @@ const activityTypes = ref([]);
 const itemGroups = ref([]);
 
 const isLoadingLookups = ref(false);
-let lookupsLoaded = false;
+let latestLookupsRequest = 0;
 
-const fetchAllActivityTypeOptions = async () => {
-  const firstPage = await axios.get('/master-data/activity-types/lookup').catch(() => ({ data: [] }));
+const mergeOptions = (baseList, extraItems) => {
+  const result = [...baseList];
+  (extraItems || []).forEach((item) => {
+    if (item?.id !== undefined && item?.id !== null && !result.some((existing) => Number(existing.id) === Number(item.id))) {
+      result.push(item);
+    }
+  });
+  return result;
+};
+
+const fetchAllLookupPages = async (url, selectedIds = []) => {
+  const params = {};
+  if (selectedIds.length > 0) {
+    params.ids = selectedIds.join(',');
+  }
+
+  const firstPage = await axios.get(url, Object.keys(params).length > 0 ? { params } : undefined)
+    .catch(() => ({ data: [] }));
   const items = Array.isArray(firstPage.data) ? [...firstPage.data] : [...(firstPage.data?.data || [])];
   const meta = firstPage.data?.meta;
 
-  if (meta) {
+  if (meta && meta.last_page > meta.current_page) {
     for (let page = meta.current_page + 1; page <= meta.last_page; page++) {
-      const nextPage = await axios.get('/master-data/activity-types/lookup', { params: { page } })
+      const nextParams = { ...params, page };
+      const nextPage = await axios.get(url, { params: nextParams })
         .catch(() => ({ data: [] }));
       const nextItems = Array.isArray(nextPage.data) ? nextPage.data : (nextPage.data?.data || []);
-      items.push(...nextItems);
+      nextItems.forEach((opt) => {
+        if (!items.some((existing) => Number(existing.id) === Number(opt.id))) {
+          items.push(opt);
+        }
+      });
     }
   }
 
   return items;
 };
 
-const fetchLookups = async () => {
-  if (lookupsLoaded) return;
+const applySavedRelationsToOptions = (data) => {
+  if (!data) return;
+  if (data.category?.id) {
+    categories.value = mergeOptions(categories.value, [data.category]);
+  }
+  if (data.type?.id) {
+    types.value = mergeOptions(types.value, [data.type]);
+  }
+  if (data.activity_type?.id) {
+    activityTypes.value = mergeOptions(activityTypes.value, [data.activity_type]);
+  }
+  if (Array.isArray(data.item_groups) && data.item_groups.length > 0) {
+    itemGroups.value = mergeOptions(itemGroups.value, data.item_groups);
+  }
+};
+
+const fetchLookups = async (currentItem = props.group || props.item) => {
+  const requestId = ++latestLookupsRequest;
   isLoadingLookups.value = true;
+
+  const categoryIds = currentItem?.radiology_category_id ? [Number(currentItem.radiology_category_id)] : [];
+  const typeIds = currentItem?.radiology_type_id ? [Number(currentItem.radiology_type_id)] : [];
+  const itemGroupIds = Array.isArray(currentItem?.radiology_item_group_ids)
+    ? currentItem.radiology_item_group_ids.map(Number)
+    : (Array.isArray(currentItem?.item_groups) ? currentItem.item_groups.map((ig) => Number(ig.id)) : []);
+
   try {
-    const [catsRes, typesRes, actsList, igsRes] = await Promise.all([
-      axios.get('/lookups/radiology-categories').catch(() => ({ data: [] })),
-      axios.get('/lookups/radiology-types').catch(() => ({ data: [] })),
-      fetchAllActivityTypeOptions(),
-      axios.get('/lookups/radiology-item-groups').catch(() => ({ data: [] }))
+    const [catsList, typesList, actsList, igsList] = await Promise.all([
+      fetchAllLookupPages('/lookups/radiology-categories', categoryIds),
+      fetchAllLookupPages('/lookups/radiology-types', typeIds),
+      fetchAllLookupPages('/master-data/activity-types/lookup'),
+      fetchAllLookupPages('/lookups/radiology-item-groups', itemGroupIds)
     ]);
 
-    categories.value = Array.isArray(catsRes.data) ? catsRes.data : (catsRes.data?.data || []);
-    types.value = Array.isArray(typesRes.data) ? typesRes.data : (typesRes.data?.data || []);
+    if (requestId !== latestLookupsRequest) return;
+
+    categories.value = catsList;
+    types.value = typesList;
     activityTypes.value = actsList;
-    itemGroups.value = Array.isArray(igsRes.data) ? igsRes.data : (igsRes.data?.data || []);
-    lookupsLoaded = true;
+    itemGroups.value = igsList;
+    applySavedRelationsToOptions(props.group || props.item);
   } catch (err) {
     console.error('Failed to load lookups', err);
   } finally {
-    isLoadingLookups.value = false;
+    if (requestId === latestLookupsRequest) {
+      isLoadingLookups.value = false;
+    }
   }
 };
 
@@ -138,22 +194,22 @@ const populateForm = (data) => {
   form.loinc_url = data.loinc_url || '';
 
   Object.keys(clientErrors).forEach((key) => delete clientErrors[key]);
+  applySavedRelationsToOptions(data);
 };
 
 watch(
   () => props.isOpen,
   (isOpen) => {
     if (isOpen) {
-      if (!lookupsLoaded) {
-        fetchLookups();
-      }
       const currentItem = props.group || props.item;
       if (currentItem) {
         populateForm(currentItem);
       } else {
         resetForm();
       }
+      fetchLookups(currentItem);
     } else {
+      latestLookupsRequest += 1;
       resetForm();
     }
   },
@@ -163,15 +219,16 @@ watch(
 watch(
   () => props.group || props.item,
   (newItem) => {
-    if (props.isOpen && newItem) {
-      populateForm(newItem);
+    if (props.isOpen) {
+      if (newItem) {
+        populateForm(newItem);
+        fetchLookups(newItem);
+      } else {
+        resetForm();
+      }
     }
   }
 );
-
-onMounted(() => {
-  fetchLookups();
-});
 
 const clearFieldError = (field) => {
   if (clientErrors[field]) {
@@ -198,6 +255,8 @@ const isValidUrl = (url) => {
 };
 
 const handleSubmit = () => {
+  if (props.isLoadingDetail || props.detailError) return;
+
   Object.keys(clientErrors).forEach((k) => delete clientErrors[k]);
 
   let hasError = false;
@@ -205,6 +264,9 @@ const handleSubmit = () => {
   // 1. Nama Grup Radiologi
   if (!form.name || !form.name.trim()) {
     clientErrors.name = 'Nama grup radiologi wajib diisi.';
+    hasError = true;
+  } else if (form.name.trim().length > 255) {
+    clientErrors.name = 'Nama grup radiologi maksimal 255 karakter.';
     hasError = true;
   }
 
@@ -274,14 +336,23 @@ const handleSubmit = () => {
 <template>
   <MasterDataFormModal
     :is-open="isOpen"
-    :title="(group || item) ? 'Edit Grup Radiologi' : 'Tambah Grup Radiologi'"
+    :title="(group || item || isLoadingDetail || detailError) ? 'Edit Grup Radiologi' : 'Tambah Grup Radiologi'"
     :is-submitting="isSubmitting"
-    :submit-text="(group || item) ? 'Simpan Perubahan' : 'Simpan'"
+    :is-submit-disabled="isLoadingDetail || Boolean(detailError)"
+    :submit-text="isLoadingDetail ? 'Memuat...' : ((group || item) ? 'Simpan Perubahan' : 'Simpan')"
     size="lg"
     @close="emit('close')"
     @submit="handleSubmit"
   >
     <div class="modal-form-container">
+      <div v-if="isLoadingDetail" class="helper-loading" role="status">
+        Memuat detail grup radiologi...
+      </div>
+
+      <div v-if="detailError" class="alert-error" role="alert">
+        {{ detailError }}
+      </div>
+
       <div v-if="errors && errors.general" class="alert-error">
         {{ errors.general }}
       </div>
@@ -299,7 +370,7 @@ const handleSubmit = () => {
             placeholder="Masukkan nama grup radiologi"
             maxlength="255"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('name')"
           />
           <div v-if="fieldError('name')" class="invalid-feedback">
@@ -315,7 +386,7 @@ const handleSubmit = () => {
             v-model="form.radiology_category_id"
             class="form-control form-select"
             :class="{ 'is-invalid': fieldError('radiology_category_id') }"
-            :disabled="isSubmitting || isLoadingLookups"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError) || isLoadingLookups"
             @change="clearFieldError('radiology_category_id')"
           >
             <option value="" disabled>Pilih kategori radiologi</option>
@@ -336,7 +407,7 @@ const handleSubmit = () => {
             v-model="form.radiology_type_id"
             class="form-control form-select"
             :class="{ 'is-invalid': fieldError('radiology_type_id') }"
-            :disabled="isSubmitting || isLoadingLookups"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError) || isLoadingLookups"
             @change="clearFieldError('radiology_type_id')"
           >
             <option value="" disabled>Pilih tipe radiologi</option>
@@ -357,7 +428,7 @@ const handleSubmit = () => {
             v-model="form.activity_type_id"
             class="form-control form-select"
             :class="{ 'is-invalid': fieldError('activity_type_id') }"
-            :disabled="isSubmitting || isLoadingLookups"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError) || isLoadingLookups"
             @change="clearFieldError('activity_type_id')"
           >
             <option value="" disabled>Pilih jenis kegiatan</option>
@@ -377,7 +448,7 @@ const handleSubmit = () => {
             v-model="form.radiology_item_group_ids"
             :options="itemGroups"
             placeholder="Pilih kelompok pemeriksaan"
-            :disabled="isSubmitting || isLoadingLookups"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError) || isLoadingLookups"
           />
           <div v-if="fieldError('radiology_item_group_ids')" class="invalid-feedback">
             {{ fieldError('radiology_item_group_ids') }}
@@ -398,7 +469,7 @@ const handleSubmit = () => {
               class="form-control input-with-prefix font-mono"
               :class="{ 'is-invalid': fieldError('price') }"
               placeholder="Masukkan harga"
-              :disabled="isSubmitting"
+              :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
               @input="clearFieldError('price')"
             />
           </div>
@@ -421,7 +492,7 @@ const handleSubmit = () => {
               class="form-control input-with-prefix font-mono"
               :class="{ 'is-invalid': fieldError('interpretation_price') }"
               placeholder="Masukkan harga interpretasi"
-              :disabled="isSubmitting"
+              :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
               @input="clearFieldError('interpretation_price')"
             />
           </div>
@@ -441,7 +512,7 @@ const handleSubmit = () => {
                 v-model="form.is_active"
                 :value="true"
                 name="radiology_group_status"
-                :disabled="isSubmitting"
+                :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
                 @change="clearFieldError('is_active')"
               />
               <span class="status-radio-label">Aktif</span>
@@ -453,7 +524,7 @@ const handleSubmit = () => {
                 v-model="form.is_active"
                 :value="false"
                 name="radiology_group_status"
-                :disabled="isSubmitting"
+                :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
                 @change="clearFieldError('is_active')"
               />
               <span class="status-radio-label">Nonaktif</span>
@@ -476,7 +547,7 @@ const handleSubmit = () => {
             placeholder="Masukkan LOINC Code"
             maxlength="255"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('loinc_code')"
           />
           <div v-if="fieldError('loinc_code')" class="invalid-feedback">
@@ -496,7 +567,7 @@ const handleSubmit = () => {
             placeholder="https://loinc.org/..."
             maxlength="255"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('loinc_url')"
           />
           <div v-if="fieldError('loinc_url')" class="invalid-feedback">
@@ -512,6 +583,16 @@ const handleSubmit = () => {
 .modal-form-container {
   display: flex;
   flex-direction: column;
+}
+
+.helper-loading {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #475569;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
+  margin-bottom: 1.25rem;
 }
 
 .alert-error {

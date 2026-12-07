@@ -15,6 +15,14 @@ const props = defineProps({
     type: Object,
     default: null
   },
+  isLoadingDetail: {
+    type: Boolean,
+    default: false
+  },
+  detailError: {
+    type: String,
+    default: null
+  },
   isSubmitting: {
     type: Boolean,
     default: false
@@ -101,12 +109,21 @@ const validateClient = () => {
   if (!form.name || !form.name.trim()) {
     clientErrors.name = 'Kelompok item radiologi wajib diisi.';
     isValid = false;
+  } else if (form.name.trim().length > 255) {
+    clientErrors.name = 'Nama kelompok item radiologi maksimal 255 karakter.';
+    isValid = false;
+  }
+
+  if (form.description && form.description.trim().length > 255) {
+    clientErrors.description = 'Deskripsi kelompok item radiologi maksimal 255 karakter.';
+    isValid = false;
   }
 
   return isValid;
 };
 
 const handleSubmit = () => {
+  if (props.isLoadingDetail || props.detailError) return;
   if (!validateClient()) return;
 
   const payload = {
@@ -123,14 +140,23 @@ const handleSubmit = () => {
 <template>
   <MasterDataFormModal
     :is-open="isOpen"
-    :title="activeGroup() ? 'Edit Kelompok Item Radiologi' : 'Tambah Kelompok Item Radiologi'"
-    :submit-text="activeGroup() ? 'Simpan Perubahan' : 'Simpan'"
+    :title="activeGroup() || isLoadingDetail || detailError ? 'Edit Kelompok Item Radiologi' : 'Tambah Kelompok Item Radiologi'"
+    :submit-text="isLoadingDetail ? 'Memuat...' : (activeGroup() ? 'Simpan Perubahan' : 'Simpan')"
     :is-submitting="isSubmitting"
+    :is-submit-disabled="isLoadingDetail || Boolean(detailError)"
     size="md"
     @close="emit('close')"
     @submit="handleSubmit"
   >
     <div class="modal-form-container">
+      <div v-if="isLoadingDetail" class="helper-loading" role="status">
+        Memuat detail kelompok item radiologi...
+      </div>
+
+      <div v-if="detailError" class="alert-error" role="alert">
+        {{ detailError }}
+      </div>
+
       <!-- General Error Alert -->
       <div v-if="errors?.general" class="alert-error" role="alert">
         {{ errors.general }}
@@ -149,7 +175,7 @@ const handleSubmit = () => {
             placeholder="Masukkan nama kelompok item"
             maxlength="255"
             autocomplete="off"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('name')"
             required
           />
@@ -168,8 +194,8 @@ const handleSubmit = () => {
             :class="{ 'is-invalid': fieldError('description') }"
             placeholder="Masukkan deskripsi kelompok item"
             rows="4"
-            maxlength="1000"
-            :disabled="isSubmitting"
+            maxlength="255"
+            :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
             @input="clearFieldError('description')"
           ></textarea>
           <div v-if="fieldError('description')" class="invalid-feedback">
@@ -188,7 +214,7 @@ const handleSubmit = () => {
                 v-model="form.is_active"
                 :value="true"
                 name="radiology_item_group_status"
-                :disabled="isSubmitting"
+                :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
                 @change="clearFieldError('is_active')"
               />
               <span class="status-radio-label">Aktif</span>
@@ -200,7 +226,7 @@ const handleSubmit = () => {
                 v-model="form.is_active"
                 :value="false"
                 name="radiology_item_group_status"
-                :disabled="isSubmitting"
+                :disabled="isSubmitting || isLoadingDetail || Boolean(detailError)"
                 @change="clearFieldError('is_active')"
               />
               <span class="status-radio-label">Nonaktif</span>
@@ -219,6 +245,16 @@ const handleSubmit = () => {
 .modal-form-container {
   display: flex;
   flex-direction: column;
+}
+
+.helper-loading {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #475569;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
+  margin-bottom: 1.25rem;
 }
 
 .alert-error {

@@ -46,6 +46,11 @@ describe('RadiologyCategoriesView.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     radiologyCategoriesService.getAll.mockResolvedValue(mockPaginatedResponse);
+    radiologyCategoriesService.getById.mockResolvedValue({
+      data: {
+        data: mockPaginatedResponse.data.data[0]
+      }
+    });
   });
 
   const mountView = () =>
@@ -183,5 +188,79 @@ describe('RadiologyCategoriesView.vue', () => {
 
     expect(radiologyCategoriesService.delete).toHaveBeenCalledWith(1);
     expect(wrapper.text()).toContain('Kategori radiologi berhasil dihapus.');
+  });
+
+  it('mengabaikan respons daftar lama yang datang terlambat', async () => {
+    vi.useFakeTimers();
+    let resolveFirst;
+    let resolveSecond;
+    radiologyCategoriesService.getAll
+      .mockReturnValueOnce(new Promise((res) => { resolveFirst = res; }))
+      .mockReturnValueOnce(new Promise((res) => { resolveSecond = res; }));
+
+    const wrapper = mountView();
+    const searchInput = wrapper.find('.search-input');
+    await searchInput.setValue('Ultra');
+    await vi.advanceTimersByTimeAsync(450);
+
+    resolveSecond({
+      data: {
+        data: [mockPaginatedResponse.data.data[1]],
+        meta: { current_page: 1, last_page: 1, per_page: 10, total: 1 }
+      }
+    });
+    await flushPromises();
+
+    resolveFirst(mockPaginatedResponse);
+    await flushPromises();
+    vi.useRealTimers();
+
+    expect(wrapper.text()).toContain('Ultrasonografi');
+    expect(wrapper.text()).not.toContain('Radiografi Konvensional');
+  });
+
+  it('mengunci simpan jika detail edit gagal, menutup dialog saat arsip ditolak, dan menyediakan reset filter saat hasil kosong', async () => {
+    radiologyCategoriesService.getById.mockRejectedValueOnce({
+      response: { status: 500, data: { message: 'Gagal memuat detail kategori radiologi.' } }
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    await wrapper.find('.btn-action.edit').trigger('click');
+    await flushPromises();
+
+    expect(radiologyCategoriesService.getById).toHaveBeenCalledWith(1);
+    expect(wrapper.find('input#name').element.value).toBe('');
+    expect(wrapper.text()).toContain('Gagal memuat detail kategori radiologi.');
+    await wrapper.find('form.modal-form-wrapper').trigger('submit');
+    expect(radiologyCategoriesService.update).not.toHaveBeenCalled();
+    await wrapper.find('.btn-cancel').trigger('click');
+
+    radiologyCategoriesService.delete.mockRejectedValueOnce({
+      response: { status: 422, data: { message: 'Kategori radiologi masih digunakan oleh grup radiologi.' } }
+    });
+    await wrapper.find('.btn-action.delete').trigger('click');
+    await wrapper.find('.modal-footer .btn-danger').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Kategori radiologi masih digunakan oleh grup radiologi.');
+    expect(wrapper.find('.modal-footer .btn-danger').exists()).toBe(false);
+
+    // Filter kosong menampilkan tombol Atur Ulang Filter
+    vi.useFakeTimers();
+    radiologyCategoriesService.getAll.mockResolvedValue({
+      data: {
+        data: [],
+        meta: { current_page: 1, last_page: 1, per_page: 10, total: 0 }
+      }
+    });
+    await wrapper.find('.search-input').setValue('TidakAda');
+    await vi.advanceTimersByTimeAsync(450);
+    await flushPromises();
+    vi.useRealTimers();
+
+    const resetBtn = wrapper.findAll('button').find((b) => b.text().includes('Atur Ulang Filter'));
+    expect(resetBtn).toBeTruthy();
   });
 });

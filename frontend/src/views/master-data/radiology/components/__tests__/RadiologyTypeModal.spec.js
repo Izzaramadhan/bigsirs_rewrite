@@ -163,4 +163,32 @@ describe('RadiologyTypeModal.vue', () => {
 
     expect(wrapper.emitted('close')).toBeTruthy();
   });
+
+  it('membatasi panjang kolom deskripsi maksimal 255 karakter dan mengunci submit saat detail sedang dimuat atau gagal', async () => {
+    const wrapper = mountModal();
+
+    expect(wrapper.find('textarea#description').attributes('maxlength')).toBe('255');
+    await wrapper.find('input#name').setValue('T'.repeat(256));
+    await wrapper.find('textarea#description').setValue('D'.repeat(256));
+    await wrapper.find('form').trigger('submit.prevent');
+
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.text()).toContain('Nama tipe radiologi maksimal 255 karakter.');
+    expect(wrapper.text()).toContain('Deskripsi tipe radiologi maksimal 255 karakter.');
+
+    await wrapper.setProps({ isLoadingDetail: true });
+    expect(wrapper.text()).toContain('Memuat detail tipe radiologi...');
+    await wrapper.find('form').trigger('submit.prevent');
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.find('.btn-cancel').element.disabled).toBe(false);
+
+    await wrapper.setProps({
+      isLoadingDetail: false,
+      detailError: 'Gagal memuat detail tipe radiologi.'
+    });
+    expect(wrapper.text()).toContain('Gagal memuat detail tipe radiologi.');
+    await wrapper.find('form').trigger('submit.prevent');
+    expect(wrapper.emitted('submit')).toBeFalsy();
+    expect(wrapper.find('.btn-cancel').element.disabled).toBe(false);
+  });
 });

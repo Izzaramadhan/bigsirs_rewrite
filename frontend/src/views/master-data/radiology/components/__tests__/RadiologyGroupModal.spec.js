@@ -182,4 +182,100 @@ describe('RadiologyGroupModal.vue', () => {
 
     expect(wrapper.find('select#activity_type_id').text()).toContain('-- C.T. Scan');
   });
+
+  it('memuat semua halaman lookup kategori, tipe, dan kelompok item serta mempertahankan relasi nonaktif saat edit', async () => {
+    axios.get.mockImplementation((url, config) => {
+      if (url === '/lookups/radiology-categories') {
+        if (config?.params?.page === 2) {
+          return Promise.resolve({
+            data: {
+              data: [{ id: 12, name: 'Kategori Halaman 2', is_active: true }],
+              meta: { current_page: 2, last_page: 2, per_page: 1, total: 2 },
+            },
+          });
+        }
+        return Promise.resolve({
+          data: {
+            data: [{ id: 1, name: 'Radiografi Konvensional', is_active: true }],
+            meta: { current_page: 1, last_page: 2, per_page: 1, total: 2 },
+          },
+        });
+      }
+      if (url === '/lookups/radiology-types') {
+        if (config?.params?.page === 2) {
+          return Promise.resolve({
+            data: {
+              data: [{ id: 22, name: 'Tipe Halaman 2', is_active: true }],
+              meta: { current_page: 2, last_page: 2, per_page: 1, total: 2 },
+            },
+          });
+        }
+        return Promise.resolve({
+          data: {
+            data: [{ id: 2, name: 'Foto Polos', is_active: true }],
+            meta: { current_page: 1, last_page: 2, per_page: 1, total: 2 },
+          },
+        });
+      }
+      if (url === '/master-data/activity-types/lookup') {
+        return Promise.resolve({ data: [{ id: 3, name: 'Kegiatan Radiologi' }] });
+      }
+      if (url === '/lookups/radiology-item-groups') {
+        if (config?.params?.page === 2) {
+          return Promise.resolve({
+            data: {
+              data: [{ id: 42, name: 'Kelompok Halaman 2', is_active: true }],
+              meta: { current_page: 2, last_page: 2, per_page: 1, total: 2 },
+            },
+          });
+        }
+        return Promise.resolve({
+          data: {
+            data: [{ id: 4, name: 'Thorax', is_active: true }],
+            meta: { current_page: 1, last_page: 2, per_page: 1, total: 2 },
+          },
+        });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    const editGroup = {
+      id: 9,
+      name: 'Grup Warisan',
+      radiology_category_id: 91,
+      radiology_type_id: 92,
+      activity_type_id: 93,
+      radiology_item_group_ids: [94],
+      category: { id: 91, name: 'Kategori Nonaktif Tersimpan', is_active: false },
+      type: { id: 92, name: 'Tipe Nonaktif Tersimpan', is_active: false },
+      activity_type: { id: 93, name: 'Kegiatan Nonaktif Tersimpan', is_active: false },
+      item_groups: [{ id: 94, name: 'Kelompok Nonaktif Tersimpan', is_active: false }],
+      price: 100000,
+      interpretation_price: 25000,
+      is_active: true,
+    };
+
+    const wrapper = mountModal({ group: editGroup });
+    await flushPromises();
+
+    expect(wrapper.find('select#radiology_category_id').text()).toContain('Kategori Halaman 2');
+    expect(wrapper.find('select#radiology_category_id').text()).toContain('Kategori Nonaktif Tersimpan');
+    expect(wrapper.find('select#radiology_type_id').text()).toContain('Tipe Halaman 2');
+    expect(wrapper.find('select#activity_type_id').text()).toContain('Kegiatan Nonaktif Tersimpan');
+    expect(wrapper.text()).toContain('Kelompok Nonaktif Tersimpan');
+
+    expect(wrapper.find('select#radiology_category_id').element.value).toBe('91');
+    expect(wrapper.find('select#radiology_type_id').element.value).toBe('92');
+    expect(wrapper.find('select#activity_type_id').element.value).toBe('93');
+
+    await wrapper.setProps({ isLoadingDetail: true });
+    expect(wrapper.text()).toContain('Memuat detail grup radiologi...');
+    await wrapper.find('form').trigger('submit');
+    expect(wrapper.emitted('submit')).toBeFalsy();
+
+    await wrapper.setProps({ isLoadingDetail: false, detailError: 'Gagal memuat detail grup radiologi.' });
+    expect(wrapper.text()).toContain('Gagal memuat detail grup radiologi.');
+    await wrapper.find('form').trigger('submit');
+    expect(wrapper.emitted('submit')).toBeFalsy();
+  });
 });
