@@ -61,4 +61,38 @@ final class MedicinePackage extends Model implements MarksDeletedRows
     {
         return $this->status === ActiveFlag::Active;
     }
+
+    /**
+     * Sidik jari versi status paket beserta rincian item aktifnya untuk deteksi edit bersamaan.
+     *
+     * @param  Collection<int, MedicinePackageItem>|null  $itemsOverride
+     */
+    public function stateVersion(?Collection $itemsOverride = null): string
+    {
+        $items = $itemsOverride ?? ($this->relationLoaded('items')
+            ? $this->items
+            : $this->items()->get());
+
+        $payload = [
+            'id' => $this->id,
+            'nama' => $this->nama,
+            'harga' => $this->harga,
+            'jumlah' => $this->jumlah,
+            'deskripsi' => ($this->deskripsi === null || $this->deskripsi === '') ? null : $this->deskripsi,
+            'status' => $this->status?->value,
+            'items' => $items
+                ->sortBy('id')
+                ->values()
+                ->map(static fn (MedicinePackageItem $item): array => [
+                    'id' => $item->id,
+                    'id_ref_obat' => $item->id_ref_obat,
+                    'jumlah' => $item->jumlah,
+                    'sub_total' => $item->sub_total,
+                    'status' => $item->status?->value,
+                ])
+                ->all(),
+        ];
+
+        return hash('sha256', (string) json_encode($payload, JSON_THROW_ON_ERROR));
+    }
 }

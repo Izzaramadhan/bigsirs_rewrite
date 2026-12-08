@@ -41,7 +41,13 @@ final class MedicinePackageController
         SaveMedicinePackage $save,
     ): MedicinePackageResource {
         return MedicinePackageResource::make(
-            $save->handle($request->toColumns(), $request->itemInputs(), $medicinePackage)
+            $save->handle(
+                $request->toColumns(),
+                $request->itemInputs(),
+                $medicinePackage,
+                $request->itemChangesInput(),
+                $request->expectedVersion(),
+            )
         );
     }
 

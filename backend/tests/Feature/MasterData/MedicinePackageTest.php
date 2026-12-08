@@ -886,3 +886,191 @@ it('mengembalikan 422 bukan 500 jika edit bersamaan mengubah subtotal di batas I
     expect($raceTriggered)->toBeTrue()
         ->and((int) DB::table('map_paket_obat')->where('id', $seeded['item']->id)->value('sub_total'))->toBe(1073741824);
 });
+
+it('memulihkan sub_total lama saat payload mengirim ulang jumlah dan harga satuan awal meski subtotal terhitung 99', function () {
+    Auth::signIn($this->staff, menus: [MedicinePackage::MENU_LINK]);
+
+    $med = createTestMedicine($this->staff->id, [
+        'kode' => 'OBT-REV',
+        'nama' => 'Obat Revert Subtotal',
+        'status' => '1',
+    ], 33);
+
+    $seeded = Editor::actAs($this->staff->id, function () use ($med): array {
+        $package = MedicinePackage::create([
+            'nama' => 'Paket Revert 100',
+            'harga' => 100,
+            'jumlah' => 1,
+            'status' => ActiveFlag::Active,
+            'created_at' => (float) now()->timestamp,
+        ]);
+
+        $item = MedicinePackageItem::create([
+            'id_ref_paket_obat' => $package->id,
+            'id_ref_obat' => $med->id,
+            'jumlah' => 3,
+            'sub_total' => 100,
+            'status' => ActiveFlag::Active,
+        ]);
+
+        return compact('package', 'item');
+    });
+
+    $this->putJson(route('v1.master-data.medicine-packages.update', $seeded['package']->id), [
+        'name' => 'Paket Revert 100 Revisi',
+        'price' => 99,
+        'quantity' => 1,
+        'items' => [
+            [
+                'id' => $seeded['item']->id,
+                'medicine_id' => $med->id,
+                'quantity' => 3,
+                'unit_price' => 33,
+                'subtotal' => 99,
+            ],
+        ],
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.items.0.subtotal', 100);
+
+    expect((int) DB::table('map_paket_obat')->where('id', $seeded['item']->id)->value('sub_total'))->toBe(100);
+});
+
+it('mencegah form lama menimpa edit form lain melalui perubahan per item dan pengecekan versi paket', function () {
+    Auth::signIn($this->staff, menus: [MedicinePackage::MENU_LINK]);
+
+    $medA = createTestMedicine($this->staff->id, [
+        'kode' => 'OBT-CON-A',
+        'nama' => 'Obat Simulasi A',
+        'status' => '1',
+    ], 33);
+    $medB = createTestMedicine($this->staff->id, [
+        'kode' => 'OBT-CON-B',
+        'nama' => 'Obat Simulasi B',
+        'status' => '1',
+    ], 5000);
+
+    $seeded = Editor::actAs($this->staff->id, function () use ($medA, $medB): array {
+        $package = MedicinePackage::create([
+            'nama' => 'Paket Simulasi Dua Form',
+            'harga' => 5100,
+            'jumlah' => 1,
+            'status' => ActiveFlag::Active,
+            'created_at' => (float) now()->timestamp,
+        ]);
+
+        $itemA = MedicinePackageItem::create([
+            'id_ref_paket_obat' => $package->id,
+            'id_ref_obat' => $medA->id,
+            'jumlah' => 3,
+            'sub_total' => 100,
+            'status' => ActiveFlag::Active,
+        ]);
+
+        $itemB = MedicinePackageItem::create([
+            'id_ref_paket_obat' => $package->id,
+            'id_ref_obat' => $medB->id,
+            'jumlah' => 1,
+            'sub_total' => 5000,
+            'status' => ActiveFlag::Active,
+        ]);
+
+        return compact('package', 'itemA', 'itemB');
+    });
+
+    // Form 1 & Form 2 memuat detail awal + versi paket
+    $initialShow = $this->getJson(route('v1.master-data.medicine-packages.show', $seeded['package']->id))
+        ->assertOk();
+    $initialVersion = $initialShow->json('data.version');
+    expect($initialVersion)->toBeString()->not->toBeEmpty();
+
+    // Form 1 mengubah subtotal item A menjadi 150
+    $this->patchJson(route('v1.master-data.medicine-packages.update', $seeded['package']->id), [
+        'item_changes' => [
+            'upsert' => [
+                [
+                    'id' => $seeded['itemA']->id,
+                    'medicine_id' => $medA->id,
+                    'quantity' => 3,
+                    'unit_price' => 50,
+                    'subtotal' => 150,
+                    'expected_quantity' => 3,
+                    'expected_subtotal' => 100,
+                ],
+            ],
+            'remove_ids' => [],
+        ],
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.items.0.subtotal', 150)
+        ->assertJsonPath('data.price', 5150);
+
+    // Jika klien mencoba menimpa daftar lengkap dengan version lama, API menolak 409 Conflict
+    $this->putJson(route('v1.master-data.medicine-packages.update', $seeded['package']->id), [
+        'name' => 'Paket Simulasi Dua Form',
+        'price' => 10100,
+        'quantity' => 1,
+        'version' => $initialVersion,
+        'items' => [
+            [
+                'id' => $seeded['itemA']->id,
+                'medicine_id' => $medA->id,
+                'quantity' => 3,
+                'unit_price' => 33,
+                'subtotal' => 100,
+            ],
+            [
+                'id' => $seeded['itemB']->id,
+                'medicine_id' => $medB->id,
+                'quantity' => 2,
+                'unit_price' => 5000,
+                'subtotal' => 10000,
+            ],
+        ],
+    ])->assertStatus(409);
+
+    expect((int) DB::table('map_paket_obat')->where('id', $seeded['itemA']->id)->value('sub_total'))->toBe(150);
+
+    // Form 2 yang hanya mengubah item B lewat item_changes tetap sukses (200) tanpa menurunkan subtotal item A
+    $this->patchJson(route('v1.master-data.medicine-packages.update', $seeded['package']->id), [
+        'item_changes' => [
+            'upsert' => [
+                [
+                    'id' => $seeded['itemB']->id,
+                    'medicine_id' => $medB->id,
+                    'quantity' => 2,
+                    'unit_price' => 5000,
+                    'subtotal' => 10000,
+                    'expected_quantity' => 1,
+                    'expected_subtotal' => 5000,
+                ],
+            ],
+            'remove_ids' => [],
+        ],
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.items.0.subtotal', 150)
+        ->assertJsonPath('data.items.1.subtotal', 10000)
+        ->assertJsonPath('data.price', 10150);
+
+    expect((int) DB::table('map_paket_obat')->where('id', $seeded['itemA']->id)->value('sub_total'))->toBe(150)
+        ->and((int) DB::table('map_paket_obat')->where('id', $seeded['itemB']->id)->value('sub_total'))->toBe(10000);
+
+    // Mengubah item yang SAMA (item A) dengan expected_subtotal basi juga ditolak 409 Conflict
+    $this->patchJson(route('v1.master-data.medicine-packages.update', $seeded['package']->id), [
+        'item_changes' => [
+            'upsert' => [
+                [
+                    'id' => $seeded['itemA']->id,
+                    'medicine_id' => $medA->id,
+                    'quantity' => 4,
+                    'unit_price' => 33,
+                    'subtotal' => 132,
+                    'expected_quantity' => 3,
+                    'expected_subtotal' => 100,
+                ],
+            ],
+            'remove_ids' => [],
+        ],
+    ])->assertStatus(409);
+});

@@ -48,6 +48,7 @@ const form = reactive({
 
 const clientErrors = reactive({});
 const initialSnapshot = ref(null);
+const priceManuallyEdited = ref(false);
 
 // Medicine search state
 const searchQuery = ref('');
@@ -131,6 +132,7 @@ const resetForm = () => {
   form.description = '';
   form.items = [];
   initialSnapshot.value = null;
+  priceManuallyEdited.value = false;
   resetSearchState();
   Object.keys(clientErrors).forEach((key) => delete clientErrors[key]);
 };
@@ -172,9 +174,12 @@ const populateForm = (data) => {
   const normalizedInitialItems = normalizeItems();
   initialSnapshot.value = {
     header: normalizeHeader(),
+    items: normalizedInitialItems,
     itemsJson: JSON.stringify(normalizedInitialItems),
-    itemMap: new Map(normalizedInitialItems.map((item) => [itemRowKey(item), JSON.stringify(item)]))
+    itemMap: new Map(normalizedInitialItems.map((item) => [itemRowKey(item), JSON.stringify(item)])),
+    itemRawMap: new Map(normalizedInitialItems.map((item) => [itemRowKey(item), item]))
   };
+  priceManuallyEdited.value = false;
 
   resetSearchState();
   Object.keys(clientErrors).forEach((key) => delete clientErrors[key]);
@@ -319,13 +324,21 @@ const addMedicine = (medicine) => {
 const updateItemSubtotal = (item) => {
   const qty = Math.max(1, Math.floor(Number(item.quantity) || 1));
   item.quantity = qty;
+  const initial = initialSnapshot.value?.itemRawMap?.get(itemRowKey(item));
+
   if (item.unit_price !== null && item.unit_price !== '' && !isNaN(Number(item.unit_price))) {
     const price = Math.max(0, Number(item.unit_price));
     item.unit_price = price;
-    item.subtotal = Number((qty * price).toFixed(2));
+    if (initial && initial.medicine_id === item.medicine_id && qty === initial.quantity && price === initial.unit_price) {
+      item.subtotal = initial.subtotal;
+    } else {
+      item.subtotal = Number((qty * price).toFixed(2));
+    }
     item.has_no_price = false;
   } else {
-    item.subtotal = 0;
+    item.subtotal = initial && qty === initial.quantity && parseOptionalNumber(item.unit_price) === initial.unit_price
+      ? initial.subtotal
+      : 0;
   }
 
   form.price = calculatedTotal.value;
@@ -334,6 +347,11 @@ const updateItemSubtotal = (item) => {
 const removeItem = (index) => {
   form.items.splice(index, 1);
   form.price = calculatedTotal.value;
+};
+
+const handlePriceInput = () => {
+  priceManuallyEdited.value = true;
+  clearFieldError('price');
 };
 
 const clearFieldError = (field) => {
@@ -428,10 +446,47 @@ const handleSubmit = () => {
 
     const patchPayload = {};
     for (const key of changedHeaderKeys) {
+      if (key === 'price' && itemsChanged && !priceManuallyEdited.value) {
+        continue;
+      }
       patchPayload[key] = currentHeader[key];
     }
     if (itemsChanged) {
-      patchPayload.items = currentItems;
+      const currentIds = new Set(currentItems.map((item) => item.id).filter((id) => id !== undefined && id !== null));
+      const initialItems = initialSnapshot.value.items || [];
+      const hasMissingInitialId = initialItems.some((item) => item.id === undefined || item.id === null);
+
+      if (hasMissingInitialId) {
+        patchPayload.items = currentItems;
+        if (currentPackage()?.version) {
+          patchPayload.version = currentPackage().version;
+        }
+      } else {
+        const upserts = [];
+        for (const item of currentItems) {
+          if (isItemUnchanged(item)) {
+            continue;
+          }
+          const initial = initialSnapshot.value.itemRawMap?.get(itemRowKey(item));
+          upserts.push({
+            ...item,
+            ...(initial
+              ? {
+                  expected_quantity: initial.quantity,
+                  expected_subtotal: initial.subtotal
+                }
+              : {})
+          });
+        }
+        const removeIds = initialItems
+          .map((item) => item.id)
+          .filter((id) => id !== undefined && id !== null && !currentIds.has(id));
+
+        patchPayload.item_changes = {
+          upsert: upserts,
+          remove_ids: removeIds
+        };
+      }
     }
 
     emit('submit', patchPayload);
@@ -739,6 +794,7 @@ const handleSubmit = () => {
                 :class="{ 'is-invalid': fieldError('price') }"
                 placeholder="0"
                 :disabled="isSubmitting"
+                @input="handlePriceInput"
               />
               <div class="helper-hint">
                 Total Komposisi Obat: <strong>{{ formatRupiah(calculatedTotal) }}</strong>

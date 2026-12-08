@@ -20,6 +20,7 @@ final class MedicinePackageResource extends JsonResource
             'description' => ($this->deskripsi === null || $this->deskripsi === '') ? null : $this->deskripsi,
             'is_active' => $this->isActive(),
             'status' => $this->status?->value,
+            'version' => $this->stateVersion(),
             'items_count' => $this->relationLoaded('items')
                 ? $this->items->count()
                 : $this->whenCounted('items'),

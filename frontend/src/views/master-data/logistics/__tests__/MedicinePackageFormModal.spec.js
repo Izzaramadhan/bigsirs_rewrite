@@ -437,7 +437,7 @@ describe('MedicinePackageFormModal.vue', () => {
       name: 'Paket Diubah'
     });
 
-    // Updating item quantity emits recalculated items and price diff
+    // Updating item quantity emits per-item diff without touching untouched fields
     const qtyInput = wrapper.find('.col-item-qty input');
     await qtyInput.setValue(2);
     await flushPromises();
@@ -448,16 +448,20 @@ describe('MedicinePackageFormModal.vue', () => {
     expect(wrapper.emitted('submit')).toHaveLength(2);
     expect(wrapper.emitted('submit')[1][0]).toEqual({
       name: 'Paket Diubah',
-      price: 24000,
-      items: [
-        {
-          id: 77,
-          medicine_id: 1,
-          quantity: 2,
-          unit_price: 12000,
-          subtotal: 24000
-        }
-      ]
+      item_changes: {
+        upsert: [
+          {
+            id: 77,
+            medicine_id: 1,
+            quantity: 2,
+            unit_price: 12000,
+            subtotal: 24000,
+            expected_quantity: 0,
+            expected_subtotal: 0
+          }
+        ],
+        remove_ids: []
+      }
     });
   });
 
@@ -572,30 +576,63 @@ describe('MedicinePackageFormModal.vue', () => {
 
     expect(wrapper.emitted('submit')).toBeTruthy();
     expect(wrapper.emitted('submit')[0][0]).toEqual({
-      price: 10000,
-      items: [
-        {
-          id: 101,
-          medicine_id: 1,
-          quantity: 0,
-          unit_price: 0,
-          subtotal: 0
-        },
-        {
-          id: 102,
-          medicine_id: 2,
-          quantity: 1,
-          unit_price: null,
-          subtotal: null
-        },
-        {
-          id: 103,
-          medicine_id: 3,
-          quantity: 2,
-          unit_price: 5000,
-          subtotal: 10000
-        }
-      ]
+      item_changes: {
+        upsert: [
+          {
+            id: 103,
+            medicine_id: 3,
+            quantity: 2,
+            unit_price: 5000,
+            subtotal: 10000,
+            expected_quantity: 1,
+            expected_subtotal: 5000
+          }
+        ],
+        remove_ids: []
+      }
+    });
+  });
+
+  it('restores saved non-divisible subtotal and package price when quantity is changed and reverted back to initial', async () => {
+    const wrapper = mountModal({
+      packageData: {
+        id: 31,
+        name: 'Paket Pecahan Revert',
+        price: 100,
+        quantity: 1,
+        description: null,
+        items: [
+          {
+            id: 201,
+            medicine_id: 1,
+            medicine: { id: 1, name: 'Paracetamol' },
+            quantity: 3,
+            unit_price: 33,
+            subtotal: 100
+          }
+        ]
+      }
+    });
+
+    const qtyInput = wrapper.find('.col-item-qty input');
+    await qtyInput.setValue(4);
+    await flushPromises();
+    expect(wrapper.find('tbody .col-item-subtotal').text()).toContain('132');
+    expect(wrapper.find('input#price').element.value).toBe('132');
+
+    // Revert quantity 4 -> 3: restores original subtotal 100 and package price 100 instead of 3*33 = 99
+    await qtyInput.setValue(3);
+    await flushPromises();
+    expect(wrapper.find('tbody .col-item-subtotal').text()).toContain('100');
+    expect(wrapper.find('input#price').element.value).toBe('100');
+
+    await wrapper.find('input#name').setValue('Paket Pecahan Revert Revisi');
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+
+    expect(wrapper.emitted('submit')).toBeTruthy();
+    expect(wrapper.emitted('submit')[0][0]).toEqual({
+      name: 'Paket Pecahan Revert Revisi'
     });
   });
 });
