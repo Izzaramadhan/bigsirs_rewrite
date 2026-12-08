@@ -2,6 +2,7 @@
 import { computed, reactive, watch } from 'vue';
 import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue';
 import SearchableMultiSelect from '@/components/common/SearchableMultiSelect.vue';
+import lookupService from '@/services/lookup.service';
 
 const MAX_FLOAT_AMOUNT = 16777216;
 
@@ -26,15 +27,7 @@ const props = defineProps({
     type: Array,
     default: () => []
   },
-  availableItems: {
-    type: Array,
-    default: () => []
-  },
   isLoadingCategories: {
-    type: Boolean,
-    default: false
-  },
-  isLoadingItems: {
     type: Boolean,
     default: false
   },
@@ -49,6 +42,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['close', 'submit']);
+const chosenItems = reactive(new Map());
 
 const form = reactive({
   name: '',
@@ -63,11 +57,13 @@ const form = reactive({
   snomed_url: ''
 });
 
-const itemOptions = computed(() =>
-  props.availableItems.map((item) => ({
-    ...item,
-    name: item.unit ? `${item.name} (${item.unit})` : item.name
-  }))
+const labelItem = (item) => ({
+  ...item,
+  name: item.unit ? `${item.name} (${item.unit})` : item.name
+});
+const fetchItems = async (params) => (await lookupService.getLaboratoryItems(params)).map(labelItem);
+const selectedItems = computed(() =>
+  [...(props.group?.items ?? []).map(labelItem), ...chosenItems.values()]
 );
 
 const normalizeItemIds = (values) => {
@@ -126,6 +122,7 @@ const fieldError = (field) => {
 };
 
 const resetForm = () => {
+  chosenItems.clear();
   form.name = '';
   form.laboratory_category_id = '';
   form.laboratory_item_ids = [];
@@ -203,8 +200,14 @@ const handleCategoryChange = () => {
   }
 };
 
-const handleItemsChange = (selectedIds) => {
+const handleItemsChange = (selectedIds, option) => {
   form.laboratory_item_ids = normalizeItemIds(selectedIds);
+  if (option && form.laboratory_item_ids.includes(Number(option.id))) {
+    chosenItems.set(Number(option.id), option);
+  }
+  for (const id of chosenItems.keys()) {
+    if (!form.laboratory_item_ids.includes(id)) chosenItems.delete(id);
+  }
   clearFieldError('laboratory_item_ids');
   clearFieldError('laboratory_item_id');
 };
@@ -378,16 +381,14 @@ const handleSubmit = () => {
           <SearchableMultiSelect
             id="laboratory_item_id"
             :model-value="form.laboratory_item_ids"
-            :options="itemOptions"
+            :fetch-options="fetchItems"
+            :selected-options="selectedItems"
             :placeholder="!form.laboratory_category_id ? 'Pilih kategori lab terlebih dahulu' : '-- Pilih item lab --'"
-            :disabled="isSubmitting || isLoadingItems || !form.laboratory_category_id"
+            :disabled="isSubmitting || !form.laboratory_category_id"
             :is-invalid="Boolean(fieldError('laboratory_item_ids'))"
             @update:model-value="handleItemsChange"
           />
-          <div v-if="isLoadingItems" class="helper-text helper-loading">
-            Memuat daftar item lab...
-          </div>
-          <div v-else-if="!form.laboratory_category_id" class="helper-text">
+          <div v-if="!form.laboratory_category_id" class="helper-text">
             Pilih kategori lab untuk mengaktifkan pilihan item.
           </div>
           <div v-if="fieldError('laboratory_item_ids')" class="invalid-feedback">

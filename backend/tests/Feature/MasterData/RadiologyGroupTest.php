@@ -551,7 +551,7 @@ it('menjaga query daftar konstan dan menolak arsip jika masih dipakai transaksi 
             expect((int) DB::table('trx_billing_detail')->where('id', $historicalBillingId)->value('harga_jaspel'))
                 ->toBe($expectedJaspel);
 
-            // Tagihan RAD baru yang merujuk detail transaksi / grup terarsip mendapat harga_jaspel 0
+            // Trigger asli tetap membaca tarif dari detail transaksi dan grup yang diarsipkan.
             $newBillingId = DB::table('trx_billing_detail')->insertGetId([
                 'id_billing' => 999990,
                 'jenis' => 'RAD',
@@ -571,9 +571,9 @@ it('menjaga query daftar konstan dan menolak arsip jika masih dipakai transaksi 
             ]);
 
             expect((int) DB::table('trx_billing_detail')->where('id', $newBillingId)->value('harga_jaspel'))
-                ->toBe(0);
+                ->toBe($expectedJaspel);
 
-            // Jika detail baru tetap dibuat menunjuk ref_grup_rad terarsip, trigger juga menghasilkan 0
+            // Detail baru yang masih merujuk grup tersebut mengikuti aturan yang sama.
             $orphanDetailId = DB::table('trx_rad_detail')->insertGetId([
                 'id_grup_rad' => $group->id,
                 'created_at' => $now,
@@ -599,7 +599,7 @@ it('menjaga query daftar konstan dan menolak arsip jika masih dipakai transaksi 
             ]);
 
             expect((int) DB::table('trx_billing_detail')->where('id', $orphanBillingId)->value('harga_jaspel'))
-                ->toBe(0);
+                ->toBe($expectedJaspel);
         }
     } finally {
         if (isset($createdBilling) && $createdBilling) {

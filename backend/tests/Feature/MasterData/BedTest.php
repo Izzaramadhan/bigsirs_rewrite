@@ -171,12 +171,12 @@ it('mengatur izin CRUD Bed, lookup Kamar, dan lookup Bed berdasarkan izin menu',
 describe('Master Data Bed', function () {
     beforeEach(fn () => Auth::signIn($this->staff, menus: [Bed::MENU_LINK]));
 
-    it('menambah, membaca, memperbarui penuh/parsial, memfilter, mengurutkan, dan mengganti status bed', function () {
-        [$teratai, $terataiL1, $wardTeratai, $vip, $roomTeratai] = Editor::actAs(
+    it('membuat bed dengan nama yang sama di kamar berbeda dan mencatat audit', function () {
+        [, , , , $roomTeratai] = Editor::actAs(
             $this->staff->id,
             fn (): array => createBedHierarchy('Gedung Teratai', 'Lantai 1', 'Bangsal Melati', 'Kamar 01', 'VIP', 'KMR-01'),
         );
-        [$mawar, $mawarL2, $wardMawar, $kelas1, $roomMawar] = Editor::actAs(
+        [, , , , $roomMawar] = Editor::actAs(
             $this->staff->id,
             fn (): array => createBedHierarchy('Gedung Mawar', 'Lantai 2', 'Bangsal Anggrek', 'Kamar 02', 'Kelas 1', 'KMR-02'),
         );
@@ -208,7 +208,7 @@ describe('Master Data Bed', function () {
             ->and((int) $rawFirst->id_user)->toBe($this->staff->id)
             ->and($rawFirst->deleted_at)->toBe(DeletedMarker::ZERO);
 
-        $createSecond = $this->postJson(route('v1.master-data.beds.store'), [
+        $this->postJson(route('v1.master-data.beds.store'), [
             'room_id' => $roomMawar->id,
             'name' => 'Bed 01',
             'is_active' => false,
@@ -217,8 +217,43 @@ describe('Master Data Bed', function () {
             ->assertJsonPath('data.room.room_class.name', 'Kelas 1')
             ->assertJsonPath('data.description', null)
             ->assertJsonPath('data.is_active', false);
+    });
 
-        $secondId = (int) $createSecond->json('data.id');
+    it('menampilkan detail dan hierarki kamar dari bed', function () {
+        [, , , , $roomTeratai] = Editor::actAs(
+            $this->staff->id,
+            fn (): array => createBedHierarchy('Gedung Teratai', 'Lantai 1', 'Bangsal Melati', 'Kamar 01', 'VIP', 'KMR-01'),
+        );
+        $firstId = Editor::actAs($this->staff->id, fn (): int => createBedRecord($roomTeratai->id, [
+            'nama' => 'Bed 01',
+            'deskripsi' => 'Bed VIP 100% dekat jendela',
+        ])->id);
+
+        // Show
+        $this->getJson(route('v1.master-data.beds.show', $firstId))
+            ->assertOk()
+            ->assertJsonPath('data.name', 'Bed 01')
+            ->assertJsonPath('data.room.ward.floor.building.name', 'Gedung Teratai')
+            ->assertJsonPath('data.room.room_class.name', 'VIP');
+    });
+
+    it('mencari wildcard literal dan atribut kamar', function () {
+        [, , , , $roomTeratai] = Editor::actAs(
+            $this->staff->id,
+            fn (): array => createBedHierarchy('Gedung Teratai', 'Lantai 1', 'Bangsal Melati', 'Kamar 01', 'VIP', 'KMR-01'),
+        );
+        [, , , , $roomMawar] = Editor::actAs(
+            $this->staff->id,
+            fn (): array => createBedHierarchy('Gedung Mawar', 'Lantai 2', 'Bangsal Anggrek', 'Kamar 02', 'Kelas 1', 'KMR-02'),
+        );
+        $firstId = Editor::actAs($this->staff->id, fn (): int => createBedRecord($roomTeratai->id, [
+            'nama' => 'Bed 01',
+            'deskripsi' => 'Bed VIP 100% dekat jendela',
+        ])->id);
+        $secondId = Editor::actAs($this->staff->id, fn (): int => createBedRecord($roomMawar->id, [
+            'nama' => 'Bed 02',
+            'status' => ActiveFlag::Inactive,
+        ])->id);
 
         // Pencarian escape '%', dan pencarian relasional nama kamar/kode/bangsal/kelas/gedung
         $this->getJson(route('v1.master-data.beds.index', [
@@ -237,6 +272,17 @@ describe('Master Data Bed', function () {
             ->assertOk()
             ->assertJsonPath('meta.total', 1)
             ->assertJsonPath('data.0.id', $secondId);
+    });
+
+    it('memfilter bed berdasarkan hierarki, ketersediaan dan status', function () {
+        [$mawar, $mawarL2, $wardMawar, $kelas1, $roomMawar] = Editor::actAs(
+            $this->staff->id,
+            fn (): array => createBedHierarchy('Gedung Mawar', 'Lantai 2', 'Bangsal Anggrek', 'Kamar 02', 'Kelas 1', 'KMR-02'),
+        );
+        $secondId = Editor::actAs($this->staff->id, fn (): int => createBedRecord($roomMawar->id, [
+            'nama' => 'Bed 02',
+            'status' => ActiveFlag::Inactive,
+        ])->id);
 
         // Filter berjenjang building_id, floor_id, ward_id, room_id, room_class_id + availability + sort legacy
         DB::table('ref_bed')->where('id', $secondId)->update(['tersedia' => 'terpakai']);
@@ -254,13 +300,35 @@ describe('Master Data Bed', function () {
         ]))->assertOk()
             ->assertJsonPath('meta.total', 1)
             ->assertJsonPath('data.0.id', $secondId);
+    });
 
-        // Show
-        $this->getJson(route('v1.master-data.beds.show', $firstId))
+    it('mengurutkan bed menurun berdasarkan nama', function () {
+        [, , , , $roomTeratai] = Editor::actAs(
+            $this->staff->id,
+            fn (): array => createBedHierarchy('Gedung Teratai', 'Lantai 1', 'Bangsal Melati', 'Kamar 01', 'VIP', 'KMR-01'),
+        );
+        $firstId = Editor::actAs($this->staff->id, fn (): int => createBedRecord($roomTeratai->id, [
+            'nama' => 'Bed 01',
+            'deskripsi' => 'Bed VIP 100% dekat jendela',
+        ])->id);
+
+        $secondId = Editor::actAs($this->staff->id, fn (): int => createBedRecord($roomTeratai->id, ['nama' => 'Bed 02'])->id);
+
+        $this->getJson(route('v1.master-data.beds.index', ['sort_by' => 'name', 'sort_desc' => '1']))
             ->assertOk()
-            ->assertJsonPath('data.name', 'Bed 01')
-            ->assertJsonPath('data.room.ward.floor.building.name', 'Gedung Teratai')
-            ->assertJsonPath('data.room.room_class.name', 'VIP');
+            ->assertJsonPath('data.0.id', $secondId)
+            ->assertJsonPath('data.1.id', $firstId);
+    });
+
+    it('menjaga deskripsi dan ketersediaan operasional saat PATCH', function () {
+        [, , , , $roomTeratai] = Editor::actAs(
+            $this->staff->id,
+            fn (): array => createBedHierarchy('Gedung Teratai', 'Lantai 1', 'Bangsal Melati', 'Kamar 01', 'VIP', 'KMR-01'),
+        );
+        $firstId = Editor::actAs($this->staff->id, fn (): int => createBedRecord($roomTeratai->id, [
+            'nama' => 'Bed 01',
+            'deskripsi' => 'Bed VIP 100% dekat jendela',
+        ])->id);
 
         // PATCH parsial menjaga deskripsi & kolom operasional tersedia ('terpakai') tetap utuh
         DB::table('ref_bed')->where('id', $firstId)->update(['tersedia' => 'terpakai']);
@@ -271,6 +339,19 @@ describe('Master Data Bed', function () {
             ->assertJsonPath('data.name', 'Bed 01 VIP Revisi')
             ->assertJsonPath('data.description', 'Bed VIP 100% dekat jendela')
             ->assertJsonPath('data.availability', 'terpakai');
+    });
+
+    it('mengosongkan deskripsi tanpa mengubah ketersediaan saat PUT', function () {
+        [, , , , $roomTeratai] = Editor::actAs(
+            $this->staff->id,
+            fn (): array => createBedHierarchy('Gedung Teratai', 'Lantai 1', 'Bangsal Melati', 'Kamar 01', 'VIP', 'KMR-01'),
+        );
+        $firstId = Editor::actAs($this->staff->id, fn (): int => createBedRecord($roomTeratai->id, [
+            'nama' => 'Bed 01',
+            'deskripsi' => 'Bed VIP 100% dekat jendela',
+        ])->id);
+
+        DB::table('ref_bed')->where('id', $firstId)->update(['tersedia' => 'terpakai']);
 
         // PUT mengosongkan deskripsi tanpa menimpa tersedia
         $this->putJson(route('v1.master-data.beds.update', $firstId), [
@@ -280,11 +361,33 @@ describe('Master Data Bed', function () {
         ])->assertOk()
             ->assertJsonPath('data.description', null)
             ->assertJsonPath('data.availability', 'terpakai');
+    });
+
+    it('mengubah status bed', function () {
+        [, , , , $roomTeratai] = Editor::actAs(
+            $this->staff->id,
+            fn (): array => createBedHierarchy('Gedung Teratai', 'Lantai 1', 'Bangsal Melati', 'Kamar 01', 'VIP', 'KMR-01'),
+        );
+        $firstId = Editor::actAs($this->staff->id, fn (): int => createBedRecord($roomTeratai->id, [
+            'nama' => 'Bed 01',
+            'deskripsi' => 'Bed VIP 100% dekat jendela',
+        ])->id);
 
         // Toggle status
         $this->patchJson(route('v1.master-data.beds.status', $firstId), ['is_active' => false])
             ->assertOk()
             ->assertJsonPath('data.is_active', false);
+    });
+
+    it('mengizinkan edit atribut ketika kamar lama nonaktif', function () {
+        [, , , , $roomTeratai] = Editor::actAs(
+            $this->staff->id,
+            fn (): array => createBedHierarchy('Gedung Teratai', 'Lantai 1', 'Bangsal Melati', 'Kamar 01', 'VIP', 'KMR-01'),
+        );
+        $firstId = Editor::actAs($this->staff->id, fn (): int => createBedRecord($roomTeratai->id, [
+            'nama' => 'Bed 01',
+            'deskripsi' => 'Bed VIP 100% dekat jendela',
+        ])->id);
 
         // Tetap bisa edit nama walau kamar sebelumnya nonaktif (selama room_id tidak diganti)
         $roomTeratai->update(['status' => ActiveFlag::Inactive]);

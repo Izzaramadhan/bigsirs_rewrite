@@ -2,9 +2,9 @@
 
 namespace App\Http\Requests\MasterData\Village;
 
-use Illuminate\Foundation\Http\FormRequest;
+use App\Http\Requests\LookupRequest;
 
-final class ListDistrictOptionsRequest extends FormRequest
+final class ListDistrictOptionsRequest extends LookupRequest
 {
     /** @return array<string, array<int, string>> */
     public function rules(): array
@@ -13,5 +13,15 @@ final class ListDistrictOptionsRequest extends FormRequest
             'regency_id' => ['sometimes', 'nullable', 'string', 'max:4'],
             'page' => ['sometimes', 'integer', 'min:1'],
         ];
+    }
+
+    protected function sorts(): array
+    {
+        return ['name' => 'nama'];
+    }
+
+    protected function filters(): array
+    {
+        return ['regency_id' => 'id_kabupaten'];
     }
 }

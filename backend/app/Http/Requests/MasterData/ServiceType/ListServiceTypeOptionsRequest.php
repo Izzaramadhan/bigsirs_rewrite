@@ -2,9 +2,9 @@
 
 namespace App\Http\Requests\MasterData\ServiceType;
 
-use Illuminate\Foundation\Http\FormRequest;
+use App\Http\Requests\LookupRequest;
 
-final class ListServiceTypeOptionsRequest extends FormRequest
+final class ListServiceTypeOptionsRequest extends LookupRequest
 {
     /** @return array<string, array<int, string>> */
     public function rules(): array
@@ -12,5 +12,15 @@ final class ListServiceTypeOptionsRequest extends FormRequest
         return [
             'search' => ['sometimes', 'nullable', 'string', 'max:45'],
         ];
+    }
+
+    protected function sorts(): array
+    {
+        return ['name' => 'nama'];
+    }
+
+    protected function searchColumns(): array
+    {
+        return ['nama', 'tipe'];
     }
 }

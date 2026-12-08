@@ -3607,25 +3607,16 @@ CREATE TABLE `trx_billing_detail` (
 /*!50003 SET sql_mode              = 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION' */ ;
 DELIMITER ;;
 /*!50003 CREATE*/ /*!50003 TRIGGER `INSERTJASPELTDK` BEFORE INSERT ON `trx_billing_detail` FOR EACH ROW BEGIN 
+ BEGIN
      IF NEW.jenis = 'TDK' THEN
        SET NEW.harga_jaspel = 
        (
 	SELECT map_tarif_tindakan_komponen.harga 
 	FROM map_tarif_tindakan_komponen
-	JOIN ref_tarif_tindakan ON ref_tarif_tindakan.id = map_tarif_tindakan_komponen.id_tarif_tindakan
-	JOIN map_jenis_tarif_komponen ON map_tarif_tindakan_komponen.id_map_jenis_tarif_komponen = map_jenis_tarif_komponen.id
+	JOIN map_jenis_tarif_komponen ON map_tarif_tindakan_komponen.id_map_jenis_tarif_komponen =  map_jenis_tarif_komponen.id
 	JOIN ref_komponen ON map_jenis_tarif_komponen.id_komponen = ref_komponen.id
 	WHERE map_tarif_tindakan_komponen.`id_tarif_tindakan` = NEW.ref_id
-	AND ref_tarif_tindakan.deleted_at = '0000-00-00 00:00:00'
-	AND (ref_tarif_tindakan.id_jenis_tarif IS NULL OR map_jenis_tarif_komponen.id_jenis_tarif = ref_tarif_tindakan.id_jenis_tarif)
-	AND map_tarif_tindakan_komponen.deleted_at IS NULL
-	AND map_tarif_tindakan_komponen.status = '1'
-	AND map_jenis_tarif_komponen.deleted_at IS NULL
-	AND map_jenis_tarif_komponen.status = '1'
-	AND ref_komponen.deleted_at IS NULL
-	AND ref_komponen.kode = 'jaspel'
-	ORDER BY map_tarif_tindakan_komponen.id DESC
-	LIMIT 1
+	AND ref_komponen.kode = "jaspel" LIMIT 1
 	);
      ELSE 
 	IF NEW.jenis = 'LAB' THEN
@@ -3664,6 +3655,8 @@ SET NEW.harga_jaspel=0;
 	   END IF;
 	END IF;	
      END IF;
+END;
+
 END */;;
 DELIMITER ;
 /*!50003 SET sql_mode              = @saved_sql_mode */ ;

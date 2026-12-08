@@ -2,12 +2,13 @@
 
 namespace App\Http\Requests\MasterData\LaboratoryCategory;
 
-use App\Http\Requests\ListRequest;
+use App\Http\Requests\LookupRequest;
 use App\Models\MasterData\LaboratoryCategory;
-use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Validation\Rule;
 
-final class ListLaboratoryCategoryOptionsRequest extends FormRequest
+final class ListLaboratoryCategoryOptionsRequest extends LookupRequest
 {
     protected function prepareForValidation(): void
     {
@@ -28,18 +29,34 @@ final class ListLaboratoryCategoryOptionsRequest extends FormRequest
             'type' => ['sometimes', 'nullable', 'string', Rule::in(LaboratoryCategory::TYPES)],
             'ids' => ['sometimes', 'nullable', 'string', 'max:255', 'regex:/^\d+(,\d+)*$/'],
             'page' => ['sometimes', 'integer', 'min:1'],
-            'per_page' => ['sometimes', 'integer', 'min:1', 'max:'.ListRequest::MAX_PER_PAGE],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:'.self::MAX_PER_PAGE],
         ];
     }
 
-    /** @return array<int, int> */
-    public function selectedIds(): array
+    protected function sorts(): array
     {
-        $raw = trim((string) $this->validated('ids'));
-        if ($raw === '') {
-            return [];
-        }
+        return ['name' => 'nama'];
+    }
 
-        return array_values(array_unique(array_map('intval', explode(',', $raw))));
+    protected function searchColumns(): array
+    {
+        return ['nama', 'tipe', 'loinc_code', 'snomed_code'];
+    }
+
+    /** @param Builder<covariant Model> $query */
+    protected function applyFilters(Builder $query): void
+    {
+        $this->filterStatus($query, static function (Builder $status, bool $active): void {
+            if ($active) {
+                $status->where('status', '1');
+            } else {
+                $status->where('status', '!=', '1')->orWhereNull('status');
+            }
+        });
+
+        $type = $this->validated('type');
+        if (is_string($type) && $type !== '') {
+            $query->where('tipe', $type);
+        }
     }
 }

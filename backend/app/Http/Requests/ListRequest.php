@@ -66,6 +66,12 @@ abstract class ListRequest extends FormRequest
         return [];
     }
 
+    /** @return array<string, list<string>> Relasi dan kolom yang ikut dicari. */
+    protected function searchRelations(): array
+    {
+        return [];
+    }
+
     /**
      * Filter yang didukung. Nilai string berarti filter persis (WHERE kolom = nilai);
      * Closure untuk filter lain, mis. rentang tanggal atau relasi.
@@ -106,7 +112,7 @@ abstract class ListRequest extends FormRequest
             'direction' => ['sometimes', 'string', Rule::in(['asc', 'desc'])],
         ];
 
-        if ($this->searchColumns() !== []) {
+        if ($this->searchColumns() !== [] || $this->searchRelations() !== []) {
             $rules['search'] = ['sometimes', 'nullable', 'string', 'max:100'];
         }
 
@@ -161,26 +167,38 @@ abstract class ListRequest extends FormRequest
     {
         $term = trim((string) $this->validated('search'));
 
-        if ($term === '' || $this->searchColumns() === []) {
+        if ($term === '' || ($this->searchColumns() === [] && $this->searchRelations() === [])) {
             return;
         }
 
         // % dan _ dari user dicari apa adanya, bukan jadi wildcard.
         $escape = self::LIKE_ESCAPE;
         $pattern = '%'.str_replace([$escape, '%', '_'], [$escape.$escape, $escape.'%', $escape.'_'], $term).'%';
-        $grammar = $query->getQuery()->getGrammar();
-
-        $query->where(function (Builder $where) use ($query, $grammar, $pattern, $escape): void {
-            foreach ($this->searchColumns() as $column) {
-                $where->orWhereRaw($grammar->wrap($query->qualifyColumn($column))." LIKE ? ESCAPE '{$escape}'", [$pattern]);
+        $query->where(function (Builder $where) use ($pattern): void {
+            $this->matchSearchColumns($where, $this->searchColumns(), $pattern);
+            foreach ($this->searchRelations() as $relation => $columns) {
+                $where->orWhereHas($relation, fn (Builder $related) => $this->matchSearchColumns($related, $columns, $pattern));
             }
         });
     }
 
     /**
      * @param  Builder<covariant Model>  $query
+     * @param  array<int, string>  $columns
      */
-    private function applyFilters(Builder $query): void
+    private function matchSearchColumns(Builder $query, array $columns, string $pattern): void
+    {
+        $grammar = $query->getQuery()->getGrammar();
+        foreach (array_values($columns) as $index => $column) {
+            $wrapped = $grammar->wrap($query->qualifyColumn($column));
+            $query->whereRaw($wrapped." LIKE ? ESCAPE '".self::LIKE_ESCAPE."'", [$pattern], $index === 0 ? 'and' : 'or');
+        }
+    }
+
+    /**
+     * @param  Builder<covariant Model>  $query
+     */
+    protected function applyFilters(Builder $query): void
     {
         foreach ($this->filters() as $filter => $target) {
             $value = $this->validated($filter);

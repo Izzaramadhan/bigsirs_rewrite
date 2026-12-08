@@ -50,6 +50,7 @@ describe('ProcedureFormModal.vue', () => {
           name: 'Konsultasi',
           procedure_category_id: 1,
           icd9_cm_id: 2,
+          icd9_cm: { id: 2, code: '89.52', name: 'Electrocardiogram', is_active: false },
           is_visible: true,
           polyclinics: [{ id: 5, name: 'Poliklinik Umum' }],
           report_groups: [{ id: 3, name: 'Rawat Jalan' }],
@@ -78,7 +79,13 @@ describe('ProcedureFormModal.vue', () => {
     expect(lookupService.getProcedureCategories).toHaveBeenCalledWith({ is_active: true, ids: '1' });
     expect(lookupService.getPolyclinics).toHaveBeenCalledWith({ is_active: true, ids: '5' });
     expect(lookupService.getTariffTypes).toHaveBeenCalledWith({ is_active: true, ids: '10' });
-    expect(lookupService.getIcd9Cms).toHaveBeenCalledWith({ is_active: true, ids: '2' });
+    expect(lookupService.getIcd9Cms).not.toHaveBeenCalled();
+    const icd9 = wrapper.find('#procedure-icd9').element.parentElement;
+    expect(icd9.textContent).toContain('Electrocardiogram');
+    icd9.querySelector('.selected-box').click();
+    await flushPromises();
+    expect(lookupService.getIcd9Cms).toHaveBeenCalledWith({ search: '' });
+    expect(wrapper.findAll('.option-item').some(option => option.text().includes('89.52'))).toBe(true);
     expect(lookupService.getReportGroups).toHaveBeenCalledWith({ is_active: true, ids: '3' });
 
     await wrapper.find('form').trigger('submit.prevent');

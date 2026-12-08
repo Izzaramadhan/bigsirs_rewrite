@@ -1,6 +1,9 @@
-import { describe, it, expect } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
 import LaboratoryGroupFormModal from '../LaboratoryGroupFormModal.vue';
+import lookupService from '@/services/lookup.service';
+
+vi.mock('@/services/lookup.service', () => ({ default: { getLaboratoryItems: vi.fn() } }));
 
 describe('LaboratoryGroupFormModal.vue', () => {
   const categories = [
@@ -18,12 +21,14 @@ describe('LaboratoryGroupFormModal.vue', () => {
     isOpen: true,
     group: null,
     categories,
-    availableItems,
     isLoadingCategories: false,
-    isLoadingItems: false,
     isSubmitting: false,
     errors: {}
   };
+
+  beforeEach(() => {
+    lookupService.getLaboratoryItems.mockReset().mockResolvedValue(availableItems);
+  });
 
   const mountModal = (propsData = {}) => {
     return mount(LaboratoryGroupFormModal, {
@@ -87,7 +92,12 @@ describe('LaboratoryGroupFormModal.vue', () => {
 
   const selectItemsByName = async (wrapper, names) => {
     for (const targetName of names) {
-      await wrapper.find('#laboratory_item_id').trigger('click');
+      if (!wrapper.find('.searchable-multi-select .options-list').exists()) {
+        await wrapper.find('#laboratory_item_id').trigger('click');
+        await flushPromises();
+        expect(lookupService.getLaboratoryItems).toHaveBeenCalledWith({ search: '' });
+        expect(wrapper.find('#laboratory_item_id').attributes('aria-expanded')).toBe('true');
+      }
       const match = wrapper.findAll('.option-item').find((opt) => opt.text().includes(targetName));
       expect(match, `Opsi '${targetName}' tidak ditemukan`).toBeTruthy();
       await match.trigger('click');

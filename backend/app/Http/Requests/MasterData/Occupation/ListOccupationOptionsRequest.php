@@ -2,9 +2,9 @@
 
 namespace App\Http\Requests\MasterData\Occupation;
 
-use Illuminate\Foundation\Http\FormRequest;
+use App\Http\Requests\LookupRequest;
 
-final class ListOccupationOptionsRequest extends FormRequest
+final class ListOccupationOptionsRequest extends LookupRequest
 {
     /** @return array<string, array<int, string>> */
     public function rules(): array
@@ -12,5 +12,15 @@ final class ListOccupationOptionsRequest extends FormRequest
         return [
             'search' => ['sometimes', 'nullable', 'string', 'max:50'],
         ];
+    }
+
+    protected function sorts(): array
+    {
+        return ['name' => 'pekerjaan'];
+    }
+
+    protected function searchColumns(): array
+    {
+        return ['pekerjaan'];
     }
 }

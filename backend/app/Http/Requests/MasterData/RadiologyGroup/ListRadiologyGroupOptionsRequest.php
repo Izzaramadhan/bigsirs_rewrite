@@ -2,10 +2,11 @@
 
 namespace App\Http\Requests\MasterData\RadiologyGroup;
 
-use App\Http\Requests\ListRequest;
-use Illuminate\Foundation\Http\FormRequest;
+use App\Http\Requests\LookupRequest;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 
-final class ListRadiologyGroupOptionsRequest extends FormRequest
+final class ListRadiologyGroupOptionsRequest extends LookupRequest
 {
     protected function prepareForValidation(): void
     {
@@ -28,18 +29,42 @@ final class ListRadiologyGroupOptionsRequest extends FormRequest
             'is_active' => ['sometimes', 'nullable', 'boolean'],
             'ids' => ['sometimes', 'nullable', 'string', 'max:255', 'regex:/^\d+(,\d+)*$/'],
             'page' => ['sometimes', 'integer', 'min:1'],
-            'per_page' => ['sometimes', 'integer', 'min:1', 'max:'.ListRequest::MAX_PER_PAGE],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:'.self::MAX_PER_PAGE],
         ];
     }
 
-    /** @return array<int, int> */
-    public function selectedIds(): array
+    protected function sorts(): array
     {
-        $raw = trim((string) $this->validated('ids'));
-        if ($raw === '') {
-            return [];
+        return ['name' => 'nama'];
+    }
+
+    protected function searchColumns(): array
+    {
+        return ['nama'];
+    }
+
+    /** @param Builder<covariant Model> $query */
+    protected function applyFilters(Builder $query): void
+    {
+        $selectedIds = $this->selectedIds();
+
+        foreach ([
+            'category_id' => 'id_kategori_rad',
+            'type_id' => 'id_tipe_rad',
+            'activity_type_id' => 'id_ref_jenis_kegiatan',
+        ] as $param => $column) {
+            if ($this->filled($param)) {
+                $filterId = $this->integer($param);
+                $query->where(function (Builder $where) use ($column, $filterId, $selectedIds): void {
+                    $where->where($column, $filterId);
+
+                    if ($selectedIds !== []) {
+                        $where->orWhereIn('id', $selectedIds);
+                    }
+                });
+            }
         }
 
-        return array_values(array_unique(array_map('intval', explode(',', $raw))));
+        $this->filterStatus($query, static fn (Builder $status, bool $active) => $status->where('status', $active ? 1 : 0));
     }
 }

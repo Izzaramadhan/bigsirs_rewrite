@@ -53,6 +53,10 @@ jalankan seeder pengembangan:
 docker compose exec backend php artisan db:seed
 ```
 
+Untuk menjalankannya saat backend Docker mulai, set `BIGSIRS_SEED_DEMO=1` di
+`.env` root repo pada lingkungan lokal. Seeder demo tersedia per modul dan
+dijalankan lewat `DevelopmentSeeder` agar izin dan audit pengguna tetap konsisten.
+
 Akun demo memakai username `admin` dan password `admin123`. Seeder juga dapat
 menambahkan izin Poliklinik ke grup `Pengembangan Lokal` milik akun demo yang sudah ada.
 Jika tabel `ref_poliklinik` kosong, seeder juga menambahkan empat poliklinik demo.
@@ -123,6 +127,11 @@ Kalau tabelnya tidak ada di file itu, berarti sudah dipindah ke migration: cari
 dipindah tercatat di baris-baris awal `mysql-schema.sql`.
 
 ## Bekal dari pondasi backend
+
+Master Data Bed di Rewrite mencakup Gedung, Lantai, Bangsal, Kamar, Kelas, dan Bed.
+Untuk pengembangan bagian ini, rujuk implementasi Rewrite beserta `BedTest.php`.
+Contoh Master Kamar dari MR !5 di repo pondasi memiliki model dan migration yang
+bertumpang tindih dengan implementasi tersebut.
 
 Pakai yang sudah ada, jangan menulis ulang.
 

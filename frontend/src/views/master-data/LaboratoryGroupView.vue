@@ -30,9 +30,7 @@ const {
 } = useLaboratoryGroups();
 
 const categories = ref([]);
-const availableItems = ref([]);
 const isLoadingCategories = ref(false);
-const isLoadingItems = ref(false);
 
 const formModalOpen = ref(false);
 const deleteDialogOpen = ref(false);
@@ -63,24 +61,13 @@ const closeToast = () => {
 
 const loadLookupData = async () => {
   isLoadingCategories.value = true;
-  isLoadingItems.value = true;
   try {
-    const fetchCats = typeof lookupService.getLaboratoryCategories === 'function'
-      ? lookupService.getLaboratoryCategories()
-      : Promise.resolve([]);
-
-    const fetchItems = typeof lookupService.getLaboratoryItems === 'function'
-      ? lookupService.getLaboratoryItems()
-      : Promise.resolve([]);
-
-    const [catRes, itemsRes] = await Promise.all([fetchCats, fetchItems]);
-    categories.value = catRes?.data || catRes || [];
-    availableItems.value = itemsRes?.data || itemsRes || [];
+    const result = await lookupService.getLaboratoryCategories();
+    categories.value = result?.data || result || [];
   } catch (err) {
-    console.error('Gagal memuat data lookup kategori/item lab:', err);
+    console.error('Gagal memuat data kategori lab:', err);
   } finally {
     isLoadingCategories.value = false;
-    isLoadingItems.value = false;
   }
 };
 
@@ -121,35 +108,6 @@ const openEditModal = async (item) => {
         }
       } catch (err) {
         console.error('Gagal memuat kategori lab terpilih:', err);
-      }
-    }
-
-    const itemIds = new Set();
-    if (Array.isArray(detail.laboratory_item_ids)) {
-      detail.laboratory_item_ids.forEach((id) => {
-        if (id) itemIds.add(Number(id));
-      });
-    }
-    if (Array.isArray(detail.items)) {
-      detail.items.forEach((entry) => {
-        if (entry?.id) itemIds.add(Number(entry.id));
-      });
-    }
-    if (detail.laboratory_item_id) {
-      itemIds.add(Number(detail.laboratory_item_id));
-    }
-    const missingItemIds = Array.from(itemIds).filter(
-      (id) => !availableItems.value.some((entry) => Number(entry.id) === id)
-    );
-    if (missingItemIds.length > 0 && typeof lookupService.getLaboratoryItems === 'function') {
-      try {
-        const mergedItems = await lookupService.getLaboratoryItems({ ids: missingItemIds.join(',') });
-        if (requestId !== latestEditRequest) return;
-        if (Array.isArray(mergedItems) && mergedItems.length > 0) {
-          availableItems.value = mergedItems;
-        }
-      } catch (err) {
-        console.error('Gagal memuat item lab terpilih:', err);
       }
     }
 
@@ -383,9 +341,7 @@ onMounted(() => {
       :is-loading-detail="isLoadingDetail"
       :detail-error="detailError"
       :categories="categories"
-      :available-items="availableItems"
       :is-loading-categories="isLoadingCategories"
-      :is-loading-items="isLoadingItems"
       :is-submitting="submitting"
       :errors="formErrors"
       @close="closeFormModal"

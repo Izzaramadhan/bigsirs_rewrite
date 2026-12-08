@@ -19,4 +19,8 @@ fi
 # Database kosong: memuat skema SIMRS dari dump, lalu menjalankan semua migration.
 php artisan migrate --force --no-interaction
 
+if [ "${BIGSIRS_SEED_DEMO:-0}" = "1" ]; then
+    php artisan db:seed --class=DevelopmentSeeder --no-interaction
+fi
+
 exec "$@"

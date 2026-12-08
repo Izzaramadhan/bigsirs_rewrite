@@ -329,6 +329,20 @@ it('memvalidasi panjang kolom nama varchar(50), nilai numerik, URL, status entit
     ])->assertCreated();
 });
 
+it('mempertahankan tipe FLOAT pada kolom tarif grup lab di MySQL', function () {
+    $columnTypes = DB::table('information_schema.COLUMNS')
+        ->where('TABLE_SCHEMA', DB::connection()->getDatabaseName())
+        ->where('TABLE_NAME', 'ref_grup_lab')
+        ->whereIn('COLUMN_NAME', ['harga', 'diskon', 'harga_jaspel'])
+        ->pluck('DATA_TYPE', 'COLUMN_NAME');
+
+    expect($columnTypes->sortKeys()->all())->toBe([
+        'diskon' => 'float',
+        'harga' => 'float',
+        'harga_jaspel' => 'float',
+    ]);
+})->skip(fn (): bool => DB::getDriverName() !== 'mysql', 'Tipe kolom diperiksa pada MySQL.');
+
 it('menjaga query daftar konstan, menolak arsip jika masih dipakai transaksi, serta memicu harga_jaspel LAB di MySQL', function () {
     Auth::signIn($this->staff, menus: [LaboratoryGroup::MENU_LINK]);
 
@@ -426,20 +440,6 @@ it('menjaga query daftar konstan, menolak arsip jika masih dipakai transaksi, se
     ]);
 
     try {
-        if (DB::connection()->getDriverName() === 'mysql') {
-            $columnTypes = DB::table('information_schema.COLUMNS')
-                ->where('TABLE_SCHEMA', DB::connection()->getDatabaseName())
-                ->where('TABLE_NAME', 'ref_grup_lab')
-                ->whereIn('COLUMN_NAME', ['harga', 'diskon', 'harga_jaspel'])
-                ->pluck('DATA_TYPE', 'COLUMN_NAME');
-
-            expect($columnTypes->all())->toBe([
-                'harga' => 'float',
-                'diskon' => 'float',
-                'harga_jaspel' => 'float',
-            ]);
-        }
-
         $this->deleteJson(route('v1.master-data.laboratory-groups.destroy', $group))
             ->assertUnprocessable()
             ->assertJsonPath('message', 'Grup lab masih digunakan oleh transaksi pemeriksaan, pemetaan lab, atau tagihan aktif. Gunakan fitur nonaktifkan status.');
@@ -499,7 +499,7 @@ it('menjaga query daftar konstan, menolak arsip jika masih dipakai transaksi, se
             expect((int) DB::table('trx_billing_detail')->where('id', $historicalBillingId)->value('harga_jaspel'))
                 ->toBe((int) ($group->harga_jaspel ?? 0));
 
-            // Tagihan baru yang merujuk grup yang sudah diarsipkan tidak lagi mewarisi harga_jaspel
+            // Pada trigger asli, arsip grup tidak mengubah tarif yang dibaca saat insert.
             $newBillingId = DB::table('trx_billing_detail')->insertGetId([
                 'id_billing' => 999998,
                 'jenis' => 'LAB',
@@ -519,7 +519,7 @@ it('menjaga query daftar konstan, menolak arsip jika masih dipakai transaksi, se
             ]);
 
             expect((int) DB::table('trx_billing_detail')->where('id', $newBillingId)->value('harga_jaspel'))
-                ->toBe(0);
+                ->toBe((int) ($group->harga_jaspel ?? 0));
         }
     } finally {
         if ($createdBilling) {

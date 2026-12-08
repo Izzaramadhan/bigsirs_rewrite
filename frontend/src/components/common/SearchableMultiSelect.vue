@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { useLookupOptions } from '@/composables/useLookupOptions';
 
 const props = defineProps({
   id: {
@@ -12,7 +13,7 @@ const props = defineProps({
   },
   options: {
     type: Array,
-    required: true
+    default: () => []
   },
   placeholder: {
     type: String,
@@ -25,41 +26,74 @@ const props = defineProps({
   isInvalid: {
     type: Boolean,
     default: false
+  },
+  fetchOptions: {
+    type: Function,
+    default: null
+  },
+  selectedOptions: {
+    type: Array,
+    default: () => []
   }
 });
 
 const emit = defineEmits(['update:modelValue']);
+const { options: remoteOptions, loading, error, search, reset } = useLookupOptions(params => props.fetchOptions(params));
 
 const searchQuery = ref('');
 const isOpen = ref(false);
 const dropdownRef = ref(null);
+let searchTimeout;
 
 watch(
   () => props.disabled,
   (isDisabled) => {
     if (isDisabled) {
-      isOpen.value = false;
+      closeDropdown();
     }
   }
 );
 
 const filteredOptions = computed(() => {
+  if (props.fetchOptions) return remoteOptions.value;
   if (!searchQuery.value) return props.options;
   const q = searchQuery.value.toLowerCase();
   return props.options.filter(opt => (opt.name || '').toLowerCase().includes(q));
 });
 
 const selectedItems = computed(() => {
-  return props.modelValue.map(id => props.options.find(o => o.id === id || String(o.id) === String(id))).filter(Boolean);
+  const options = [...remoteOptions.value, ...props.options, ...props.selectedOptions];
+  return props.modelValue.map(id => options.find(o => String(o.id) === String(id))).filter(Boolean);
 });
 
 const toggleDropdown = () => {
   if (props.disabled) return;
-  isOpen.value = !isOpen.value;
+  if (isOpen.value) {
+    closeDropdown();
+    return;
+  }
+  isOpen.value = true;
+  if (props.fetchOptions) search(searchQuery.value);
 };
 
-const toggleSelect = (id) => {
+const handleSearch = () => {
+  if (!props.fetchOptions) return;
+  clearTimeout(searchTimeout);
+  searchTimeout = setTimeout(() => search(searchQuery.value), 300);
+};
+
+function closeDropdown() {
+  clearTimeout(searchTimeout);
+  isOpen.value = false;
+  if (props.fetchOptions) {
+    searchQuery.value = '';
+    reset();
+  }
+}
+
+const toggleSelect = (option) => {
   if (props.disabled) return;
+  const id = option.id;
   const newValue = [...props.modelValue];
   const index = newValue.findIndex(v => v === id || String(v) === String(id));
   if (index === -1) {
@@ -67,7 +101,7 @@ const toggleSelect = (id) => {
   } else {
     newValue.splice(index, 1);
   }
-  emit('update:modelValue', newValue);
+  emit('update:modelValue', newValue, option);
 };
 
 const removeItem = (id) => {
@@ -78,7 +112,7 @@ const removeItem = (id) => {
 
 const handleClickOutside = (e) => {
   if (dropdownRef.value && !dropdownRef.value.contains(e.target)) {
-    isOpen.value = false;
+    closeDropdown();
   }
 };
 
@@ -87,6 +121,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  clearTimeout(searchTimeout);
   document.removeEventListener('click', handleClickOutside);
 });
 </script>
@@ -101,7 +136,7 @@ onUnmounted(() => {
       :aria-disabled="disabled ? 'true' : 'false'"
       class="selected-tags"
       :class="{ 'is-disabled': disabled, 'is-invalid': isInvalid }"
-      @click="toggleDropdown"
+      @click.stop="toggleDropdown"
       @keydown.enter.prevent="toggleDropdown"
       @keydown.space.prevent="toggleDropdown"
     >
@@ -120,15 +155,19 @@ onUnmounted(() => {
           placeholder="Cari..." 
           class="form-control form-control-sm"
           @click.stop
+          @input="handleSearch"
+          @keydown.escape.stop="closeDropdown"
         />
       </div>
       <div class="options-list">
-        <div v-if="filteredOptions.length === 0" class="no-options">Tidak ada data ditemukan.</div>
+        <div v-if="loading" class="no-options" role="status">Memuat data...</div>
+        <div v-else-if="error" class="no-options" role="alert">{{ error }}</div>
+        <div v-else-if="filteredOptions.length === 0" class="no-options">Tidak ada data ditemukan.</div>
         <div 
           v-for="opt in filteredOptions" 
           :key="opt.id" 
           class="option-item"
-          @click.stop="toggleSelect(opt.id)"
+          @click.stop="toggleSelect(opt)"
         >
           <input type="checkbox" :checked="props.modelValue.some(v => v === opt.id || String(v) === String(opt.id))" readonly />
           <span class="ml-2">{{ opt.name }}</span>

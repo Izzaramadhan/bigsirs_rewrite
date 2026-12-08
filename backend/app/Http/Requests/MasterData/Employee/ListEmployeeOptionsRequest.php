@@ -2,10 +2,12 @@
 
 namespace App\Http\Requests\MasterData\Employee;
 
-use App\Http\Requests\ListRequest;
-use Illuminate\Foundation\Http\FormRequest;
+use App\Enums\ActiveFlag;
+use App\Http\Requests\LookupRequest;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 
-final class ListEmployeeOptionsRequest extends FormRequest
+final class ListEmployeeOptionsRequest extends LookupRequest
 {
     protected function prepareForValidation(): void
     {
@@ -26,18 +28,35 @@ final class ListEmployeeOptionsRequest extends FormRequest
             'is_active' => ['sometimes', 'nullable', 'boolean'],
             'ids' => ['sometimes', 'nullable', 'string', 'max:255', 'regex:/^\d+(,\d+)*$/'],
             'page' => ['sometimes', 'integer', 'min:1'],
-            'per_page' => ['sometimes', 'integer', 'min:1', 'max:'.ListRequest::MAX_PER_PAGE],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:'.self::MAX_PER_PAGE],
         ];
     }
 
-    /** @return array<int, int> */
-    public function selectedIds(): array
+    protected function sorts(): array
     {
-        $raw = trim((string) $this->validated('ids'));
-        if ($raw === '') {
-            return [];
-        }
+        return ['name' => 'master_person_index.nama'];
+    }
 
-        return array_values(array_unique(array_map('intval', explode(',', $raw))));
+    protected function searchColumns(): array
+    {
+        return ['master_person_index.nama', 'ref_pegawai.nip'];
+    }
+
+    protected function searchRelations(): array
+    {
+        return [
+            'position' => ['jabatan'],
+        ];
+    }
+
+    /** @param Builder<covariant Model> $query */
+    protected function applyFilters(Builder $query): void
+    {
+        $this->filterStatus($query, static fn (Builder $status, bool $active) => $status->where('ref_pegawai.status', $active ? ActiveFlag::Active : ActiveFlag::Inactive));
+
+        $positionId = $this->validated('position_id');
+        if ($positionId !== null) {
+            $query->where('ref_pegawai.id_jabatan', $positionId);
+        }
     }
 }

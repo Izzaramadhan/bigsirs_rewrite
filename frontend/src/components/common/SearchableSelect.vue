@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { useLookupOptions } from '@/composables/useLookupOptions';
 
 const props = defineProps({
   modelValue: {
@@ -8,7 +9,7 @@ const props = defineProps({
   },
   options: {
     type: Array,
-    required: true
+    default: () => []
   },
   placeholder: {
     type: String,
@@ -46,6 +47,14 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  fetchOptions: {
+    type: Function,
+    default: null
+  },
+  selectedOption: {
+    type: Object,
+    default: null
+  },
   id: {
     type: String,
     default: ''
@@ -61,6 +70,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['update:modelValue', 'search', 'create']);
+const lookup = useLookupOptions(params => props.fetchOptions(params));
 
 const searchQuery = ref('');
 const isOpen = ref(false);
@@ -69,9 +79,13 @@ const searchInputRef = ref(null);
 
 let debounceTimeout = null;
 
+const options = computed(() => props.fetchOptions ? lookup.options.value : props.options);
+const loading = computed(() => props.fetchOptions ? lookup.loading.value : props.loading);
+const error = computed(() => props.fetchOptions ? lookup.error.value : props.error);
+
 const filteredOptions = computed(() => {
-  if (props.serverSearch) {
-    return props.options;
+  if (props.serverSearch || props.fetchOptions) {
+    return options.value;
   }
   if (!searchQuery.value) return props.options;
   const q = searchQuery.value.toLowerCase();
@@ -87,10 +101,10 @@ const selectedItem = computed(() => {
   if (props.modelValue === '' || props.modelValue === null || props.modelValue === undefined) {
     return null;
   }
-  return props.options.find((o) =>
+  return [props.selectedOption, ...options.value].find((o) => o && (
     String(o.id) === String(props.modelValue) ||
     String(o.value) === String(props.modelValue)
-  );
+  ));
 });
 
 const getDisplayName = (opt) => {
@@ -106,6 +120,7 @@ const toggleDropdown = () => {
   if (props.disabled) return;
   isOpen.value = !isOpen.value;
   if (isOpen.value) {
+    if (props.fetchOptions) lookup.search(searchQuery.value);
     setTimeout(() => {
       if (searchInputRef.value) {
         searchInputRef.value.focus();
@@ -115,8 +130,13 @@ const toggleDropdown = () => {
 };
 
 const selectOption = (opt) => {
+  clearTimeout(debounceTimeout);
   const id = opt.value !== undefined ? opt.value : opt.id;
-  emit('update:modelValue', id);
+  if (props.fetchOptions) {
+    emit('update:modelValue', id, opt);
+  } else {
+    emit('update:modelValue', id);
+  }
   isOpen.value = false;
   searchQuery.value = '';
 };
@@ -133,10 +153,14 @@ const clearSelection = (e) => {
 const handleSearchInput = (e) => {
   const val = e.target.value;
   searchQuery.value = val;
-  if (props.serverSearch) {
+  if (props.serverSearch || props.fetchOptions) {
     if (debounceTimeout) clearTimeout(debounceTimeout);
     debounceTimeout = setTimeout(() => {
-      emit('search', val);
+      if (props.fetchOptions) {
+        lookup.search(val);
+      } else {
+        emit('search', val);
+      }
     }, 300);
   }
 };

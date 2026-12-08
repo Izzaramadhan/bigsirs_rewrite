@@ -52,6 +52,8 @@ services:
       DB_PORT: "3306"
       DB_USERNAME: root
       DB_PASSWORD: secret
+      # Aktifkan dengan BIGSIRS_SEED_DEMO=1 untuk menyiapkan data demo lokal saat mulai.
+      BIGSIRS_SEED_DEMO: "${BIGSIRS_SEED_DEMO:-0}"
       APP_URL: http://localhost:${BACKEND_PORT:-8000}
       CORS_ALLOWED_ORIGINS: http://localhost:${FRONTEND_PORT:-5173},http://127.0.0.1:${FRONTEND_PORT:-5173}
     depends_on:

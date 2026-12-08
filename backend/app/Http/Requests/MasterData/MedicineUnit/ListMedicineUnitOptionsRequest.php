@@ -2,10 +2,11 @@
 
 namespace App\Http\Requests\MasterData\MedicineUnit;
 
-use App\Http\Requests\ListRequest;
-use Illuminate\Foundation\Http\FormRequest;
+use App\Http\Requests\LookupRequest;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 
-final class ListMedicineUnitOptionsRequest extends FormRequest
+final class ListMedicineUnitOptionsRequest extends LookupRequest
 {
     protected function prepareForValidation(): void
     {
@@ -25,18 +26,29 @@ final class ListMedicineUnitOptionsRequest extends FormRequest
             'is_active' => ['sometimes', 'nullable', 'boolean'],
             'ids' => ['sometimes', 'nullable', 'string', 'max:255', 'regex:/^\d+(,\d+)*$/'],
             'page' => ['sometimes', 'integer', 'min:1'],
-            'per_page' => ['sometimes', 'integer', 'min:1', 'max:'.ListRequest::MAX_PER_PAGE],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:'.self::MAX_PER_PAGE],
         ];
     }
 
-    /** @return array<int, int> */
-    public function selectedIds(): array
+    protected function sorts(): array
     {
-        $raw = trim((string) $this->validated('ids'));
-        if ($raw === '') {
-            return [];
-        }
+        return ['name' => 'nama'];
+    }
 
-        return array_values(array_unique(array_map('intval', explode(',', $raw))));
+    protected function searchColumns(): array
+    {
+        return ['nama', 'deskripsi'];
+    }
+
+    /** @param Builder<covariant Model> $query */
+    protected function applyFilters(Builder $query): void
+    {
+        $this->filterStatus($query, static function (Builder $status, bool $active): void {
+            if ($active) {
+                $status->where('status', '1');
+            } else {
+                $status->where('status', '!=', '1')->orWhereNull('status');
+            }
+        });
     }
 }

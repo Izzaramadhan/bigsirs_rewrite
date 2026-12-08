@@ -2,18 +2,6 @@
 import { ref, watch, onMounted, onUnmounted } from 'vue';
 import lookupService from '@/services/lookup.service';
 
-function debounce(func, wait) {
-  let timeout;
-  return function executedFunction(...args) {
-    const later = () => {
-      clearTimeout(timeout);
-      func(...args);
-    };
-    clearTimeout(timeout);
-    timeout = setTimeout(later, wait);
-  };
-}
-
 const props = defineProps({
   modelValue: {
     type: [String, Number],
@@ -58,6 +46,7 @@ const getDisplayName = (opt) => {
 
 
 let latestFetchId = 0;
+let searchTimeout;
 
 const fetchOptions = async (page = 1, append = false) => {
   if (append && loading.value) return;
@@ -68,7 +57,7 @@ const fetchOptions = async (page = 1, append = false) => {
   try {
     const payload = await lookupService.getProceduresPage({
       page,
-      per_page: 15,
+      per_page: 20,
       search: searchQuery.value,
       is_visible: true
     });
@@ -94,12 +83,13 @@ const fetchOptions = async (page = 1, append = false) => {
   }
 };
 
-const debouncedSearch = debounce(() => {
-  fetchOptions(1, false);
-}, 400);
-
 const handleSearchInput = () => {
-  debouncedSearch();
+  clearTimeout(searchTimeout);
+  latestFetchId += 1;
+  options.value = [];
+  loading.value = true;
+  lastPage.value = 1;
+  searchTimeout = setTimeout(() => fetchOptions(), 300);
 };
 
 const onScroll = (e) => {
@@ -115,28 +105,30 @@ const selectOption = (opt) => {
   selectedItem.value = opt;
   emit('update:modelValue', opt.id);
   emit('change', opt);
-  isOpen.value = false;
-  searchQuery.value = '';
+  closeDropdown();
 };
 
+function closeDropdown() {
+  clearTimeout(searchTimeout);
+  latestFetchId += 1;
+  isOpen.value = false;
+  searchQuery.value = '';
+}
+
 const toggleDropdown = () => {
-  isOpen.value = !isOpen.value;
   if (isOpen.value) {
-    if (options.value.length === 0 && !searchQuery.value) {
-      fetchOptions(1, false);
-    }
-    setTimeout(() => {
-      if (searchInputRef.value) searchInputRef.value.focus();
-    }, 100);
-  } else {
-    searchQuery.value = '';
+    closeDropdown();
+    return;
   }
+  isOpen.value = true;
+  options.value = [];
+  fetchOptions();
+  setTimeout(() => searchInputRef.value?.focus(), 100);
 };
 
 const handleClickOutside = (e) => {
   if (dropdownRef.value && !dropdownRef.value.contains(e.target)) {
-    isOpen.value = false;
-    searchQuery.value = '';
+    closeDropdown();
   }
 };
 
@@ -145,6 +137,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  closeDropdown();
   document.removeEventListener('click', handleClickOutside);
 });
 </script>

@@ -63,7 +63,7 @@ class LookupService {
   }
 
   async getLaboratoryItems(params = {}) {
-    return this.fetchAllPages('/lookups/laboratory-items', params)
+    return this.fetchOptions('/lookups/laboratory-items', params)
   }
 
   async getTariffComponentsPage(params = {}) {
@@ -80,11 +80,16 @@ class LookupService {
   }
 
   async getIcd9Cms(params = {}) {
-    return this.fetchAllPages('/lookups/icd9-cms', params)
+    return this.fetchOptions('/lookups/icd9-cms', params)
   }
 
   async getIcd10Codes(params = {}) {
-    return this.fetchAllPages('/lookups/icd10-codes', params)
+    return this.fetchOptions('/lookups/icd10-codes', params)
+  }
+
+  async fetchOptions(path, params) {
+    const response = await axios.get(path, { params: { per_page: 20, ...params } })
+    return extractCollection(response)
   }
 
   async getFollowUpHandlings(params = {}) {

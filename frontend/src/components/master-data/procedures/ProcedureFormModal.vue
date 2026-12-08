@@ -29,7 +29,8 @@ const emit = defineEmits(['close', 'submit']);
 const procedureCategories = ref([]);
 const polyclinics = ref([]);
 const tariffTypes = ref([]);
-const icd9s = ref([]);
+const selectedIcd9 = ref(null);
+const fetchIcd9Options = (params) => lookupService.getIcd9Cms(params);
 const reportGroups = ref([]);
 const loadingLookups = ref(false);
 const lookupError = ref('');
@@ -55,12 +56,14 @@ let lookupRequestId = 0;
 
 watch(() => props.isOpen, async (newVal) => {
   if (!newVal) {
+    lookupRequestId += 1;
     lookupError.value = '';
     loadingLookups.value = false;
     return;
   }
 
   const requestId = ++lookupRequestId;
+  selectedIcd9.value = props.editData?.icd9_cm ?? null;
   formData.value = createDefaultFormData();
   selectedTariffTypeId.value = '';
   loadingLookups.value = true;
@@ -85,11 +88,6 @@ watch(() => props.isOpen, async (newVal) => {
     tariffTypeLookupParams.ids = Array.from(new Set(existingTariffTypeIds)).join(',');
   }
 
-  const icd9LookupParams = { is_active: true };
-  if (props.editData?.icd9_cm_id) {
-    icd9LookupParams.ids = String(props.editData.icd9_cm_id);
-  }
-
   const reportGroupLookupParams = { is_active: true };
   const existingReportGroupIds = (props.editData?.report_groups || []).map(r => r.id).filter(Boolean);
   if (existingReportGroupIds.length > 0) {
@@ -97,11 +95,10 @@ watch(() => props.isOpen, async (newVal) => {
   }
 
   try {
-    const [categoriesRes, polyclinicsRes, tariffTypesRes, icd9sRes, reportGroupsRes] = await Promise.all([
+    const [categoriesRes, polyclinicsRes, tariffTypesRes, reportGroupsRes] = await Promise.all([
       lookupService.getProcedureCategories(categoryLookupParams),
       lookupService.getPolyclinics(polyclinicLookupParams),
       lookupService.getTariffTypes(tariffTypeLookupParams),
-      lookupService.getIcd9Cms(icd9LookupParams),
       lookupService.getReportGroups(reportGroupLookupParams)
     ]);
 
@@ -110,7 +107,6 @@ watch(() => props.isOpen, async (newVal) => {
     procedureCategories.value = categoriesRes;
     polyclinics.value = polyclinicsRes;
     tariffTypes.value = tariffTypesRes;
-    icd9s.value = icd9sRes;
     reportGroups.value = reportGroupsRes;
 
     if (props.editData) {
@@ -166,6 +162,11 @@ watch(() => props.isOpen, async (newVal) => {
     }
   }
 }, { immediate: true });
+
+function selectIcd9(id, option = null) {
+  formData.value.icd9_cm_id = id;
+  selectedIcd9.value = option;
+}
 
 const currentTariff = computed(() => {
   if (!selectedTariffTypeId.value) return null;
@@ -296,14 +297,16 @@ const fieldError = (field) => props.errors?.[field] || null;
           </div>
           
           <div class="form-group">
-            <label class="form-label">ICD-9-CM</label>
+            <label for="procedure-icd9" class="form-label">ICD-9-CM</label>
             <SearchableSelect 
-              v-model="formData.icd9_cm_id"
-              :options="icd9s"
-              :loading="loadingLookups"
+              id="procedure-icd9"
+              :model-value="formData.icd9_cm_id"
+              :fetch-options="fetchIcd9Options"
+              :selected-option="selectedIcd9"
               :clearable="true"
               placeholder="-- Pilih ICD-9 (Opsional) --"
               :class="{ 'is-invalid': fieldError('icd9_cm_id') }"
+              @update:model-value="selectIcd9"
             />
             <span class="invalid-feedback" v-if="fieldError('icd9_cm_id')">{{ fieldError('icd9_cm_id')[0] }}</span>
           </div>

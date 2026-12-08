@@ -2,9 +2,12 @@
 
 namespace App\Http\Requests\MasterData\Doctor;
 
-use Illuminate\Foundation\Http\FormRequest;
+use App\Enums\ActiveFlag;
+use App\Http\Requests\LookupRequest;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 
-final class ListSpecializationOptionsRequest extends FormRequest
+final class ListSpecializationOptionsRequest extends LookupRequest
 {
     protected function prepareForValidation(): void
     {
@@ -23,5 +26,25 @@ final class ListSpecializationOptionsRequest extends FormRequest
             'is_active' => ['sometimes', 'nullable', 'boolean'],
             'page' => ['sometimes', 'integer', 'min:1'],
         ];
+    }
+
+    protected function sorts(): array
+    {
+        return ['name' => 'nama_spesialisasi'];
+    }
+
+    protected function searchColumns(): array
+    {
+        return ['nama_spesialisasi', 'kode'];
+    }
+
+    /** @param Builder<covariant Model> $query */
+    protected function applyFilters(Builder $query): void
+    {
+        if ($this->has('is_active') && $this->validated('is_active') !== null) {
+            $query->where('status', $this->boolean('is_active') ? ActiveFlag::Active : ActiveFlag::Inactive);
+        } elseif (! $this->has('is_active')) {
+            $query->where('status', ActiveFlag::Active);
+        }
     }
 }

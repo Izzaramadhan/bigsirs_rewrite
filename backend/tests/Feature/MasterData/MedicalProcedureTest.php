@@ -534,13 +534,7 @@ it('mengizinkan komponen yang sama pada jenis tarif berbeda namun menolak duplik
     ])->assertUnprocessable()->assertJsonValidationErrors(['tariffs.0.components.1.tariff_component_id']);
 });
 
-it('mengisi harga_jaspel trigger billing dari rincian aktif jenis tarif berlaku setelah penggantian tarif pada MySQL', function () {
-    if (DB::getDriverName() !== 'mysql' || ! Schema::hasTable('trx_billing_detail')) {
-        expect(true)->toBeTrue();
-
-        return;
-    }
-
+it('mempertahankan perhitungan jasa tindakan dari trigger SIMRS asli pada MySQL', function () {
     Auth::signIn($this->staff, menus: [MedicalProcedure::MENU_LINK]);
 
     $setup = Editor::actAs($this->staff->id, function (): array {
@@ -549,13 +543,7 @@ it('mengisi harga_jaspel trigger billing dari rincian aktif jenis tarif berlaku 
         $ttLama = TariffType::create(['kode' => 'TL1', 'nama' => 'Tarif Lama', 'deskripsi' => '-', 'status' => 1]);
         TariffTypeComponent::create(['id_jenis_tarif' => $ttLama->id, 'id_komponen' => $jaspel->id, 'persen' => 100, 'status' => ActiveFlag::Active]);
 
-        $ttBaru = TariffType::create(['kode' => 'TB1', 'nama' => 'Tarif Baru', 'deskripsi' => '-', 'status' => 1]);
-        TariffTypeComponent::create(['id_jenis_tarif' => $ttBaru->id, 'id_komponen' => $jaspel->id, 'persen' => 100, 'status' => ActiveFlag::Active]);
-
-        $ttLain = TariffType::create(['kode' => 'TL2', 'nama' => 'Tarif Sekunder', 'deskripsi' => '-', 'status' => 1]);
-        TariffTypeComponent::create(['id_jenis_tarif' => $ttLain->id, 'id_komponen' => $jaspel->id, 'persen' => 100, 'status' => ActiveFlag::Active]);
-
-        return compact('jaspel', 'ttLama', 'ttBaru', 'ttLain');
+        return compact('jaspel', 'ttLama');
     });
 
     $created = $this->postJson(route('v1.master-data.procedures.store'), [
@@ -577,30 +565,16 @@ it('mengisi harga_jaspel trigger billing dari rincian aktif jenis tarif berlaku 
     ]);
     expect((int) DB::table('trx_billing_detail')->where('id', $firstDetailId)->value('harga_jaspel'))->toBe(40000);
 
-    // Ganti tarif lama Rp40.000 menjadi tarif berlaku baru Rp90.000 (+ tarif sekunder Rp55.000)
-    $this->putJson(route('v1.master-data.procedures.update', $procedureId), [
-        'code' => 'TRG-01',
-        'name' => 'Tindakan Uji Trigger Billing',
-        'procedure_category_id' => $this->fixtures['catKon']->id,
-        'tariffs' => [
-            [
-                'tariff_type_id' => $setup['ttBaru']->id,
-                'components' => [['tariff_component_id' => $setup['jaspel']->id, 'amount' => 90000]],
-            ],
-            [
-                'tariff_type_id' => $setup['ttLain']->id,
-                'components' => [['tariff_component_id' => $setup['jaspel']->id, 'amount' => 55000]],
-            ],
-        ],
-    ])->assertOk();
+    // Trigger asli masih mengambil satu-satunya komponen walau statusnya sudah nonaktif.
+    DB::table('map_tarif_tindakan_komponen')->where('id_tarif_tindakan', $procedureId)->update(['status' => '0']);
 
     $secondDetailId = DB::table('trx_billing_detail')->insertGetId([
         'jenis' => 'TDK',
         'ref_id' => $procedureId,
-        'sub_total' => 90000,
+        'sub_total' => 40000,
     ]);
-    expect((int) DB::table('trx_billing_detail')->where('id', $secondDetailId)->value('harga_jaspel'))->toBe(90000);
-});
+    expect((int) DB::table('trx_billing_detail')->where('id', $secondDetailId)->value('harga_jaspel'))->toBe(40000);
+})->skip(fn (): bool => DB::getDriverName() !== 'mysql', 'Trigger SIMRS hanya tersedia pada MySQL.');
 
 it('tetap menyimpan seluruh komponen tarif dan menyinkronkan harga utama ketika mengganti komponen lama sambil menambahkan komponen sebelumnya kembali', function () {
     Auth::signIn($this->staff, menus: [MedicalProcedure::MENU_LINK]);
