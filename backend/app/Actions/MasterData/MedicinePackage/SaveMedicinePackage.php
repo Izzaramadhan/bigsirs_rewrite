@@ -167,6 +167,31 @@ final class SaveMedicinePackage
     }
 
     /**
+     * Kembalikan sub_total lama jika obat, kuantitas, dan harga satuan tampilan
+     * (pembulatan sub_total / jumlah) tidak berubah; null jika item baru atau diubah.
+     */
+    public static function unchangedSubtotal(
+        MedicinePackageItem $target,
+        int $medicineId,
+        int $quantity,
+        float $unitPrice,
+    ): ?int {
+        if (
+            (int) $target->id_ref_obat !== $medicineId
+            || $target->jumlah === null
+            || (int) $target->jumlah !== $quantity
+            || $target->sub_total === null
+            || $quantity <= 0
+        ) {
+            return null;
+        }
+
+        $displayedUnitPrice = (int) round((float) $target->sub_total / $quantity);
+
+        return $unitPrice === (float) $displayedUnitPrice ? (int) $target->sub_total : null;
+    }
+
+    /**
      * Pertahankan sub_total lama ketika kuantitas dan harga satuan tampilan
      * (pembulatan unit_price dari sub_total / jumlah) tidak diubah saat edit nama/header.
      *
@@ -174,20 +199,11 @@ final class SaveMedicinePackage
      */
     private function resolveUpdatedSubtotal(MedicinePackageItem $target, array $item): int
     {
-        if (
-            (int) $target->id_ref_obat === $item['medicine_id']
-            && $target->jumlah !== null
-            && (int) $target->jumlah === $item['quantity']
-            && $target->sub_total !== null
-            && $item['quantity'] > 0
-        ) {
-            $displayedUnitPrice = (int) round((float) $target->sub_total / $item['quantity']);
-
-            if ((float) $item['unit_price'] === (float) $displayedUnitPrice) {
-                return (int) $target->sub_total;
-            }
-        }
-
-        return $item['subtotal'];
+        return self::unchangedSubtotal(
+            $target,
+            $item['medicine_id'],
+            $item['quantity'],
+            (float) $item['unit_price'],
+        ) ?? $item['subtotal'];
     }
 }

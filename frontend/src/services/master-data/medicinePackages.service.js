@@ -17,7 +17,7 @@ class MedicinePackagesService {
   }
 
   async updateMedicinePackage(id, data) {
-    const response = await axios.put(`/master-data/medicine-packages/${id}`, data);
+    const response = await axios.patch(`/master-data/medicine-packages/${id}`, data);
     return response.data;
   }
 

@@ -559,3 +559,146 @@ it('mempertahankan sub_total item non-divisible ketika hanya mengubah nama paket
         ->assertOk()
         ->assertJsonPath('data.items.0.subtotal', 132);
 });
+
+it('mempertahankan sub_total batas INT32 maksimum saat edit nama dan menolak overflow hanya jika rincian diubah', function () {
+    Auth::signIn($this->staff, menus: [MedicinePackage::MENU_LINK]);
+
+    $med = createTestMedicine($this->staff->id, [
+        'kode' => 'OBT-MAX',
+        'nama' => 'Obat Batas Kolom',
+        'status' => '1',
+    ], 10000);
+
+    $seeded = Editor::actAs($this->staff->id, function () use ($med): array {
+        $package = MedicinePackage::create([
+            'nama' => 'Paket Maksimal INT32',
+            'harga' => 2147483647,
+            'jumlah' => 1,
+            'status' => ActiveFlag::Active,
+            'created_at' => (float) now()->timestamp,
+        ]);
+
+        $item = MedicinePackageItem::create([
+            'id_ref_paket_obat' => $package->id,
+            'id_ref_obat' => $med->id,
+            'jumlah' => 2,
+            'sub_total' => 2147483647,
+            'status' => ActiveFlag::Active,
+        ]);
+
+        return compact('package', 'item');
+    });
+
+    // Resource menampilkan pembulatan 1073741824 per unit, sedangkan sub_total tersimpan 2147483647
+    $this->getJson(route('v1.master-data.medicine-packages.show', $seeded['package']->id))
+        ->assertOk()
+        ->assertJsonPath('data.items.0.unit_price', 1073741824)
+        ->assertJsonPath('data.items.0.subtotal', 2147483647);
+
+    // PATCH nama saja sukses tanpa menyentuh rincian
+    $this->patchJson(route('v1.master-data.medicine-packages.update', $seeded['package']->id), [
+        'name' => 'Paket Maksimal PATCH',
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.name', 'Paket Maksimal PATCH')
+        ->assertJsonPath('data.items.0.subtotal', 2147483647);
+
+    // PUT dengan unit_price pembulatan resource (1073741824) tetap sukses jika jumlah & harga satuan belum diubah
+    $this->putJson(route('v1.master-data.medicine-packages.update', $seeded['package']->id), [
+        'name' => 'Paket Maksimal PUT',
+        'price' => 2147483647,
+        'quantity' => 1,
+        'items' => [
+            [
+                'id' => $seeded['item']->id,
+                'medicine_id' => $med->id,
+                'quantity' => 2,
+                'unit_price' => 1073741824,
+                'subtotal' => 2147483647,
+            ],
+        ],
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.items.0.subtotal', 2147483647);
+
+    // PUT tanpa ID item yang dicocokkan lewat medicine_id juga tetap mempertahankan 2147483647
+    $this->putJson(route('v1.master-data.medicine-packages.update', $seeded['package']->id), [
+        'name' => 'Paket Maksimal PUT Tanpa ID',
+        'price' => 2147483647,
+        'quantity' => 1,
+        'items' => [
+            [
+                'medicine_id' => $med->id,
+                'quantity' => 2,
+                'unit_price' => 1073741824,
+                'subtotal' => 2147483647,
+            ],
+        ],
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.items.0.subtotal', 2147483647);
+
+    $this->assertDatabaseHas('map_paket_obat', [
+        'id' => $seeded['item']->id,
+        'sub_total' => 2147483647,
+    ]);
+
+    // Mengubah quantity atau unit_price hingga melebihi INT32 tetap ditolak 422
+    $this->putJson(route('v1.master-data.medicine-packages.update', $seeded['package']->id), [
+        'name' => 'Paket Maksimal Overflow',
+        'price' => 2147483647,
+        'quantity' => 1,
+        'items' => [
+            [
+                'id' => $seeded['item']->id,
+                'medicine_id' => $med->id,
+                'quantity' => 3,
+                'unit_price' => 1073741824,
+                'subtotal' => 2147483647,
+            ],
+        ],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['items.0.subtotal']);
+});
+
+it('mempertahankan jumlah nol atau nilai kosong pada paket obat legacy saat hanya nama yang diubah lewat PATCH', function () {
+    Auth::signIn($this->staff, menus: [MedicinePackage::MENU_LINK]);
+
+    $med = createTestMedicine($this->staff->id, [
+        'kode' => 'OBT-LGC',
+        'nama' => 'Obat Legacy',
+        'status' => '1',
+    ], 12000);
+
+    $seeded = Editor::actAs($this->staff->id, function () use ($med): array {
+        $package = MedicinePackage::create([
+            'nama' => 'Paket Legacy Kosong',
+            'harga' => null,
+            'jumlah' => null,
+            'status' => ActiveFlag::Active,
+            'created_at' => (float) now()->timestamp,
+        ]);
+
+        $item = MedicinePackageItem::create([
+            'id_ref_paket_obat' => $package->id,
+            'id_ref_obat' => $med->id,
+            'jumlah' => 0,
+            'sub_total' => 0,
+            'status' => ActiveFlag::Active,
+        ]);
+
+        return compact('package', 'item');
+    });
+
+    $this->patchJson(route('v1.master-data.medicine-packages.update', $seeded['package']->id), [
+        'name' => 'Paket Legacy Kosong Revisi',
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.name', 'Paket Legacy Kosong Revisi');
+
+    $row = DB::table('ref_paket_obat')->where('id', $seeded['package']->id)->first();
+    $itemRow = DB::table('map_paket_obat')->where('id', $seeded['item']->id)->first();
+
+    expect($row->harga)->toBeNull()
+        ->and((int) $itemRow->jumlah)->toBe(0)
+        ->and((int) $itemRow->sub_total)->toBe(0);
+});

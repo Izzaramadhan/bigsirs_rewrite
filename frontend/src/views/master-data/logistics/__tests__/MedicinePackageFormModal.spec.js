@@ -159,24 +159,19 @@ describe('MedicinePackageFormModal.vue', () => {
   });
 
   it('emits submit with clean payload when valid', async () => {
-    const wrapper = mountModal({
-      packageData: {
-        id: 5,
-        name: '  Paket Bersih  ',
-        price: 10000,
-        quantity: 2,
-        description: '  Deskripsi singkat  ',
-        items: [
-          {
-            medicine_id: 1,
-            medicine: { id: 1, name: 'Paracetamol' },
-            quantity: 2,
-            unit_price: 5000,
-            subtotal: 10000
-          }
-        ]
-      }
+    const wrapper = mountModal();
+
+    await wrapper.find('input#name').setValue('  Paket Bersih  ');
+    await wrapper.find('textarea#description').setValue('  Deskripsi singkat  ');
+    wrapper.vm.form.items.push({
+      medicine_id: 1,
+      medicine_name: 'Paracetamol',
+      quantity: 2,
+      unit_price: 5000,
+      subtotal: 10000
     });
+    wrapper.vm.form.price = 10000;
+    wrapper.vm.form.quantity = 2;
 
     await wrapper.find('form').trigger('submit');
     await flushPromises();
@@ -406,22 +401,22 @@ describe('MedicinePackageFormModal.vue', () => {
     expect(errorWrapper.emitted('submit')).toBeFalsy();
   });
 
-  it('preserves null quantity and existing item id when editing only package name', async () => {
+  it('emits only changed package name in edit mode while preserving untouched legacy items and null/zero values', async () => {
     const wrapper = mountModal({
       packageData: {
         id: 12,
         name: 'Paket Awal',
-        price: 10000,
+        price: null,
         quantity: null,
         description: null,
         items: [
           {
             id: 77,
             medicine_id: 1,
-            medicine: { id: 1, name: 'Paracetamol' },
-            quantity: 2,
-            unit_price: 5000,
-            subtotal: 10000,
+            medicine: { id: 1, name: 'Paracetamol', selling_price_per_unit: 12000 },
+            quantity: 0,
+            unit_price: 12000,
+            subtotal: 0,
             is_active: false
           }
         ]
@@ -429,25 +424,74 @@ describe('MedicinePackageFormModal.vue', () => {
     });
 
     expect(wrapper.find('input#quantity').element.value).toBe('');
+    expect(wrapper.find('input#price').element.value).toBe('');
+    expect(wrapper.find('.col-item-qty input').element.value).toBe('0');
+    expect(wrapper.find('.col-item-qty input').element.checkValidity()).toBe(true);
+
     await wrapper.find('input#name').setValue('Paket Diubah');
     await wrapper.find('form').trigger('submit');
     await flushPromises();
 
     expect(wrapper.emitted('submit')).toBeTruthy();
     expect(wrapper.emitted('submit')[0][0]).toEqual({
+      name: 'Paket Diubah'
+    });
+
+    // Updating item quantity emits recalculated items and price diff
+    const qtyInput = wrapper.find('.col-item-qty input');
+    await qtyInput.setValue(2);
+    await flushPromises();
+
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+
+    expect(wrapper.emitted('submit')).toHaveLength(2);
+    expect(wrapper.emitted('submit')[1][0]).toEqual({
       name: 'Paket Diubah',
-      price: 10000,
-      quantity: null,
-      description: null,
+      price: 24000,
       items: [
         {
           id: 77,
           medicine_id: 1,
           quantity: 2,
-          unit_price: 5000,
-          subtotal: 10000
+          unit_price: 12000,
+          subtotal: 24000
         }
       ]
+    });
+  });
+
+  it('preserves null subtotal without coercing null price/subtotal to zero when editing name', async () => {
+    const wrapper = mountModal({
+      packageData: {
+        id: 15,
+        name: 'Paket Kosong',
+        price: null,
+        quantity: null,
+        description: null,
+        items: [
+          {
+            id: 88,
+            medicine_id: 2,
+            medicine: { id: 2, name: 'Amoxicillin' },
+            quantity: 1,
+            unit_price: null,
+            subtotal: null
+          }
+        ]
+      }
+    });
+
+    expect(wrapper.find('input#price').element.value).toBe('');
+    expect(wrapper.find('tbody .col-item-subtotal').text()).toContain('-');
+
+    await wrapper.find('input#name').setValue('Paket Kosong Revisi');
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+
+    expect(wrapper.emitted('submit')).toBeTruthy();
+    expect(wrapper.emitted('submit')[0][0]).toEqual({
+      name: 'Paket Kosong Revisi'
     });
   });
 

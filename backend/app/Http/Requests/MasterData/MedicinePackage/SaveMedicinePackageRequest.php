@@ -2,8 +2,12 @@
 
 namespace App\Http\Requests\MasterData\MedicinePackage;
 
+use App\Actions\MasterData\MedicinePackage\SaveMedicinePackage;
 use App\Enums\ActiveFlag;
+use App\Models\MasterData\MedicinePackage;
+use App\Models\MasterData\MedicinePackageItem;
 use Closure;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 
@@ -75,6 +79,23 @@ final class SaveMedicinePackageRequest extends FormRequest
                 return;
             }
 
+            $existingPackage = $this->route('medicine_package') ?? $this->route('medicinePackage');
+            /** @var EloquentCollection<int, MedicinePackageItem> $existingPivots */
+            $existingPivots = $existingPackage instanceof MedicinePackage
+                ? MedicinePackageItem::query()
+                    ->where('id_ref_paket_obat', $existingPackage->id)
+                    ->get()
+                    ->keyBy('id')
+                : new EloquentCollection;
+            $existingByMedId = $existingPivots->keyBy('id_ref_obat');
+            $claimedPivotIds = [];
+
+            foreach ($items as $item) {
+                if (is_array($item) && isset($item['id']) && is_numeric($item['id'])) {
+                    $claimedPivotIds[] = (int) $item['id'];
+                }
+            }
+
             foreach ($items as $index => $item) {
                 if (! is_array($item)) {
                     continue;
@@ -86,13 +107,31 @@ final class SaveMedicinePackageRequest extends FormRequest
                     continue;
                 }
 
-                $qty = (float) $quantity;
+                $qty = (int) $quantity;
                 $pricePerUnit = (float) $unitPrice;
                 if ($qty <= 0 || $pricePerUnit < 0) {
                     continue;
                 }
 
-                $computedSubtotal = round($qty * $pricePerUnit);
+                $medicineId = isset($item['medicine_id']) && is_numeric($item['medicine_id']) ? (int) $item['medicine_id'] : 0;
+                $itemId = isset($item['id']) && is_numeric($item['id']) ? (int) $item['id'] : null;
+                $target = $itemId !== null
+                    ? $existingPivots->get($itemId)
+                    : $existingByMedId->get($medicineId);
+
+                if (
+                    $target instanceof MedicinePackageItem
+                    && ($itemId !== null || ! in_array($target->id, $claimedPivotIds, true))
+                    && SaveMedicinePackage::unchangedSubtotal($target, $medicineId, $qty, $pricePerUnit) !== null
+                ) {
+                    if ($itemId === null) {
+                        $claimedPivotIds[] = $target->id;
+                    }
+
+                    continue;
+                }
+
+                $computedSubtotal = round((float) $qty * $pricePerUnit);
                 if (! is_finite($computedSubtotal) || $computedSubtotal > 2147483647) {
                     $validator->errors()->add(
                         "items.{$index}.subtotal",

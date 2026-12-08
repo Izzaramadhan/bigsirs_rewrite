@@ -47,6 +47,7 @@ const form = reactive({
 });
 
 const clientErrors = reactive({});
+const initialSnapshot = ref(null);
 
 // Medicine search state
 const searchQuery = ref('');
@@ -91,34 +92,59 @@ const resetSearchState = () => {
   searchErrorMessage.value = null;
 };
 
+const parseOptionalNumber = (val) => {
+  if (val === '' || val === null || val === undefined) return null;
+  const num = Number(val);
+  return isNaN(num) ? null : num;
+};
+
+const normalizeHeader = () => ({
+  name: form.name ? form.name.trim() : '',
+  price: parseOptionalNumber(form.price),
+  quantity: parseOptionalNumber(form.quantity),
+  description: form.description && form.description.trim() ? form.description.trim() : null
+});
+
+const normalizeItems = () =>
+  form.items.map((item) => ({
+    ...(item.id !== undefined && item.id !== null ? { id: item.id } : {}),
+    medicine_id: item.medicine_id,
+    quantity: parseOptionalNumber(item.quantity),
+    unit_price: parseOptionalNumber(item.unit_price),
+    subtotal: parseOptionalNumber(item.subtotal)
+  }));
+
 const resetForm = () => {
   form.name = '';
   form.price = 0;
   form.quantity = null;
   form.description = '';
   form.items = [];
+  initialSnapshot.value = null;
   resetSearchState();
   Object.keys(clientErrors).forEach((key) => delete clientErrors[key]);
 };
 
 const populateForm = (data) => {
   form.name = data.name || '';
-  form.price = Number(data.price) || 0;
-  form.quantity = data.quantity !== null && data.quantity !== undefined ? Number(data.quantity) : null;
+  form.price = data.price !== null && data.price !== undefined && data.price !== '' ? Number(data.price) : '';
+  form.quantity = data.quantity !== null && data.quantity !== undefined && data.quantity !== '' ? Number(data.quantity) : null;
   form.description = data.description || '';
 
   if (Array.isArray(data.items)) {
     form.items = data.items.map((item) => {
-      const qty = Number(item.quantity) || 1;
+      const qty = item.quantity !== null && item.quantity !== undefined && item.quantity !== ''
+        ? Number(item.quantity)
+        : null;
       // In edit mode: snapshot price saved on package item detail takes precedence
-      const rawPrice = item.unit_price !== undefined && item.unit_price !== null
+      const rawPrice = item.unit_price !== undefined && item.unit_price !== null && item.unit_price !== ''
         ? item.unit_price
         : (item.medicine?.selling_price_per_unit ?? item.medicine?.unit_price ?? item.medicine?.price);
       const hasValidPrice = rawPrice !== null && rawPrice !== undefined && rawPrice !== '' && !isNaN(Number(rawPrice));
-      const unitPrice = hasValidPrice ? Number(rawPrice) : 0;
-      const subtotal = item.subtotal !== null && item.subtotal !== undefined
+      const unitPrice = hasValidPrice ? Number(rawPrice) : null;
+      const subtotal = item.subtotal !== null && item.subtotal !== undefined && item.subtotal !== ''
         ? Number(item.subtotal)
-        : Number((qty * unitPrice).toFixed(2));
+        : (qty !== null && unitPrice !== null ? Number((qty * unitPrice).toFixed(2)) : null);
 
       return {
         ...(item.id !== undefined && item.id !== null ? { id: item.id } : {}),
@@ -128,12 +154,17 @@ const populateForm = (data) => {
         quantity: qty,
         unit_price: unitPrice,
         subtotal: subtotal,
-        has_no_price: !hasValidPrice && unitPrice === 0
+        has_no_price: !hasValidPrice
       };
     });
   } else {
     form.items = [];
   }
+
+  initialSnapshot.value = {
+    header: normalizeHeader(),
+    itemsJson: JSON.stringify(normalizeItems())
+  };
 
   resetSearchState();
   Object.keys(clientErrors).forEach((key) => delete clientErrors[key]);
@@ -309,7 +340,7 @@ const fieldError = (field) => {
   return Array.isArray(props.errors[field]) ? props.errors[field][0] : props.errors[field];
 };
 
-const validateClient = () => {
+const validateClient = ({ validatePrice = true, validateItems = true } = {}) => {
   Object.keys(clientErrors).forEach((k) => delete clientErrors[k]);
   let isValid = true;
   const trimmedName = form.name ? form.name.trim() : '';
@@ -328,27 +359,29 @@ const validateClient = () => {
     isValid = false;
   }
 
-  if (form.items.length === 0) {
-    clientErrors.items = 'Paket obat harus memiliki minimal satu item obat.';
-    isValid = false;
-  }
-
-  for (let i = 0; i < form.items.length; i++) {
-    const item = form.items[i];
-    if (!item.quantity || item.quantity <= 0) {
-      clientErrors[`items.${i}.quantity`] = 'Jumlah obat harus lebih dari 0.';
+  if (validateItems) {
+    if (form.items.length === 0) {
+      clientErrors.items = 'Paket obat harus memiliki minimal satu item obat.';
       isValid = false;
     }
-    if (item.unit_price === null || item.unit_price === undefined || item.unit_price === '' || isNaN(Number(item.unit_price))) {
-      clientErrors[`items.${i}.unit_price`] = 'Harga satuan obat belum tersedia atau wajib diisi.';
-      isValid = false;
-    } else if (Number(item.unit_price) < 0) {
-      clientErrors[`items.${i}.unit_price`] = 'Harga satuan tidak boleh negatif.';
-      isValid = false;
+
+    for (let i = 0; i < form.items.length; i++) {
+      const item = form.items[i];
+      if (!item.quantity || item.quantity <= 0) {
+        clientErrors[`items.${i}.quantity`] = 'Jumlah obat harus lebih dari 0.';
+        isValid = false;
+      }
+      if (item.unit_price === null || item.unit_price === undefined || item.unit_price === '' || isNaN(Number(item.unit_price))) {
+        clientErrors[`items.${i}.unit_price`] = 'Harga satuan obat belum tersedia atau wajib diisi.';
+        isValid = false;
+      } else if (Number(item.unit_price) < 0) {
+        clientErrors[`items.${i}.unit_price`] = 'Harga satuan tidak boleh negatif.';
+        isValid = false;
+      }
     }
   }
 
-  if (form.price === null || form.price === undefined || form.price < 0) {
+  if (validatePrice && (form.price === null || form.price === undefined || form.price === '' || Number(form.price) < 0)) {
     clientErrors.price = 'Harga paket tidak boleh negatif.';
     isValid = false;
   }
@@ -358,19 +391,48 @@ const validateClient = () => {
 
 const handleSubmit = () => {
   if (props.isSubmitting || props.isLoadingDetail || Boolean(props.detailError)) return;
+
+  const isEditing = Boolean(currentPackage());
+  const currentHeader = normalizeHeader();
+  const currentItems = normalizeItems();
+
+  if (isEditing && initialSnapshot.value) {
+    const changedHeaderKeys = Object.keys(currentHeader).filter(
+      (key) => currentHeader[key] !== initialSnapshot.value.header[key]
+    );
+    const itemsChanged = JSON.stringify(currentItems) !== initialSnapshot.value.itemsJson;
+
+    if (!validateClient({
+      validatePrice: changedHeaderKeys.includes('price'),
+      validateItems: itemsChanged
+    })) {
+      return;
+    }
+
+    const patchPayload = {};
+    for (const key of changedHeaderKeys) {
+      patchPayload[key] = currentHeader[key];
+    }
+    if (itemsChanged) {
+      patchPayload.items = currentItems;
+    }
+
+    emit('submit', patchPayload);
+    return;
+  }
+
   if (!validateClient()) return;
 
   const payload = {
-    name: form.name.trim(),
-    price: Number(form.price) || 0,
-    quantity: form.quantity !== null && form.quantity !== undefined && form.quantity !== '' ? Number(form.quantity) : null,
-    description: form.description && form.description.trim() ? form.description.trim() : null,
-    items: form.items.map((item) => ({
-      ...(item.id !== undefined && item.id !== null ? { id: item.id } : {}),
-      medicine_id: item.medicine_id,
-      quantity: Number(item.quantity) || 1,
-      unit_price: Number(item.unit_price) || 0,
-      subtotal: Number(item.subtotal) || 0
+    name: currentHeader.name,
+    price: currentHeader.price ?? 0,
+    quantity: currentHeader.quantity,
+    description: currentHeader.description,
+    items: currentItems.map((item) => ({
+      ...item,
+      quantity: item.quantity ?? 1,
+      unit_price: item.unit_price ?? 0,
+      subtotal: item.subtotal ?? 0
     }))
   };
 
@@ -548,12 +610,11 @@ const handleSubmit = () => {
                     <input autocomplete="off"
                       v-model.number="item.quantity"
                       type="number"
-                      min="1"
+                      min="0"
                       step="1"
                       class="form-control form-control-sm text-center"
                       :disabled="isSubmitting"
                       @input="updateItemSubtotal(item)"
-                      required
                     />
                     <div v-if="fieldError(`items.${index}.quantity`)" class="invalid-feedback text-xs">
                       {{ fieldError(`items.${index}.quantity`) }}
@@ -573,7 +634,6 @@ const handleSubmit = () => {
                         :disabled="isSubmitting"
                         placeholder="0"
                         @input="updateItemSubtotal(item)"
-                        required
                       />
                       <div v-if="item.unit_price !== null && item.unit_price !== undefined" class="formatted-hint text-xs text-muted mt-1">
                         {{ formatRupiah(item.unit_price) }}
@@ -589,7 +649,7 @@ const handleSubmit = () => {
 
                   <!-- 4. Subtotal -->
                   <td class="col-item-subtotal text-right font-medium text-navy">
-                    <div>{{ formatRupiah(item.subtotal) }}</div>
+                    <div>{{ item.subtotal !== null && item.subtotal !== undefined ? formatRupiah(item.subtotal) : '-' }}</div>
                     <div v-if="item.quantity > 1 && item.unit_price" class="text-xs text-muted">
                       {{ item.quantity }} × {{ formatRupiah(item.unit_price) }}
                     </div>
@@ -662,7 +722,6 @@ const handleSubmit = () => {
                 :class="{ 'is-invalid': fieldError('price') }"
                 placeholder="0"
                 :disabled="isSubmitting"
-                required
               />
               <div class="helper-hint">
                 Total Komposisi Obat: <strong>{{ formatRupiah(calculatedTotal) }}</strong>
