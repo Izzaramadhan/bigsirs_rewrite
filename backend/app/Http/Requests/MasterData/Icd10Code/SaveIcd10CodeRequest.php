@@ -201,7 +201,7 @@ final class SaveIcd10CodeRequest extends FormRequest
                     default => null,
                 };
 
-                if ($stored !== null && abs($numeric - (float) $stored) <= max(1e-6, abs((float) $stored) * 1e-6)) {
+                if ($stored !== null && abs($numeric - (float) $stored) <= 1e-6) {
                     return;
                 }
             }

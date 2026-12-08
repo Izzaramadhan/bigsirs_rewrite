@@ -517,6 +517,30 @@ it('mempertahankan sub_total item non-divisible ketika hanya mengubah nama paket
         'sub_total' => 100,
     ]);
 
+    // Edit nama tanpa mengirim ID item (dicocokkan lewat medicine_id) juga harus mempertahankan sub_total 100
+    $this->putJson(route('v1.master-data.medicine-packages.update', $seeded['package']->id), [
+        'name' => 'Paket Non-Divisible Tanpa ID',
+        'price' => 100,
+        'quantity' => 1,
+        'items' => [
+            [
+                'medicine_id' => $med->id,
+                'quantity' => 3,
+                'unit_price' => 33,
+                'subtotal' => 100,
+            ],
+        ],
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.name', 'Paket Non-Divisible Tanpa ID')
+        ->assertJsonPath('data.items.0.subtotal', 100);
+
+    $this->assertDatabaseHas('map_paket_obat', [
+        'id' => $seeded['item']->id,
+        'jumlah' => 3,
+        'sub_total' => 100,
+    ]);
+
     // Jika kuantitas atau unit_price berubah, server tetap menghitung ulang subtotal
     $this->putJson(route('v1.master-data.medicine-packages.update', $seeded['package']->id), [
         'name' => 'Paket Non-Divisible Revisi',

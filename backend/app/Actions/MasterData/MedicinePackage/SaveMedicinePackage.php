@@ -141,7 +141,7 @@ final class SaveMedicinePackage
                 $candidate->update([
                     'id_ref_obat' => $item['medicine_id'],
                     'jumlah' => $item['quantity'],
-                    'sub_total' => $item['subtotal'],
+                    'sub_total' => $this->resolveUpdatedSubtotal($candidate, $item),
                 ]);
                 $keptIds[] = $candidate->id;
 

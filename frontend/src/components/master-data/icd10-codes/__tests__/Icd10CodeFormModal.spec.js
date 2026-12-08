@@ -274,4 +274,47 @@ describe('Icd10CodeFormModal.vue', () => {
     expect(wrapper.emitted('submit')).toHaveLength(1);
     expect(wrapper.text()).toContain('Tarif Kelas 1 maksimal Rp16.777.200');
   });
+
+  it('allows non-multiple-of-1000 tariff like 125500 without native step mismatch when editing name', async () => {
+    icd10Service.getIcd10Code.mockResolvedValue({
+      data: {
+        id: 78,
+        code: 'Z99.3',
+        name: 'Diagnosa Tarif 125500',
+        english_name: null,
+        description: null,
+        inacbg_code: null,
+        inacbg_name: null,
+        class_1_tariff: 125500,
+        class_2_tariff: 87500,
+        class_3_tariff: 50250,
+        is_medical_history: false
+      }
+    });
+
+    const wrapper = mountModal({
+      code: {
+        id: 78,
+        code: 'Z99.3',
+        name: 'Diagnosa Tarif 125500'
+      }
+    });
+
+    await flushPromises();
+
+    expect(wrapper.find('#class_1_tariff').attributes('step')).toBe('any');
+    expect(wrapper.find('#class_2_tariff').attributes('step')).toBe('any');
+    expect(wrapper.find('#class_3_tariff').attributes('step')).toBe('any');
+    expect(wrapper.find('#class_1_tariff').element.checkValidity()).toBe(true);
+    expect(wrapper.find('#class_2_tariff').element.checkValidity()).toBe(true);
+    expect(wrapper.find('#class_3_tariff').element.checkValidity()).toBe(true);
+
+    await wrapper.find('#name').setValue('Diagnosa Tarif 125500 Revisi');
+    await wrapper.find('form').trigger('submit.prevent');
+
+    expect(wrapper.emitted('submit')).toBeTruthy();
+    expect(wrapper.emitted('submit')[0][0]).toEqual({
+      name: 'Diagnosa Tarif 125500 Revisi'
+    });
+  });
 });

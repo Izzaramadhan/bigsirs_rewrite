@@ -407,7 +407,7 @@ it('mengizinkan edit data ICD-9-CM dengan tarif legacy melebihi batas presisi FL
         'kode' => '99.91',
         'nama' => 'Prosedur Tarif Legacy',
         'tarif_kelas1' => 17000000,
-        'tarif_kelas2' => 1500001,
+        'tarif_kelas2' => 25000000,
         'status' => 1,
     ])->id);
 
@@ -423,7 +423,7 @@ it('mengizinkan edit data ICD-9-CM dengan tarif legacy melebihi batas presisi FL
         'code' => '99.91',
         'name' => 'Prosedur Tarif Legacy PUT',
         'class_1_tariff' => 17000000,
-        'class_2_tariff' => 1500001,
+        'class_2_tariff' => 25000000,
     ])
         ->assertOk()
         ->assertJsonPath('data.name', 'Prosedur Tarif Legacy PUT');
@@ -433,5 +433,21 @@ it('mengizinkan edit data ICD-9-CM dengan tarif legacy melebihi batas presisi FL
     // Mengubah tarif ke nilai baru di luar batas tetap ditolak 422
     $this->patchJson(route('v1.master-data.icd9-cms.update', $legacyId), [
         'class_1_tariff' => 16777217,
+    ])->assertUnprocessable()->assertJsonValidationErrors(['class_1_tariff']);
+
+    // Mengubah 1.234.560 menjadi 1.234.561 (selisih kecil > 6 digit signifikan) harus ditolak 422, tidak dianggap sama
+    $smallDeltaId = Editor::actAs($this->staff->id, fn (): int => Icd9Cm::create([
+        'kode' => '99.92',
+        'nama' => 'Prosedur Selisih Kecil',
+        'tarif_kelas1' => 1234560,
+        'status' => 1,
+    ])->id);
+
+    $this->patchJson(route('v1.master-data.icd9-cms.update', $smallDeltaId), [
+        'class_1_tariff' => 1234560,
+    ])->assertOk();
+
+    $this->patchJson(route('v1.master-data.icd9-cms.update', $smallDeltaId), [
+        'class_1_tariff' => 1234561,
     ])->assertUnprocessable()->assertJsonValidationErrors(['class_1_tariff']);
 });

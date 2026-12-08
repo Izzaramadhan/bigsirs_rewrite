@@ -466,7 +466,7 @@ it('mengizinkan edit data ICD-10 dengan tarif legacy melebihi batas presisi FLOA
         'code_root' => 'Z99',
         'nama' => 'Diagnosa Tarif Legacy',
         'tarif_kelas1' => 17000000,
-        'tarif_kelas2' => 1500001,
+        'tarif_kelas2' => 25000000,
         'status' => ActiveFlag::Active->value,
     ]);
 
@@ -482,7 +482,7 @@ it('mengizinkan edit data ICD-10 dengan tarif legacy melebihi batas presisi FLOA
         'code' => 'Z99.1',
         'name' => 'Diagnosa Tarif Legacy PUT',
         'class_1_tariff' => 17000000,
-        'class_2_tariff' => 1500001,
+        'class_2_tariff' => 25000000,
     ])
         ->assertOk()
         ->assertJsonPath('data.name', 'Diagnosa Tarif Legacy PUT');
@@ -492,5 +492,22 @@ it('mengizinkan edit data ICD-10 dengan tarif legacy melebihi batas presisi FLOA
     // Mengubah tarif ke nilai baru di luar batas tetap ditolak 422
     $this->patchJson(route('v1.master-data.icd10.update', $legacyId), [
         'class_1_tariff' => 16777217,
+    ])->assertUnprocessable()->assertJsonValidationErrors(['class_1_tariff']);
+
+    // Mengubah 1.234.560 menjadi 1.234.561 (selisih kecil > 6 digit signifikan) harus ditolak 422, tidak dianggap sama
+    $smallDeltaId = DB::table('ref_diagnosa')->insertGetId([
+        'code' => 'Z99.2',
+        'code_root' => 'Z99',
+        'nama' => 'Diagnosa Selisih Kecil',
+        'tarif_kelas1' => 1234560,
+        'status' => ActiveFlag::Active->value,
+    ]);
+
+    $this->patchJson(route('v1.master-data.icd10.update', $smallDeltaId), [
+        'class_1_tariff' => 1234560,
+    ])->assertOk();
+
+    $this->patchJson(route('v1.master-data.icd10.update', $smallDeltaId), [
+        'class_1_tariff' => 1234561,
     ])->assertUnprocessable()->assertJsonValidationErrors(['class_1_tariff']);
 });
