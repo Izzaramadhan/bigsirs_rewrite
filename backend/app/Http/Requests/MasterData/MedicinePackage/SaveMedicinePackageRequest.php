@@ -60,8 +60,8 @@ final class SaveMedicinePackageRequest extends FormRequest
             'items' => ['bail', ...$required, 'array', 'min:1'],
             'items.*.id' => ['nullable', 'integer', 'min:1'],
             'items.*.medicine_id' => ['required', 'integer', 'min:1', 'distinct'],
-            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:2147483647'],
-            'items.*.unit_price' => ['required', 'numeric', 'min:0', 'max:2147483647'],
+            'items.*.quantity' => ['nullable', 'integer', 'min:0', 'max:2147483647'],
+            'items.*.unit_price' => ['nullable', 'numeric', 'min:0', 'max:2147483647'],
             'items.*.subtotal' => ['sometimes', 'nullable', 'numeric', 'min:0'],
         ];
     }
@@ -103,15 +103,11 @@ final class SaveMedicinePackageRequest extends FormRequest
 
                 $quantity = $item['quantity'] ?? null;
                 $unitPrice = $item['unit_price'] ?? null;
-                if (! is_numeric($quantity) || ! is_numeric($unitPrice)) {
-                    continue;
-                }
+                $subtotal = $item['subtotal'] ?? null;
 
-                $qty = (int) $quantity;
-                $pricePerUnit = (float) $unitPrice;
-                if ($qty <= 0 || $pricePerUnit < 0) {
-                    continue;
-                }
+                $qty = is_numeric($quantity) ? (int) $quantity : null;
+                $pricePerUnit = is_numeric($unitPrice) ? (float) $unitPrice : null;
+                $submittedSubtotal = is_numeric($subtotal) ? (int) round((float) $subtotal) : null;
 
                 $medicineId = isset($item['medicine_id']) && is_numeric($item['medicine_id']) ? (int) $item['medicine_id'] : 0;
                 $itemId = isset($item['id']) && is_numeric($item['id']) ? (int) $item['id'] : null;
@@ -122,7 +118,7 @@ final class SaveMedicinePackageRequest extends FormRequest
                 if (
                     $target instanceof MedicinePackageItem
                     && ($itemId !== null || ! in_array($target->id, $claimedPivotIds, true))
-                    && SaveMedicinePackage::unchangedSubtotal($target, $medicineId, $qty, $pricePerUnit) !== null
+                    && SaveMedicinePackage::matchesUnchangedPivot($target, $medicineId, $qty, $pricePerUnit, $submittedSubtotal)
                 ) {
                     if ($itemId === null) {
                         $claimedPivotIds[] = $target->id;
@@ -131,12 +127,26 @@ final class SaveMedicinePackageRequest extends FormRequest
                     continue;
                 }
 
-                $computedSubtotal = round((float) $qty * $pricePerUnit);
-                if (! is_finite($computedSubtotal) || $computedSubtotal > 2147483647) {
-                    $validator->errors()->add(
-                        "items.{$index}.subtotal",
-                        'Subtotal item melebihi batas maksimum kapasitas kolom.'
-                    );
+                if ($qty === null) {
+                    $validator->errors()->add("items.{$index}.quantity", 'Jumlah obat wajib diisi.');
+                } elseif ($qty <= 0) {
+                    $validator->errors()->add("items.{$index}.quantity", 'Jumlah obat harus lebih dari 0.');
+                }
+
+                if ($pricePerUnit === null) {
+                    $validator->errors()->add("items.{$index}.unit_price", 'Harga satuan obat belum tersedia atau wajib diisi.');
+                } elseif ($pricePerUnit < 0) {
+                    $validator->errors()->add("items.{$index}.unit_price", 'Harga satuan tidak boleh negatif.');
+                }
+
+                if ($qty !== null && $qty > 0 && $pricePerUnit !== null && $pricePerUnit >= 0) {
+                    $computedSubtotal = round((float) $qty * $pricePerUnit);
+                    if (! is_finite($computedSubtotal) || $computedSubtotal > 2147483647) {
+                        $validator->errors()->add(
+                            "items.{$index}.subtotal",
+                            'Subtotal item melebihi batas maksimum kapasitas kolom.'
+                        );
+                    }
                 }
             }
         });
@@ -195,7 +205,7 @@ final class SaveMedicinePackageRequest extends FormRequest
         return $columns;
     }
 
-    /** @return array<int, array{id: int|null, medicine_id: int, quantity: int, unit_price: float, subtotal: int}>|null */
+    /** @return array<int, array{id: int|null, medicine_id: int, quantity: int|null, unit_price: float|null, subtotal: int|null}>|null */
     public function itemInputs(): ?array
     {
         $validated = $this->validated();
@@ -205,9 +215,9 @@ final class SaveMedicinePackageRequest extends FormRequest
 
         $items = [];
         foreach ($validated['items'] as $item) {
-            $quantity = (int) $item['quantity'];
-            $unitPrice = (float) $item['unit_price'];
-            $subtotal = (int) round($quantity * $unitPrice);
+            $quantity = isset($item['quantity']) && is_numeric($item['quantity']) ? (int) $item['quantity'] : null;
+            $unitPrice = isset($item['unit_price']) && is_numeric($item['unit_price']) ? (float) $item['unit_price'] : null;
+            $subtotal = isset($item['subtotal']) && is_numeric($item['subtotal']) ? (int) round((float) $item['subtotal']) : null;
 
             $items[] = [
                 'id' => isset($item['id']) ? (int) $item['id'] : null,

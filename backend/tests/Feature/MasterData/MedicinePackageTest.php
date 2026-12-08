@@ -702,3 +702,187 @@ it('mempertahankan jumlah nol atau nilai kosong pada paket obat legacy saat hany
         ->and((int) $itemRow->jumlah)->toBe(0)
         ->and((int) $itemRow->sub_total)->toBe(0);
 });
+
+it('mengedit satu item tanpa terhalang item legacy lain bernilai nol atau sub_total NULL dan tanpa mengubah item yang tidak disentuh', function () {
+    Auth::signIn($this->staff, menus: [MedicinePackage::MENU_LINK]);
+
+    $medNull = createTestMedicine($this->staff->id, [
+        'kode' => 'OBT-NUL',
+        'nama' => 'Obat Subtotal Null',
+        'status' => '1',
+    ], 12000);
+    $medZero = createTestMedicine($this->staff->id, [
+        'kode' => 'OBT-ZER',
+        'nama' => 'Obat Jumlah Nol',
+        'status' => '1',
+    ], 12000);
+    $medB = createTestMedicine($this->staff->id, [
+        'kode' => 'OBT-EDT',
+        'nama' => 'Obat Diedit',
+        'status' => '1',
+    ], 5000);
+
+    $seeded = Editor::actAs($this->staff->id, function () use ($medNull, $medZero, $medB): array {
+        $package = MedicinePackage::create([
+            'nama' => 'Paket Campuran',
+            'harga' => 5000,
+            'jumlah' => 1,
+            'status' => ActiveFlag::Active,
+            'created_at' => (float) now()->timestamp,
+        ]);
+
+        $itemNull = MedicinePackageItem::create([
+            'id_ref_paket_obat' => $package->id,
+            'id_ref_obat' => $medNull->id,
+            'jumlah' => 1,
+            'sub_total' => null,
+            'status' => ActiveFlag::Active,
+        ]);
+
+        $itemZero = MedicinePackageItem::create([
+            'id_ref_paket_obat' => $package->id,
+            'id_ref_obat' => $medZero->id,
+            'jumlah' => 0,
+            'sub_total' => 0,
+            'status' => ActiveFlag::Active,
+        ]);
+
+        $itemB = MedicinePackageItem::create([
+            'id_ref_paket_obat' => $package->id,
+            'id_ref_obat' => $medB->id,
+            'jumlah' => 1,
+            'sub_total' => 5000,
+            'status' => ActiveFlag::Active,
+        ]);
+
+        return compact('package', 'itemNull', 'itemZero', 'itemB');
+    });
+
+    // Respons detail menjaga itemNull bernilai unit_price=null/subtotal=null dan itemZero unit_price=0/subtotal=0
+    $this->getJson(route('v1.master-data.medicine-packages.show', $seeded['package']->id))
+        ->assertOk()
+        ->assertJsonPath('data.items.0.unit_price', null)
+        ->assertJsonPath('data.items.0.subtotal', null)
+        ->assertJsonPath('data.items.1.quantity', 0)
+        ->assertJsonPath('data.items.1.unit_price', 0)
+        ->assertJsonPath('data.items.1.subtotal', 0);
+
+    // Edit itemB saja tetap 200 dan tidak mengisi sub_total itemNull menjadi 12000 maupun memblokir jumlah 0 itemZero
+    $this->patchJson(route('v1.master-data.medicine-packages.update', $seeded['package']->id), [
+        'price' => 10000,
+        'items' => [
+            [
+                'id' => $seeded['itemNull']->id,
+                'medicine_id' => $medNull->id,
+                'quantity' => 1,
+                'unit_price' => null,
+                'subtotal' => null,
+            ],
+            [
+                'id' => $seeded['itemZero']->id,
+                'medicine_id' => $medZero->id,
+                'quantity' => 0,
+                'unit_price' => 0,
+                'subtotal' => 0,
+            ],
+            [
+                'id' => $seeded['itemB']->id,
+                'medicine_id' => $medB->id,
+                'quantity' => 2,
+                'unit_price' => 5000,
+                'subtotal' => 10000,
+            ],
+        ],
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.items.0.subtotal', null)
+        ->assertJsonPath('data.items.1.quantity', 0)
+        ->assertJsonPath('data.items.1.subtotal', 0)
+        ->assertJsonPath('data.items.2.quantity', 2)
+        ->assertJsonPath('data.items.2.subtotal', 10000);
+
+    expect(DB::table('map_paket_obat')->where('id', $seeded['itemNull']->id)->value('sub_total'))->toBeNull()
+        ->and((int) DB::table('map_paket_obat')->where('id', $seeded['itemZero']->id)->value('jumlah'))->toBe(0)
+        ->and((int) DB::table('map_paket_obat')->where('id', $seeded['itemB']->id)->value('sub_total'))->toBe(10000);
+
+    // Jika itemZero benar-benar diubah (unit_price diubah ke 100) namun quantity tetap 0, tetap ditolak 422
+    $this->patchJson(route('v1.master-data.medicine-packages.update', $seeded['package']->id), [
+        'items' => [
+            [
+                'id' => $seeded['itemZero']->id,
+                'medicine_id' => $medZero->id,
+                'quantity' => 0,
+                'unit_price' => 100,
+                'subtotal' => 0,
+            ],
+        ],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['items.0.quantity']);
+});
+
+it('mengembalikan 422 bukan 500 jika edit bersamaan mengubah subtotal di batas INT32 antara validasi request dan kunci transaksi', function () {
+    Auth::signIn($this->staff, menus: [MedicinePackage::MENU_LINK]);
+
+    $med = createTestMedicine($this->staff->id, [
+        'kode' => 'OBT-RACE',
+        'nama' => 'Obat Simulasi Race',
+        'status' => '1',
+    ], 10000);
+
+    $seeded = Editor::actAs($this->staff->id, function () use ($med): array {
+        $package = MedicinePackage::create([
+            'nama' => 'Paket Race INT32',
+            'harga' => 2147483647,
+            'jumlah' => 1,
+            'status' => ActiveFlag::Active,
+            'created_at' => (float) now()->timestamp,
+        ]);
+
+        $item = MedicinePackageItem::create([
+            'id_ref_paket_obat' => $package->id,
+            'id_ref_obat' => $med->id,
+            'jumlah' => 2,
+            'sub_total' => 2147483647,
+            'status' => ActiveFlag::Active,
+        ]);
+
+        return compact('package', 'item');
+    });
+
+    // Simulasikan transaksi lain mengubah baris setelah withValidator() membaca map_paket_obat dan sebelum lockForUpdate()
+    $raceTriggered = false;
+    DB::listen(function ($query) use (&$raceTriggered, $seeded): void {
+        if ($raceTriggered) {
+            return;
+        }
+
+        if (str_contains($query->sql, 'map_paket_obat') && str_contains(strtolower($query->sql), 'select')) {
+            $raceTriggered = true;
+            DB::table('map_paket_obat')
+                ->where('id', $seeded['item']->id)
+                ->update([
+                    'jumlah' => 1,
+                    'sub_total' => 1073741824,
+                ]);
+        }
+    });
+
+    $this->putJson(route('v1.master-data.medicine-packages.update', $seeded['package']->id), [
+        'name' => 'Paket Race Revisi',
+        'price' => 2147483647,
+        'quantity' => 1,
+        'items' => [
+            [
+                'id' => $seeded['item']->id,
+                'medicine_id' => $med->id,
+                'quantity' => 2,
+                'unit_price' => 1073741824,
+                'subtotal' => 2147483647,
+            ],
+        ],
+    ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['items.0.subtotal']);
+
+    expect($raceTriggered)->toBeTrue()
+        ->and((int) DB::table('map_paket_obat')->where('id', $seeded['item']->id)->value('sub_total'))->toBe(1073741824);
+});

@@ -520,4 +520,82 @@ describe('MedicinePackageFormModal.vue', () => {
 
     expect(wrapper.text()).toContain('Subtotal item melebihi batas maksimum kapasitas kolom.');
   });
+
+  it('allows editing item B without being blocked by untouched legacy item A having zero quantity or null price/subtotal', async () => {
+    const wrapper = mountModal({
+      packageData: {
+        id: 21,
+        name: 'Paket Campuran Legacy',
+        price: 5000,
+        quantity: 1,
+        description: null,
+        items: [
+          {
+            id: 101,
+            medicine_id: 1,
+            medicine: { id: 1, name: 'Paracetamol', selling_price_per_unit: 12000 },
+            quantity: 0,
+            unit_price: 0,
+            subtotal: 0
+          },
+          {
+            id: 102,
+            medicine_id: 2,
+            medicine: { id: 2, name: 'Amoxicillin', selling_price_per_unit: 12000 },
+            quantity: 1,
+            unit_price: null,
+            subtotal: null
+          },
+          {
+            id: 103,
+            medicine_id: 3,
+            medicine: { id: 3, name: 'Vitamin C', selling_price_per_unit: 5000 },
+            quantity: 1,
+            unit_price: 5000,
+            subtotal: 5000
+          }
+        ]
+      }
+    });
+
+    const rows = wrapper.findAll('.items-table tbody tr');
+    expect(rows).toHaveLength(3);
+    // Row 2 has null unit_price & null subtotal — must not be replaced by selling_price_per_unit (12000)
+    expect(rows[1].find('.col-item-subtotal').text()).toContain('-');
+
+    // Edit ONLY item 3 quantity (1 -> 2)
+    await rows[2].find('.col-item-qty input').setValue(2);
+    await flushPromises();
+
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+
+    expect(wrapper.emitted('submit')).toBeTruthy();
+    expect(wrapper.emitted('submit')[0][0]).toEqual({
+      price: 10000,
+      items: [
+        {
+          id: 101,
+          medicine_id: 1,
+          quantity: 0,
+          unit_price: 0,
+          subtotal: 0
+        },
+        {
+          id: 102,
+          medicine_id: 2,
+          quantity: 1,
+          unit_price: null,
+          subtotal: null
+        },
+        {
+          id: 103,
+          medicine_id: 3,
+          quantity: 2,
+          unit_price: 5000,
+          subtotal: 10000
+        }
+      ]
+    });
+  });
 });

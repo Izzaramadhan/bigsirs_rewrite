@@ -15,16 +15,14 @@ final class MedicinePackageItemResource extends JsonResource
     {
         $medicineLoaded = $this->relationLoaded('medicine');
         $medicine = $medicineLoaded ? $this->medicine : null;
-        $quantity = $this->jumlah ?? 1;
+        $quantity = $this->jumlah;
         $unitPrice = null;
 
-        if ($quantity > 0 && $this->sub_total !== null) {
+        if ($quantity !== null && $quantity > 0 && $this->sub_total !== null) {
             $unitPrice = (int) round($this->sub_total / $quantity);
-        } elseif ($medicine !== null) {
-            $unitPrice = $medicine->harga_jual;
+        } elseif ($quantity === 0 && $this->sub_total === 0) {
+            $unitPrice = 0;
         }
-
-        $subtotal = $this->sub_total ?? ($unitPrice !== null ? (int) ($quantity * $unitPrice) : null);
 
         return [
             'id' => $this->id,
@@ -32,7 +30,7 @@ final class MedicinePackageItemResource extends JsonResource
             'medicine_id' => $this->id_ref_obat,
             'quantity' => $quantity,
             'unit_price' => $unitPrice,
-            'subtotal' => $subtotal,
+            'subtotal' => $this->sub_total,
             'is_active' => $this->status === ActiveFlag::Active,
             'medicine' => $this->whenLoaded('medicine', function () use ($medicine): ?array {
                 if ($medicine === null) {

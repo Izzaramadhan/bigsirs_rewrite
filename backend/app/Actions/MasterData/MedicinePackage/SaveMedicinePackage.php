@@ -11,6 +11,8 @@ use Illuminate\Validation\ValidationException;
 
 final class SaveMedicinePackage
 {
+    public const MAX_INT32 = 2147483647;
+
     /** @var array<int, string> */
     public const RELATIONS = [
         'items.medicine:id,kode,nama,id_satuan_obat,harga_jual,status',
@@ -19,7 +21,7 @@ final class SaveMedicinePackage
 
     /**
      * @param  array<string, mixed>  $columns
-     * @param  array<int, array{id: int|null, medicine_id: int, quantity: int, unit_price: float, subtotal: int}>|null  $items
+     * @param  array<int, array{id: int|null, medicine_id: int, quantity: int|null, unit_price: float|null, subtotal: int|null}>|null  $items
      */
     public function handle(
         array $columns,
@@ -57,7 +59,7 @@ final class SaveMedicinePackage
         }, 5);
     }
 
-    /** @param array<int, array{id: int|null, medicine_id: int, quantity: int, unit_price: float, subtotal: int}> $items */
+    /** @param array<int, array{id: int|null, medicine_id: int, quantity: int|null, unit_price: float|null, subtotal: int|null}> $items */
     private function syncItems(MedicinePackage $package, array $items): void
     {
         $existingPivots = MedicinePackageItem::query()
@@ -117,42 +119,47 @@ final class SaveMedicinePackage
         $keptIds = [];
         $pendingCreates = [];
 
-        foreach ($items as $item) {
+        foreach ($items as $index => $item) {
             if ($item['id'] !== null) {
                 /** @var MedicinePackageItem $target */
                 $target = $existingPivots->get($item['id']);
+                $resolved = $this->resolvePersistedValues($target, $item, (int) $index);
                 $target->update([
                     'id_ref_obat' => $item['medicine_id'],
-                    'jumlah' => $item['quantity'],
-                    'sub_total' => $this->resolveUpdatedSubtotal($target, $item),
+                    'jumlah' => $resolved['quantity'],
+                    'sub_total' => $resolved['subtotal'],
                 ]);
                 $keptIds[] = $target->id;
 
                 continue;
             }
 
-            $pendingCreates[] = $item;
+            $pendingCreates[] = ['index' => (int) $index, 'item' => $item];
         }
 
-        foreach ($pendingCreates as $item) {
+        foreach ($pendingCreates as $pending) {
+            $index = $pending['index'];
+            $item = $pending['item'];
             $candidate = $existingByMedId->get($item['medicine_id']);
 
             if ($candidate !== null && ! in_array($candidate->id, $keptIds, true)) {
+                $resolved = $this->resolvePersistedValues($candidate, $item, $index);
                 $candidate->update([
                     'id_ref_obat' => $item['medicine_id'],
-                    'jumlah' => $item['quantity'],
-                    'sub_total' => $this->resolveUpdatedSubtotal($candidate, $item),
+                    'jumlah' => $resolved['quantity'],
+                    'sub_total' => $resolved['subtotal'],
                 ]);
                 $keptIds[] = $candidate->id;
 
                 continue;
             }
 
+            $resolved = $this->resolvePersistedValues(null, $item, $index);
             $created = MedicinePackageItem::create([
                 'id_ref_paket_obat' => $package->id,
                 'id_ref_obat' => $item['medicine_id'],
-                'jumlah' => $item['quantity'],
-                'sub_total' => $item['subtotal'],
+                'jumlah' => $resolved['quantity'],
+                'sub_total' => $resolved['subtotal'],
                 'status' => ActiveFlag::Active,
             ]);
             $keptIds[] = $created->id;
@@ -167,43 +174,107 @@ final class SaveMedicinePackage
     }
 
     /**
-     * Kembalikan sub_total lama jika obat, kuantitas, dan harga satuan tampilan
-     * (pembulatan sub_total / jumlah) tidak berubah; null jika item baru atau diubah.
+     * Tentukan apakah baris input masih identik dengan kondisi tersimpan di DB
+     * (termasuk jumlah nol, sub_total NULL, maupun sub_total di batas INT32).
      */
-    public static function unchangedSubtotal(
+    public static function matchesUnchangedPivot(
         MedicinePackageItem $target,
         int $medicineId,
-        int $quantity,
-        float $unitPrice,
-    ): ?int {
-        if (
-            (int) $target->id_ref_obat !== $medicineId
-            || $target->jumlah === null
-            || (int) $target->jumlah !== $quantity
-            || $target->sub_total === null
-            || $quantity <= 0
-        ) {
-            return null;
+        ?int $quantity,
+        ?float $unitPrice,
+        ?int $subtotal = null,
+    ): bool {
+        if ((int) $target->id_ref_obat !== $medicineId) {
+            return false;
         }
 
-        $displayedUnitPrice = (int) round((float) $target->sub_total / $quantity);
+        $targetQty = $target->jumlah;
+        if ($targetQty === null ? $quantity !== null : $targetQty !== $quantity) {
+            return false;
+        }
 
-        return $unitPrice === (float) $displayedUnitPrice ? (int) $target->sub_total : null;
+        $targetSubTotal = $target->sub_total;
+        if ($targetSubTotal === null) {
+            return $unitPrice === null && $subtotal === null;
+        }
+
+        if ($targetQty !== null && $targetQty > 0) {
+            $displayedUnitPrice = (float) ((int) round((float) $targetSubTotal / $targetQty));
+
+            return $unitPrice !== null
+                && $unitPrice === $displayedUnitPrice
+                && ($subtotal === null || $subtotal === $targetSubTotal);
+        }
+
+        if ($targetQty === 0 && $targetSubTotal === 0) {
+            return ($unitPrice === null || $unitPrice === 0.0)
+                && ($subtotal === null || $subtotal === 0);
+        }
+
+        return $subtotal !== null && $subtotal === $targetSubTotal;
     }
 
     /**
-     * Pertahankan sub_total lama ketika kuantitas dan harga satuan tampilan
-     * (pembulatan unit_price dari sub_total / jumlah) tidak diubah saat edit nama/header.
+     * Hitung nilai akhir yang akan disimpan setelah baris pivot dikunci di transaksi,
+     * sambil menjaga baris lama yang tidak diubah dan menolak overflow INT32.
      *
-     * @param  array{id: int|null, medicine_id: int, quantity: int, unit_price: float|int, subtotal: int}  $item
+     * @param  array{id: int|null, medicine_id: int, quantity: int|null, unit_price: float|null, subtotal: int|null}  $item
+     * @return array{quantity: int|null, subtotal: int|null}
      */
-    private function resolveUpdatedSubtotal(MedicinePackageItem $target, array $item): int
+    private function resolvePersistedValues(?MedicinePackageItem $target, array $item, int $index): array
     {
-        return self::unchangedSubtotal(
-            $target,
-            $item['medicine_id'],
-            $item['quantity'],
-            (float) $item['unit_price'],
-        ) ?? $item['subtotal'];
+        if (
+            $target !== null
+            && self::matchesUnchangedPivot(
+                $target,
+                $item['medicine_id'],
+                $item['quantity'],
+                $item['unit_price'],
+                $item['subtotal'],
+            )
+        ) {
+            return [
+                'quantity' => $target->jumlah,
+                'subtotal' => $target->sub_total,
+            ];
+        }
+
+        $quantity = $item['quantity'];
+        if ($quantity === null) {
+            throw ValidationException::withMessages([
+                "items.{$index}.quantity" => 'Jumlah obat wajib diisi.',
+            ]);
+        }
+
+        if ($quantity <= 0) {
+            throw ValidationException::withMessages([
+                "items.{$index}.quantity" => 'Jumlah obat harus lebih dari 0.',
+            ]);
+        }
+
+        $unitPrice = $item['unit_price'];
+        if ($unitPrice === null) {
+            throw ValidationException::withMessages([
+                "items.{$index}.unit_price" => 'Harga satuan obat belum tersedia atau wajib diisi.',
+            ]);
+        }
+
+        if ($unitPrice < 0) {
+            throw ValidationException::withMessages([
+                "items.{$index}.unit_price" => 'Harga satuan tidak boleh negatif.',
+            ]);
+        }
+
+        $computedSubtotal = round((float) $quantity * $unitPrice);
+        if (! is_finite($computedSubtotal) || $computedSubtotal < 0 || $computedSubtotal > self::MAX_INT32) {
+            throw ValidationException::withMessages([
+                "items.{$index}.subtotal" => 'Subtotal item melebihi batas maksimum kapasitas kolom.',
+            ]);
+        }
+
+        return [
+            'quantity' => $quantity,
+            'subtotal' => (int) $computedSubtotal,
+        ];
     }
 }

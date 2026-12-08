@@ -114,6 +114,16 @@ const normalizeItems = () =>
     subtotal: parseOptionalNumber(item.subtotal)
   }));
 
+const itemRowKey = (item) =>
+  item.id !== undefined && item.id !== null ? `id:${item.id}` : `med:${item.medicine_id}`;
+
+const isItemUnchanged = (normalizedItem) => {
+  const initialMap = initialSnapshot.value?.itemMap;
+  if (!initialMap) return false;
+  const initialJson = initialMap.get(itemRowKey(normalizedItem));
+  return initialJson !== undefined && JSON.stringify(normalizedItem) === initialJson;
+};
+
 const resetForm = () => {
   form.name = '';
   form.price = 0;
@@ -136,15 +146,13 @@ const populateForm = (data) => {
       const qty = item.quantity !== null && item.quantity !== undefined && item.quantity !== ''
         ? Number(item.quantity)
         : null;
-      // In edit mode: snapshot price saved on package item detail takes precedence
-      const rawPrice = item.unit_price !== undefined && item.unit_price !== null && item.unit_price !== ''
-        ? item.unit_price
-        : (item.medicine?.selling_price_per_unit ?? item.medicine?.unit_price ?? item.medicine?.price);
+      // In edit mode: preserve saved snapshot strictly without pulling master selling price into legacy NULL/zero rows
+      const rawPrice = item.unit_price;
       const hasValidPrice = rawPrice !== null && rawPrice !== undefined && rawPrice !== '' && !isNaN(Number(rawPrice));
       const unitPrice = hasValidPrice ? Number(rawPrice) : null;
       const subtotal = item.subtotal !== null && item.subtotal !== undefined && item.subtotal !== ''
         ? Number(item.subtotal)
-        : (qty !== null && unitPrice !== null ? Number((qty * unitPrice).toFixed(2)) : null);
+        : null;
 
       return {
         ...(item.id !== undefined && item.id !== null ? { id: item.id } : {}),
@@ -161,9 +169,11 @@ const populateForm = (data) => {
     form.items = [];
   }
 
+  const normalizedInitialItems = normalizeItems();
   initialSnapshot.value = {
     header: normalizeHeader(),
-    itemsJson: JSON.stringify(normalizeItems())
+    itemsJson: JSON.stringify(normalizedInitialItems),
+    itemMap: new Map(normalizedInitialItems.map((item) => [itemRowKey(item), JSON.stringify(item)]))
   };
 
   resetSearchState();
@@ -340,7 +350,7 @@ const fieldError = (field) => {
   return Array.isArray(props.errors[field]) ? props.errors[field][0] : props.errors[field];
 };
 
-const validateClient = ({ validatePrice = true, validateItems = true } = {}) => {
+const validateClient = ({ validatePrice = true, validateItems = true, isEditing = false, items = [] } = {}) => {
   Object.keys(clientErrors).forEach((k) => delete clientErrors[k]);
   let isValid = true;
   const trimmedName = form.name ? form.name.trim() : '';
@@ -366,6 +376,11 @@ const validateClient = ({ validatePrice = true, validateItems = true } = {}) => 
     }
 
     for (let i = 0; i < form.items.length; i++) {
+      const normalizedItem = items[i];
+      if (isEditing && normalizedItem && isItemUnchanged(normalizedItem)) {
+        continue;
+      }
+
       const item = form.items[i];
       if (!item.quantity || item.quantity <= 0) {
         clientErrors[`items.${i}.quantity`] = 'Jumlah obat harus lebih dari 0.';
@@ -404,7 +419,9 @@ const handleSubmit = () => {
 
     if (!validateClient({
       validatePrice: changedHeaderKeys.includes('price'),
-      validateItems: itemsChanged
+      validateItems: itemsChanged,
+      isEditing: true,
+      items: currentItems
     })) {
       return;
     }
