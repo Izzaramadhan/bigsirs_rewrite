@@ -861,3 +861,39 @@ it('mencegah pemindahan stok ganda saat retry dengan kunci idempotensi meski sal
     expect((float) $negSaveRes->json('data.items.0.unit_price'))->toBe(0.0)
         ->and((float) $negSaveRes->json('data.total_value'))->toBe(0.0);
 });
+
+it('tetap menghitung harga lot tersimpan jika rincian faktur sudah hilang', function (): void {
+    Auth::signIn($this->staff, menus: [StockMutation::MENU_LINK]);
+    $fixtures = seedMutationFixtures($this->staff->id);
+
+    $mutation = Editor::actAs($this->staff->id, static function () use ($fixtures): StockMutation {
+        $mutation = StockMutation::create([
+            'id_gudang_asal' => $fixtures['sourceWarehouse']->id,
+            'id_gudang_tujuan' => $fixtures['targetWarehouse']->id,
+            'note' => 'Mutasi dengan harga lot tersimpan',
+            'tanggal' => '2026-12-09',
+            'status' => 1,
+        ]);
+        $detail = StockMutationDetail::create([
+            'id_mutasi' => $mutation->id,
+            'id_lgs_faktur_detail' => 99999999,
+            'qty' => 2,
+            'status' => 1,
+        ]);
+        StockMutationDetailLot::create([
+            'id_mutasi_detail' => $detail->id,
+            'id_lgs_log_stok_asal' => $fixtures['lotA1']->id,
+            'harga_satuan' => 9000,
+            'created_at' => now(),
+        ]);
+
+        return $mutation;
+    });
+
+    $this->getJson(route('v1.logistics.mutations.show', $mutation->id))
+        ->assertOk()
+        ->assertJsonPath('data.total_value', 18000);
+    $this->getJson(route('v1.logistics.mutations.summary'))
+        ->assertOk()
+        ->assertJsonPath('data.estimated_value', 18000);
+});
