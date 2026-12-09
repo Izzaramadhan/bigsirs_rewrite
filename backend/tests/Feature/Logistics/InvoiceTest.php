@@ -616,4 +616,23 @@ it('memfilter daftar, summary, ekspor CSV dengan proteksi formula injection, mem
             ],
         ],
     ])->assertCreated()->assertJsonPath('data.total_amount', 210.1);
+
+    // Diskon nominal sebesar subtotal yang sudah dibulatkan (100.005 x 2 -> 200.02) harus diterima
+    $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => 'FKT-DISC-ROUND',
+        'invoice_date' => '2026-11-10',
+        'supplier_id' => $supplierA->id,
+        'warehouse_id' => $warehouseA->id,
+        'status' => 'Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 2,
+            'price' => 100.005,
+            'discount_type' => 'nominal',
+            'discount' => 200.02,
+            'batch_number' => 'B-DISC-200',
+            'expired_date' => '2028-01-01',
+        ]],
+    ])->assertCreated()->assertJsonPath('data.total_amount', 0);
 });

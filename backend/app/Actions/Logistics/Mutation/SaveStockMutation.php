@@ -348,7 +348,6 @@ final class SaveStockMutation
                 $snapshotUnitPrice = $this->resolveLotUnitPrice(
                     $sourceLog,
                     $medicine,
-                    $fakturDetailId,
                 );
 
                 StockMutationDetailLot::create([
@@ -403,21 +402,10 @@ final class SaveStockMutation
         ];
     }
 
-    private function resolveLotUnitPrice(StockLog $sourceLog, Medicine $medicine, int $fakturDetailId): float
+    private function resolveLotUnitPrice(StockLog $sourceLog, Medicine $medicine): float
     {
         if ($sourceLog->harga_jual > 0) {
             return (float) $sourceLog->harga_jual;
-        }
-
-        $fallbackPositiveLot = StockLog::query()
-            ->where('id_lgs_faktur_detail', $fakturDetailId)
-            ->where('status', 1)
-            ->where('harga_jual', '>', 0)
-            ->orderBy('id')
-            ->first(['id', 'harga_jual']);
-
-        if ($fallbackPositiveLot !== null && $fallbackPositiveLot->harga_jual > 0) {
-            return (float) $fallbackPositiveLot->harga_jual;
         }
 
         if (($medicine->harga_jual ?? 0) > 0) {

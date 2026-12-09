@@ -404,6 +404,19 @@ describe('Logistics Faktur (Invoice) Module', () => {
       await wrapper.find('form').trigger('submit.prevent');
       expect(wrapper.emitted('submit')).toBeFalsy();
       expect(wrapper.text()).toContain('Harga beli maksimal 4 angka di belakang koma.');
+
+      // Nominal discount equal to rounded subtotal (100.005 x 2 = 200.02) passes validation
+      wrapper.vm.formData.items = [
+        { medicineId: 7, medicineName: 'Obat G', quantity: 2, price: 100.005, discountType: 'nominal', discount: 200.02, batchNumber: 'B2', expiredDate: '2028-01-01' },
+      ];
+      await wrapper.vm.$nextTick();
+      expect(wrapper.vm.summaryTotals.subtotalGross).toBe(200.02);
+      expect(wrapper.vm.summaryTotals.totalDiscount).toBe(200.02);
+      expect(wrapper.vm.summaryTotals.totalAmount).toBe(0);
+
+      await wrapper.find('form').trigger('submit.prevent');
+      expect(wrapper.emitted('submit')).toBeTruthy();
+      expect(wrapper.emitted('submit')[0][0].payload.items[0].discount).toBe(200.02);
     });
   });
 

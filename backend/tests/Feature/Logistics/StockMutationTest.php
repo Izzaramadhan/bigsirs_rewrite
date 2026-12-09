@@ -718,4 +718,97 @@ it('mencegah pemindahan stok ganda saat retry dengan kunci idempotensi meski sal
 
     expect((float) $roundShow->json('data.total_value'))->toBe(4.13)
         ->and((float) $roundSummary->json('data.estimated_value'))->toBe(4.13);
+
+    // Presisi historis 2.1249996 (tanpa pembulatan 6 desimal di tengah) harus konsisten 2.12 di detail dan summary
+    $mutSubHalf = Editor::actAs($this->staff->id, static function () use ($fixtures, $splitLots): StockMutation {
+        $mut = StockMutation::create([
+            'id_gudang_asal' => $fixtures['sourceWarehouse']->id,
+            'id_gudang_tujuan' => $fixtures['thirdWarehouse']->id,
+            'note' => 'Mutasi 2.1249996',
+            'tanggal' => '2026-12-09',
+            'status' => 1,
+        ]);
+
+        $det = StockMutationDetail::create([
+            'id_mutasi' => $mut->id,
+            'id_lgs_faktur_detail' => $splitLots['fd']->id,
+            'qty' => 1,
+            'status' => 1,
+        ]);
+
+        StockMutationDetailLot::create([
+            'id_mutasi_detail' => $det->id,
+            'id_lgs_log_stok_asal' => $splitLots['cheap']->id,
+            'harga_satuan' => 2.1249996,
+            'created_at' => now(),
+        ]);
+
+        return $mut;
+    });
+
+    $subHalfShow = $this->getJson(route('v1.logistics.mutations.show', $mutSubHalf->id))->assertOk();
+    $subHalfSummary = $this->getJson(route('v1.logistics.mutations.summary', ['search' => 'Mutasi 2.1249996']))->assertOk();
+
+    expect((float) $subHalfShow->json('data.total_value'))->toBe(2.12)
+        ->and((float) $subHalfSummary->json('data.estimated_value'))->toBe(2.12);
+
+    // Fallback lot harga 0 menyamakan aturan API stok (master obat 5000, bukan lot gudang lain 1800)
+    $zeroLotSetup = Editor::actAs($this->staff->id, static function () use ($fixtures): array {
+        $fixtures['medicineB']->harga_jual = 5000;
+        $fixtures['medicineB']->save();
+
+        $fdZero = InvoiceDetail::create([
+            'id_lgs_faktur' => $fixtures['lotB1']->fakturDetail->id_lgs_faktur,
+            'id_obat' => $fixtures['medicineB']->id,
+            'qty' => 10,
+            'harga_beli' => 1200,
+            'diskon' => '0',
+            'ed' => '2028-03-01',
+            'batch' => 'BATCH-ZERO-FALLBACK',
+            'status' => 1,
+            'qty_send' => 10,
+        ]);
+
+        StockLog::create([
+            'id_lgs_faktur_detail' => $fdZero->id,
+            'id_gudang' => $fixtures['targetWarehouse']->id,
+            'qty' => 5,
+            'tanggal_transaksi' => '2026-12-09 07:15:00',
+            'harga_jual' => 1800,
+            'status' => 1,
+        ]);
+
+        $zeroSourceLot = StockLog::create([
+            'id_lgs_faktur_detail' => $fdZero->id,
+            'id_gudang' => $fixtures['sourceWarehouse']->id,
+            'qty' => 4,
+            'tanggal_transaksi' => '2026-12-09 07:20:00',
+            'harga_jual' => 0,
+            'status' => 1,
+        ]);
+
+        return ['zeroSourceLot' => $zeroSourceLot];
+    });
+
+    $stockLookupRes = $this->getJson(route('v1.logistics.warehouse-stocks', [
+        'warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'search' => 'BATCH-ZERO-FALLBACK',
+    ]))->assertOk();
+    expect((float) $stockLookupRes->json('data.0.selling_price'))->toBe(5000.0);
+
+    $fallbackSaveRes = $this->withHeaders(['Idempotency-Key' => 'mut-zero-fallback-001'])
+        ->postJson(route('v1.logistics.mutations.store'), [
+            'mutation_date' => '2026-12-09',
+            'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+            'target_warehouse_id' => $fixtures['thirdWarehouse']->id,
+            'notes' => 'Fallback master 5000',
+            'items' => [[
+                'warehouse_stock_id' => $zeroLotSetup['zeroSourceLot']->id,
+                'medicine_id' => $fixtures['medicineB']->id,
+                'quantity' => 2,
+            ]],
+        ])->assertCreated();
+
+    expect((float) $fallbackSaveRes->json('data.items.0.unit_price'))->toBe(5000.0)
+        ->and((float) $fallbackSaveRes->json('data.total_value'))->toBe(10000.0);
 });

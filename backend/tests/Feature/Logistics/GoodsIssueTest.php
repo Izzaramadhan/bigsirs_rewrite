@@ -392,4 +392,22 @@ it('menyamakan perhitungan nilai daftar, detail, ringkasan, dan CSV ketika harga
 
     expect((float) $roundDetail->json('data.total_value'))->toBe(4.13)
         ->and((float) $roundSummary->json('data.estimated_value'))->toBe(4.13);
+
+    // Presisi historis 2.1249996 x 1 harus konsisten 2.12 di detail dan summary
+    Editor::actAs($user->id, static function () use ($fixtures): void {
+        $fixtures['validStock']->harga_jual = 2.1249996;
+        $fixtures['validStock']->save();
+
+        GoodsIssueDetail::query()
+            ->where('id_lgs_pengeluaran', $fixtures['explicitIssue']->id)
+            ->update(['jumlah' => 1]);
+    });
+
+    $subHalfDetail = $this->getJson(route('v1.logistics.goods-issues.show', $fixtures['explicitIssue']->id))->assertOk();
+    $subHalfSummary = $this->getJson(route('v1.logistics.goods-issues.summary', [
+        'warehouse_id' => $fixtures['mainWarehouse']->id,
+    ]))->assertOk();
+
+    expect((float) $subHalfDetail->json('data.total_value'))->toBe(2.12)
+        ->and((float) $subHalfSummary->json('data.estimated_value'))->toBe(2.12);
 });

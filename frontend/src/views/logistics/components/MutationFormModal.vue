@@ -93,7 +93,7 @@ const availableStocks = computed(() => {
       medicineName: s.medicine_name ?? s.medicineName ?? s.name ?? '',
       unit: s.unit || 'Unit',
       availableStock: Number(s.available_stock ?? s.availableStock ?? 0),
-      unitPrice: Number(s.unit_price ?? s.unitPrice ?? s.price ?? 0),
+      unitPrice: Number(s.selling_price ?? s.sellingPrice ?? s.unit_price ?? s.unitPrice ?? s.price ?? 0),
       batchNumber: s.batch_number ?? s.batchNumber ?? null,
       expiredDate: s.expired_date ?? s.expiredDate ?? null
     }));

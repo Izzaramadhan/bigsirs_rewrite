@@ -774,6 +774,45 @@ describe('Mutation Module Integration & Component Tests', () => {
       expect(wrapper.emitted('submit')[2][0].idempotencyKey).not.toBe(firstKey);
     });
 
+    it('reads selling_price from warehouse-stocks API so lot prices and total preview do not render Rp0', async () => {
+      mutationsService.getWarehouseStocks.mockResolvedValue({
+        data: [
+          {
+            id: 201,
+            faktur_detail_id: 50,
+            medicine_id: 20,
+            medicine_code: 'OBT-5K',
+            medicine_name: 'Obat Lima Ribu',
+            unit: 'Tablet',
+            batch_number: 'BATCH-5K',
+            expired_date: '2027-12-01',
+            available_stock: 15,
+            purchase_price: 1200,
+            selling_price: 5000
+          }
+        ]
+      });
+
+      const wrapper = mount(MutationFormModal, {
+        props: {
+          isOpen: true,
+          warehouses: mockWarehouseList,
+          isSubmitting: false
+        },
+        global: { stubs: { teleport: true } }
+      });
+
+      await wrapper.find('#form-source-wh').setValue(1);
+      await wrapper.find('#form-source-wh').trigger('change');
+      await flushPromises();
+
+      await wrapper.find('#search-sediaan').setValue('Obat Lima Ribu');
+      expect(wrapper.text()).toContain('5.000');
+
+      await wrapper.find('.dropdown-result-item').trigger('click');
+      expect(wrapper.text()).toContain('Rp5.000');
+    });
+
     it('loads paginated stock options with "Muat lebih banyak" and allows multiple batches of same medicine', async () => {
       mutationsService.getWarehouseStocks
         .mockResolvedValueOnce({

@@ -112,8 +112,8 @@ final class StoreInvoiceRequest extends FormRequest
                 $discountType = $item['discount_type'] ?? 'percentage';
                 $discount = isset($item['discount']) && is_numeric($item['discount']) ? (float) $item['discount'] : 0.0;
                 $quantity = isset($item['quantity']) && is_numeric($item['quantity']) ? (float) $item['quantity'] : 0.0;
-                $price = isset($item['price']) && is_numeric($item['price']) ? (float) $item['price'] : 0.0;
-                $gross = $quantity * $price;
+                $price = isset($item['price']) && is_numeric($item['price']) ? round((float) $item['price'], 2) : 0.0;
+                $gross = round($quantity * $price, 2);
 
                 if (isset($item['price']) && is_numeric($item['price']) && ! self::hasAtMostFourDecimals($item['price'])) {
                     $validator->errors()->add("items.{$index}.price", 'Harga beli maksimal 4 angka di belakang koma.');

@@ -3,7 +3,6 @@
 namespace App\Actions\Logistics\PosSale;
 
 use App\Http\Requests\Logistics\PosSale\ListPosSalesRequest;
-use App\Models\Logistics\GoodsIssueDetail;
 use Illuminate\Support\Facades\DB;
 
 final class GetPosSaleSummary
@@ -21,20 +20,27 @@ final class GetPosSaleSummary
         $totalTransactions = (clone $filteredQuery)->reorder()->count();
         $todayTransactions = (clone $filteredQuery)->reorder()->whereDate('tanggal', now()->toDateString())->count();
 
-        $totalItemsSold = (float) GoodsIssueDetail::query()
-            ->whereIn('id_lgs_pengeluaran', clone $filteredIds)
-            ->where('status', 1)
-            ->sum('jumlah');
-
-        $totalSales = (float) (DB::table('lgs_pengeluaran_detail as d')
+        $totalItemsSold = 0.0;
+        $totalSales = 0.0;
+        $detailRows = DB::table('lgs_pengeluaran_detail as d')
             ->join('lgs_log_stok as s', 'd.id_lgs_log_stok', '=', 's.id')
             ->leftJoin('lgs_faktur_detail as fd', 's.id_lgs_faktur_detail', '=', 'fd.id')
             ->leftJoin('ref_obat as o', 'fd.id_obat', '=', 'o.id')
             ->whereIn('d.id_lgs_pengeluaran', clone $filteredIds)
             ->whereNull('d.deleted_at')
             ->where('d.status', 1)
-            ->selectRaw('COALESCE(SUM(ROUND(CAST(COALESCE(d.jumlah, 0) AS DECIMAL(20, 6)) * CAST((CASE WHEN s.harga_jual > 0 THEN s.harga_jual WHEN o.harga_jual > 0 THEN o.harga_jual ELSE 0 END) AS DECIMAL(20, 6)), 2)), 0) as total_val')
-            ->value('total_val') ?? 0);
+            ->selectRaw('COALESCE(d.jumlah, 0) as qty, (CASE WHEN s.harga_jual > 0 THEN s.harga_jual WHEN o.harga_jual > 0 THEN o.harga_jual ELSE 0 END) as unit_price')
+            ->cursor();
+
+        foreach ($detailRows as $row) {
+            /** @var object{qty: int|float|string|null, unit_price: int|float|string|null} $row */
+            $qty = (float) ($row->qty ?? 0);
+            $unitPrice = (float) ($row->unit_price ?? 0);
+            $totalItemsSold += $qty;
+            $totalSales += round($qty * $unitPrice, 2);
+        }
+
+        $totalSales = round($totalSales, 2);
 
         $averageValue = $totalTransactions > 0 ? round($totalSales / $totalTransactions, 2) : 0.0;
 

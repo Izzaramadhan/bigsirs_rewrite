@@ -495,7 +495,8 @@ const validateForm = () => {
       valid = false;
     }
 
-    const gross = (Number.isInteger(qtyNum) ? qtyNum : 0) * (Number.isNaN(priceNum) ? 0 : priceNum);
+    const roundedUnitPrice = Number.isNaN(priceNum) ? 0 : roundMoney(priceNum);
+    const gross = roundMoney((Number.isInteger(qtyNum) ? qtyNum : 0) * roundedUnitPrice);
     const disc = Number(item.discount) || 0;
     if (disc < 0) {
       clientErrors[`items.${index}.discount`] = 'Diskon tidak boleh negatif.';
