@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\V1\Auth\ActiveGroupController;
 use App\Http\Controllers\Api\V1\Auth\LoginController;
 use App\Http\Controllers\Api\V1\Auth\LogoutController;
 use App\Http\Controllers\Api\V1\Auth\MeController;
+use App\Http\Controllers\Api\V1\Logistics\InvoiceController;
 use App\Http\Controllers\Api\V1\MasterData\ActivityTypeController;
 use App\Http\Controllers\Api\V1\MasterData\ActivityTypeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\BedController;
@@ -100,6 +101,7 @@ use App\Http\Controllers\Api\V1\MasterData\WardController;
 use App\Http\Controllers\Api\V1\MasterData\WardOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\WarehouseController;
 use App\Http\Controllers\Api\V1\MasterData\WarehouseOptionsController;
+use App\Models\Logistics\Invoice;
 use App\Models\MasterData\ActivityType;
 use App\Models\MasterData\Bed;
 use App\Models\MasterData\Building;
@@ -507,7 +509,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('lookups/medicines', MedicineOptionsController::class)
             ->name('lookups.medicines')
-            ->middleware('menu:'.implode(',', [Medicine::MENU_LINK, MedicinePackage::MENU_LINK]));
+            ->middleware('menu:'.implode(',', [Medicine::MENU_LINK, MedicinePackage::MENU_LINK, Invoice::MENU_LINK]));
 
         Route::middleware('menu:'.MedicineRoute::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['medicine_route' => '[0-9]+'])->group(function () {
@@ -527,9 +529,11 @@ Route::prefix('v1')->name('v1.')->group(function () {
                     ->name('suppliers.status');
                 Route::apiResource('suppliers', SupplierController::class);
             });
-
-            Route::get('lookups/suppliers', SupplierOptionsController::class)->name('lookups.suppliers');
         });
+
+        Route::get('lookups/suppliers', SupplierOptionsController::class)
+            ->name('lookups.suppliers')
+            ->middleware('menu:'.implode(',', [Supplier::MENU_LINK, Invoice::MENU_LINK]));
 
         Route::middleware('menu:'.Warehouse::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['warehouse' => '[0-9]+'])->group(function () {
@@ -541,7 +545,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('lookups/warehouses', WarehouseOptionsController::class)
             ->name('lookups.warehouses')
-            ->middleware('menu:'.implode(',', [Warehouse::MENU_LINK, Polyclinic::MENU_LINK]));
+            ->middleware('menu:'.implode(',', [Warehouse::MENU_LINK, Polyclinic::MENU_LINK, Invoice::MENU_LINK]));
 
         Route::middleware('menu:'.MedicationSigna::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['medication_signa' => '[0-9]+'])->group(function () {
@@ -664,5 +668,15 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::get('lookups/follow-up-handlings', FollowUpHandlingOptionsController::class)
             ->name('lookups.follow-up-handlings')
             ->middleware('menu:'.FollowUpHandling::MENU_LINK);
+
+        Route::middleware('menu:'.Invoice::MENU_LINK)->group(function () {
+            Route::prefix('logistics')->name('logistics.')->where(['invoice' => '[0-9]+'])->group(function () {
+                Route::get('invoices/summary', [InvoiceController::class, 'summary'])->name('invoices.summary');
+                Route::get('invoices/export', [InvoiceController::class, 'export'])->name('invoices.export');
+                Route::get('invoices', [InvoiceController::class, 'index'])->name('invoices.index');
+                Route::post('invoices', [InvoiceController::class, 'store'])->name('invoices.store');
+                Route::get('invoices/{invoice}', [InvoiceController::class, 'show'])->name('invoices.show');
+            });
+        });
     });
 });

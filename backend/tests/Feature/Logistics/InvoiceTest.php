@@ -1,0 +1,570 @@
+<?php
+
+use App\Enums\ActiveFlag;
+use App\Models\Logistics\Invoice;
+use App\Models\Logistics\InvoiceDetail;
+use App\Models\Logistics\StockLog;
+use App\Models\MasterData\District;
+use App\Models\MasterData\Medicine;
+use App\Models\MasterData\MedicineUnit;
+use App\Models\MasterData\Supplier;
+use App\Models\MasterData\Warehouse;
+use App\Models\User;
+use App\Support\Editor;
+use Illuminate\Support\Facades\DB;
+use Tests\Support\Auth;
+
+beforeEach(function (): void {
+    $this->staff = User::factory()->create();
+});
+
+it('mengatur izin CRUD Faktur dan akses baca lookup terkait berdasarkan izin menu', function (): void {
+    $this->getJson(route('v1.logistics.invoices.index'))->assertUnauthorized();
+    $this->getJson(route('v1.logistics.invoices.summary'))->assertUnauthorized();
+    $this->getJson(route('v1.logistics.invoices.export'))->assertUnauthorized();
+    $this->postJson(route('v1.logistics.invoices.store'), [])->assertUnauthorized();
+    $this->getJson(route('v1.lookups.suppliers'))->assertUnauthorized();
+    $this->getJson(route('v1.lookups.medicines'))->assertUnauthorized();
+    $this->getJson(route('v1.lookups.warehouses'))->assertUnauthorized();
+
+    // Grup tanpa menu logistik atau master terkait mendapat 403
+    Auth::signIn(User::factory()->create(), menus: [District::MENU_LINK]);
+    $this->getJson(route('v1.logistics.invoices.index'))->assertForbidden();
+    $this->getJson(route('v1.logistics.invoices.summary'))->assertForbidden();
+    $this->getJson(route('v1.logistics.invoices.export'))->assertForbidden();
+    $this->postJson(route('v1.logistics.invoices.store'), [])->assertForbidden();
+    $this->getJson(route('v1.lookups.suppliers'))->assertForbidden();
+    $this->getJson(route('v1.lookups.medicines'))->assertForbidden();
+    $this->getJson(route('v1.lookups.warehouses'))->assertForbidden();
+
+    // Pemilik lookup Master Data dapat membaca lookup masing-masing tetapi mendapat 403 di endpoint Faktur
+    Auth::signIn(User::factory()->create(), menus: [Supplier::MENU_LINK]);
+    $this->getJson(route('v1.lookups.suppliers'))->assertOk();
+    $this->getJson(route('v1.logistics.invoices.index'))->assertForbidden();
+    $this->postJson(route('v1.logistics.invoices.store'), [])->assertForbidden();
+
+    Auth::signIn(User::factory()->create(), menus: [Medicine::MENU_LINK]);
+    $this->getJson(route('v1.lookups.medicines'))->assertOk();
+    $this->getJson(route('v1.logistics.invoices.index'))->assertForbidden();
+
+    Auth::signIn(User::factory()->create(), menus: [Warehouse::MENU_LINK]);
+    $this->getJson(route('v1.lookups.warehouses'))->assertOk();
+    $this->getJson(route('v1.logistics.invoices.index'))->assertForbidden();
+
+    // Grup pemilik modul Faktur bisa mengakses lookup baca-saja dan endpoint Faktur, tetapi ditolak pada CRUD Master Data
+    Auth::signIn($this->staff, menus: [Invoice::MENU_LINK]);
+    $this->getJson(route('v1.lookups.suppliers'))->assertOk();
+    $this->getJson(route('v1.lookups.medicines'))->assertOk();
+    $this->getJson(route('v1.lookups.warehouses'))->assertOk();
+    $this->getJson(route('v1.logistics.invoices.index'))->assertOk();
+    $this->getJson(route('v1.logistics.invoices.summary'))->assertOk();
+    $this->get(route('v1.logistics.invoices.export'))->assertOk();
+
+    $this->getJson(route('v1.master-data.suppliers.index'))->assertForbidden();
+    $this->postJson(route('v1.master-data.suppliers.store'), ['name' => 'PT Uji'])->assertForbidden();
+    $this->getJson(route('v1.master-data.medicines.index'))->assertForbidden();
+    $this->getJson(route('v1.master-data.warehouses.index'))->assertForbidden();
+});
+
+it('membuat faktur lunas dan belum lunas dengan perhitungan server, lgs_log_stok, dan audit lengkap', function (): void {
+    $supplier = Editor::actAs($this->staff->id, fn (): Supplier => Supplier::create([
+        'nama' => 'PT Kimia Farma',
+        'telp' => '0215550101',
+        'alamat' => 'Jakarta Pusat',
+        'status' => 1,
+    ]));
+
+    $warehouse = Editor::actAs($this->staff->id, fn (): Warehouse => Warehouse::create([
+        'kode' => 'GDG-01',
+        'nama' => 'Gudang Utama Farmasi',
+        'status' => ActiveFlag::Active,
+    ]));
+
+    $unit = Editor::actAs($this->staff->id, fn (): MedicineUnit => MedicineUnit::create([
+        'nama' => 'Box',
+        'status' => '1',
+    ]));
+
+    $medicineA = Editor::actAs($this->staff->id, fn (): Medicine => Medicine::create([
+        'kode' => 'MED-A',
+        'nama' => 'Paracetamol 500mg',
+        'id_satuan_obat' => $unit->id,
+        'status' => '1',
+    ]));
+
+    $medicineB = Editor::actAs($this->staff->id, fn (): Medicine => Medicine::create([
+        'kode' => 'MED-B',
+        'nama' => 'Amoxicillin 500mg',
+        'id_satuan_obat' => $unit->id,
+        'status' => '1',
+    ]));
+
+    Auth::signIn($this->staff, menus: [Invoice::MENU_LINK]);
+
+    // 1. Faktur Belum Lunas dengan PPN 11%, diskon persentase + nominal, margin, dan repack
+    $created = $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => ' FKT-2026-001 ',
+        'invoice_date' => '2026-12-01',
+        'due_date' => '2026-12-31',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Belum Lunas',
+        'tax_type' => 'ppn_11',
+        'notes' => ' Pengiriman batch pertama ',
+        'items' => [
+            [
+                'medicine_id' => $medicineA->id,
+                'quantity' => 10,
+                'price' => 10000,
+                'discount_type' => 'percentage',
+                'discount' => 10, // Rp 10.000
+                'is_repack' => false,
+                'margin' => 0.25, // harga jual = 12.500
+                'batch_number' => ' BATCH-A1 ',
+                'expired_date' => '2028-06-30',
+            ],
+            [
+                'medicine_id' => $medicineB->id,
+                'quantity' => 5,
+                'price' => 20000,
+                'discount_type' => 'nominal',
+                'discount' => 5000, // Rp 5.000
+                'is_repack' => true,
+                'margin' => 0.20, // harga jual = 24.000
+                'batch_number' => 'BATCH-B2',
+                'expired_date' => '2028-12-31',
+            ],
+        ],
+    ])
+        ->assertCreated()
+        ->assertJsonPath('data.invoice_number', 'FKT-2026-001')
+        ->assertJsonPath('data.status', 'Belum Lunas')
+        ->assertJsonPath('data.tax_type', 'ppn_11')
+        ->assertJsonPath('data.subtotal_amount', 200000)
+        ->assertJsonPath('data.discount_amount', 15000)
+        ->assertJsonPath('data.tax_amount', 20350)
+        ->assertJsonPath('data.total_amount', 205350)
+        ->assertJsonPath('data.paid_amount', 0)
+        ->assertJsonPath('data.paid_at', null)
+        ->assertJsonPath('data.warehouse_id', $warehouse->id)
+        ->assertJsonPath('data.warehouse_name', 'Gudang Utama Farmasi')
+        ->assertJsonCount(2, 'data.items');
+
+    $invoiceId = $created->json('data.id');
+
+    $this->assertDatabaseHas('lgs_faktur', [
+        'id' => $invoiceId,
+        'nomor' => 'FKT-2026-001',
+        'id_supplier' => $supplier->id,
+        'jumlah' => 200000,
+        'diskon' => 15000,
+        'ppn' => 20350,
+        'total' => 205350,
+        'lunas' => 0,
+        'jatuh_tempo' => '2026-12-31',
+        'id_user' => $this->staff->id,
+        'status' => 1,
+    ]);
+
+    $this->assertDatabaseHas('lgs_faktur_detail', [
+        'id_lgs_faktur' => $invoiceId,
+        'id_obat' => $medicineA->id,
+        'qty' => 10,
+        'qty_send' => 10,
+        'harga_beli' => 10000,
+        'diskon' => '10000',
+        'batch' => 'BATCH-A1',
+        'ed' => '2028-06-30',
+        'repackaged_status' => 0,
+        'id_user' => $this->staff->id,
+    ]);
+
+    $this->assertDatabaseHas('lgs_faktur_detail', [
+        'id_lgs_faktur' => $invoiceId,
+        'id_obat' => $medicineB->id,
+        'qty' => 5,
+        'qty_send' => 5,
+        'harga_beli' => 20000,
+        'diskon' => '5000',
+        'batch' => 'BATCH-B2',
+        'ed' => '2028-12-31',
+        'repackaged_status' => 1,
+        'id_user' => $this->staff->id,
+    ]);
+
+    $detailA = InvoiceDetail::query()->where('id_lgs_faktur', $invoiceId)->where('id_obat', $medicineA->id)->firstOrFail();
+    $this->assertDatabaseHas('lgs_log_stok', [
+        'id_lgs_faktur_detail' => $detailA->id,
+        'id_gudang' => $warehouse->id,
+        'qty' => 10,
+        'harga_jual' => 12500,
+        'id_user' => $this->staff->id,
+        'status' => 1,
+    ]);
+
+    // 2. Detail (show)
+    $this->getJson(route('v1.logistics.invoices.show', $invoiceId))
+        ->assertOk()
+        ->assertJsonPath('data.items.0.medicine_name', 'Paracetamol 500mg')
+        ->assertJsonPath('data.items.0.unit', 'Box')
+        ->assertJsonPath('data.items.0.subtotal', 90000)
+        ->assertJsonPath('data.items.0.selling_price', 12500)
+        ->assertJsonPath('data.items.1.is_repack', true)
+        ->assertJsonPath('data.items.1.subtotal', 95000);
+
+    // 3. Faktur Lunas (jatuh tempo dikosongkan dan jumlah_bayar = total)
+    $paid = $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => 'FKT-2026-002',
+        'invoice_date' => '2026-12-05',
+        'due_date' => '2026-12-20',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [
+            [
+                'medicine_id' => $medicineA->id,
+                'quantity' => 3,
+                'price' => 15000,
+                'discount_type' => 'percentage',
+                'discount' => 0,
+                'margin' => 0,
+                'batch_number' => 'BATCH-C1',
+                'expired_date' => '2029-01-01',
+            ],
+        ],
+    ])
+        ->assertCreated()
+        ->assertJsonPath('data.status', 'Lunas')
+        ->assertJsonPath('data.due_date', null)
+        ->assertJsonPath('data.total_amount', 45000)
+        ->assertJsonPath('data.paid_amount', 45000);
+
+    expect($paid->json('data.paid_at'))->not->toBeNull();
+});
+
+it('menolak input tidak valid (422) termasuk kuantitas pecahan, nomor duplikat, batas kolom, dan rollback transaksi', function (): void {
+    $supplier = Editor::actAs($this->staff->id, fn (): Supplier => Supplier::create([
+        'nama' => 'PT Aktif',
+        'status' => 1,
+    ]));
+    $inactiveSupplier = Editor::actAs($this->staff->id, fn (): Supplier => Supplier::create([
+        'nama' => 'PT Nonaktif',
+        'status' => 0,
+    ]));
+
+    $warehouse = Editor::actAs($this->staff->id, fn (): Warehouse => Warehouse::create([
+        'kode' => 'GDG-01',
+        'nama' => 'Gudang Aktif',
+        'status' => ActiveFlag::Active,
+    ]));
+    $inactiveWarehouse = Editor::actAs($this->staff->id, fn (): Warehouse => Warehouse::create([
+        'kode' => 'GDG-00',
+        'nama' => 'Gudang Nonaktif',
+        'status' => ActiveFlag::Inactive,
+    ]));
+
+    $medicine = Editor::actAs($this->staff->id, fn (): Medicine => Medicine::create([
+        'kode' => 'OBT-1',
+        'nama' => 'Obat Aktif',
+        'status' => '1',
+    ]));
+    $inactiveMedicine = Editor::actAs($this->staff->id, fn (): Medicine => Medicine::create([
+        'kode' => 'OBT-0',
+        'nama' => 'Obat Nonaktif',
+        'status' => '0',
+    ]));
+
+    Auth::signIn($this->staff, menus: [Invoice::MENU_LINK]);
+
+    // Kuantitas pecahan wajib 422 (tidak dibulatkan diam-diam)
+    $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => 'FKT-FRAC-1',
+        'invoice_date' => '2026-12-01',
+        'due_date' => '2026-12-10',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Belum Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 1.5,
+            'price' => 5000,
+            'discount_type' => 'percentage',
+            'discount' => 0,
+            'batch_number' => 'B-1',
+            'expired_date' => '2028-01-01',
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['items.0.quantity']);
+
+    // Jatuh tempo wajib saat Belum Lunas & tidak boleh sebelum tanggal faktur
+    $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => 'FKT-DUE-1',
+        'invoice_date' => '2026-12-10',
+        'due_date' => '2026-12-01',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Belum Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 2,
+            'price' => 5000,
+            'discount_type' => 'percentage',
+            'discount' => 0,
+            'batch_number' => 'B-1',
+            'expired_date' => '2028-01-01',
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['due_date']);
+
+    // Batas panjang nomor (50) & batch (50), plus supplier/gudang/obat nonaktif -> seluruhnya 422 dan 0 baris tersimpan
+    $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => str_repeat('X', 51),
+        'invoice_date' => '2026-12-01',
+        'supplier_id' => $inactiveSupplier->id,
+        'warehouse_id' => $inactiveWarehouse->id,
+        'status' => 'Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $inactiveMedicine->id,
+            'quantity' => 2,
+            'price' => 5000,
+            'discount_type' => 'percentage',
+            'discount' => 101,
+            'batch_number' => str_repeat('B', 51),
+            'expired_date' => '2028-01-01',
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors([
+        'invoice_number',
+        'supplier_id',
+        'warehouse_id',
+        'items.0.medicine_id',
+        'items.0.discount',
+        'items.0.batch_number',
+    ]);
+
+    // Rollback atomik: jika item ke-2 gagal validasi di server, item ke-1 dan header ikut batal
+    $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => 'FKT-ROLLBACK-1',
+        'invoice_date' => '2026-12-01',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [
+            [
+                'medicine_id' => $medicine->id,
+                'quantity' => 5,
+                'price' => 1000,
+                'discount_type' => 'percentage',
+                'discount' => 0,
+                'batch_number' => 'OK-1',
+                'expired_date' => '2028-01-01',
+            ],
+            [
+                'medicine_id' => $inactiveMedicine->id,
+                'quantity' => 5,
+                'price' => 1000,
+                'discount_type' => 'percentage',
+                'discount' => 0,
+                'batch_number' => 'BAD-2',
+                'expired_date' => '2028-01-01',
+            ],
+        ],
+    ])->assertUnprocessable();
+
+    expect(Invoice::query()->withDeleted()->count())->toBe(0)
+        ->and(InvoiceDetail::query()->withDeleted()->count())->toBe(0)
+        ->and(StockLog::query()->withDeleted()->count())->toBe(0);
+
+    // Nomor faktur unik
+    $validPayload = [
+        'invoice_number' => 'FKT-UNIK-01',
+        'invoice_date' => '2026-12-01',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 2,
+            'price' => 1000,
+            'discount_type' => 'percentage',
+            'discount' => 0,
+            'batch_number' => 'BATCH-1',
+            'expired_date' => '2028-01-01',
+        ]],
+    ];
+
+    $this->postJson(route('v1.logistics.invoices.store'), $validPayload)->assertCreated();
+    $this->postJson(route('v1.logistics.invoices.store'), $validPayload)
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['invoice_number']);
+});
+
+it('memfilter daftar, summary, ekspor CSV dengan proteksi formula injection, membaca data historis SIMRS, dan bebas N+1', function (): void {
+    $supplierA = Editor::actAs($this->staff->id, fn (): Supplier => Supplier::create([
+        'nama' => 'PT Kimia Farma',
+        'status' => 1,
+    ]));
+    $supplierB = Editor::actAs($this->staff->id, fn (): Supplier => Supplier::create([
+        'nama' => '=SUM(A1) Supplier',
+        'status' => 1,
+    ]));
+
+    $warehouseA = Editor::actAs($this->staff->id, fn (): Warehouse => Warehouse::create([
+        'kode' => 'GDG-A',
+        'nama' => 'Gudang Utama',
+        'status' => ActiveFlag::Active,
+    ]));
+    $warehouseB = Editor::actAs($this->staff->id, fn (): Warehouse => Warehouse::create([
+        'kode' => 'GDG-B',
+        'nama' => 'Gudang IGD',
+        'status' => ActiveFlag::Active,
+    ]));
+
+    $medicine = Editor::actAs($this->staff->id, fn (): Medicine => Medicine::create([
+        'kode' => 'OBT-01',
+        'nama' => 'Paracetamol',
+        'status' => '1',
+    ]));
+
+    Auth::signIn($this->staff, menus: [Invoice::MENU_LINK]);
+
+    // 1. Faktur Lunas di Gudang A
+    $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => 'FKT-PAID-01',
+        'invoice_date' => '2026-11-01',
+        'supplier_id' => $supplierA->id,
+        'warehouse_id' => $warehouseA->id,
+        'status' => 'Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 10,
+            'price' => 10000,
+            'discount_type' => 'nominal',
+            'discount' => 0,
+            'batch_number' => 'B1',
+            'expired_date' => '2028-01-01',
+        ]],
+    ])->assertCreated();
+
+    // 2. Faktur Belum Lunas & lewat jatuh tempo di Gudang B dengan nomor berpotensi formula
+    $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => '=1+1-FKT',
+        'invoice_date' => '2026-10-01',
+        'due_date' => '2026-10-15',
+        'supplier_id' => $supplierB->id,
+        'warehouse_id' => $warehouseB->id,
+        'status' => 'Belum Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 5,
+            'price' => 10000,
+            'discount_type' => 'nominal',
+            'discount' => 0,
+            'batch_number' => 'B2',
+            'expired_date' => '2028-01-01',
+        ]],
+    ])->assertCreated();
+
+    // 3. Data historis SIMRS: lunas = NULL, diskon detail = '0,5' (50%), jatuh_tempo = null
+    $legacyInvoice = Editor::actAs($this->staff->id, fn (): Invoice => Invoice::create([
+        'nomor' => 'SIMRS-LEGACY-1',
+        'id_supplier' => $supplierA->id,
+        'tanggal' => '2026-09-01',
+        'jumlah' => 25000,
+        'diskon' => 0,
+        'ppn' => 0,
+        'total' => 25000,
+        'lunas' => null,
+        'jatuh_tempo' => null,
+        'status' => 1,
+    ]));
+    Editor::actAs($this->staff->id, fn (): InvoiceDetail => InvoiceDetail::create([
+        'id_lgs_faktur' => $legacyInvoice->id,
+        'id_obat' => $medicine->id,
+        'qty' => 500,
+        'harga_beli' => 100,
+        'diskon' => '0,5',
+        'ed' => '2027-01-01',
+        'batch' => 'LEG-1',
+        'status' => 1,
+    ]));
+
+    // Summary keseluruhan (1 Lunas = 100.000, 2 Belum Lunas [termasuk lunas NULL] = 75.000, 1 overdue)
+    $this->getJson(route('v1.logistics.invoices.summary'))
+        ->assertOk()
+        ->assertJsonPath('data.total_count', 3)
+        ->assertJsonPath('data.total_amount', 175000)
+        ->assertJsonPath('data.paid_count', 1)
+        ->assertJsonPath('data.paid_amount', 100000)
+        ->assertJsonPath('data.unpaid_count', 2)
+        ->assertJsonPath('data.unpaid_amount', 75000)
+        ->assertJsonPath('data.overdue_count', 1);
+
+    // Filter warehouse_id = B & summary terfilter sinkron
+    $this->getJson(route('v1.logistics.invoices.index', ['warehouse_id' => $warehouseB->id]))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.invoice_number', '=1+1-FKT');
+
+    $this->getJson(route('v1.logistics.invoices.summary', ['warehouse_id' => $warehouseB->id]))
+        ->assertOk()
+        ->assertJsonPath('data.total_count', 1)
+        ->assertJsonPath('data.total_amount', 50000);
+
+    // Detail faktur historis membaca diskon '0,5' (50% dari 50.000 = 25.000)
+    $this->getJson(route('v1.logistics.invoices.show', $legacyInvoice->id))
+        ->assertOk()
+        ->assertJsonPath('data.status', 'Belum Lunas')
+        ->assertJsonPath('data.items.0.discount_type', 'percentage')
+        ->assertJsonPath('data.items.0.discount', 50)
+        ->assertJsonPath('data.items.0.subtotal', 25000);
+
+    // Ekspor CSV mengikuti filter & menetralkan formula berbahaya
+    $csvResponse = $this->get(route('v1.logistics.invoices.export', ['warehouse_id' => $warehouseB->id]));
+    $csvResponse->assertOk();
+    $csvContent = $csvResponse->streamedContent();
+    expect($csvContent)
+        ->toContain('Nomor Faktur')
+        ->toContain("'=1+1-FKT")
+        ->toContain("'=SUM(A1) Supplier")
+        ->not->toContain('FKT-PAID-01');
+
+    // Bebas N+1: menambah faktur tidak menambah jumlah query index
+    DB::enableQueryLog();
+    $this->getJson(route('v1.logistics.invoices.index', ['per_page' => 15]))->assertOk();
+    $baselineQueryCount = count(DB::getQueryLog());
+    DB::flushQueryLog();
+    DB::disableQueryLog();
+
+    for ($i = 1; $i <= 3; $i++) {
+        $this->postJson(route('v1.logistics.invoices.store'), [
+            'invoice_number' => "FKT-N1-{$i}",
+            'invoice_date' => '2026-11-10',
+            'supplier_id' => $supplierA->id,
+            'warehouse_id' => $warehouseA->id,
+            'status' => 'Lunas',
+            'tax_type' => 'non_tax',
+            'items' => [[
+                'medicine_id' => $medicine->id,
+                'quantity' => 1,
+                'price' => 1000,
+                'discount_type' => 'nominal',
+                'discount' => 0,
+                'batch_number' => "B-{$i}",
+                'expired_date' => '2028-01-01',
+            ]],
+        ])->assertCreated();
+    }
+
+    DB::enableQueryLog();
+    $this->getJson(route('v1.logistics.invoices.index', ['per_page' => 15]))->assertOk()->assertJsonCount(6, 'data');
+    $scaledQueryCount = count(DB::getQueryLog());
+    DB::disableQueryLog();
+
+    expect($scaledQueryCount)->toBe($baselineQueryCount);
+});

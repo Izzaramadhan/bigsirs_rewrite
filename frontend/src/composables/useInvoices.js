@@ -1,766 +1,527 @@
-import { ref, reactive, computed } from 'vue';
-import { initialInvoices, mockSuppliers, mockMedicines } from '@/mocks/invoices';
+import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { invoicesService } from '@/services/logistics/invoices.service';
 
-export function useInvoices() {
-  const invoices = ref(JSON.parse(JSON.stringify(initialInvoices)));
-  const suppliers = ref(mockSuppliers);
-  const medicines = ref(mockMedicines);
-  const warehouses = ref([{ id: 1, name: 'Gudang Utama', code: 'GDF' }]);
+const SORT_FIELD_MAP = {
+  invoiceDate: 'invoice_date',
+  invoiceNumber: 'invoice_number',
+  dueDate: 'due_date',
+  totalAmount: 'total_amount',
+  status: 'status',
+  id: 'id',
+};
+
+const emptySummary = () => ({
+  totalCount: 0,
+  totalAmount: 0,
+  paidCount: 0,
+  paidAmount: 0,
+  paidPercentage: '0',
+  unpaidCount: 0,
+  unpaidAmount: 0,
+  unpaidPercentage: '0',
+  overdueCount: 0,
+});
+
+export function normalizeInvoiceItem(item) {
+  return {
+    id: item.id,
+    medicineId: item.medicine_id ?? item.medicineId ?? null,
+    medicineCode: item.medicine_code ?? item.medicineCode ?? null,
+    medicineName: item.medicine_name ?? item.medicineName ?? '-',
+    unit: item.unit ?? '-',
+    quantity: Number(item.quantity ?? 0),
+    qtySend: item.qty_send != null ? Number(item.qty_send) : null,
+    price: Number(item.price ?? 0),
+    discountType: item.discount_type ?? item.discountType ?? 'nominal',
+    discount: Number(item.discount ?? 0),
+    discountAmount: Number(item.discount_amount ?? item.discountAmount ?? 0),
+    subtotal: Number(item.subtotal ?? 0),
+    isRepack: Boolean(item.is_repack ?? item.isRepack),
+    margin: item.margin != null ? Number(item.margin) : null,
+    sellingPrice: item.selling_price != null ? Number(item.selling_price) : null,
+    warehouseId: item.warehouse_id ?? item.warehouseId ?? null,
+    warehouseName: item.warehouse_name ?? item.warehouseName ?? null,
+    batchNumber: item.batch_number ?? item.batchNumber ?? '-',
+    expiredDate: item.expired_date ?? item.expiredDate ?? null,
+  };
+}
+
+export function normalizeInvoice(inv) {
+  const rawItems = Array.isArray(inv.items) ? inv.items : [];
+
+  return {
+    id: inv.id,
+    invoiceNumber: inv.invoice_number ?? inv.invoiceNumber ?? '-',
+    invoiceDate: inv.invoice_date ?? inv.invoiceDate ?? null,
+    dueDate: inv.due_date ?? inv.dueDate ?? null,
+    supplierId: inv.supplier_id ?? inv.supplierId ?? null,
+    supplierName: inv.supplier_name ?? inv.supplierName ?? '-',
+    supplierPhone: inv.supplier_phone ?? inv.supplierPhone ?? null,
+    supplierAddress: inv.supplier_address ?? inv.supplierAddress ?? null,
+    warehouseId: inv.warehouse_id ?? inv.warehouseId ?? null,
+    warehouseName: inv.warehouse_name ?? inv.warehouseName ?? null,
+    status: inv.status ?? 'Belum Lunas',
+    taxType: inv.tax_type ?? inv.taxType ?? 'non_tax',
+    taxRate: Number(inv.tax_rate ?? inv.taxRate ?? 0),
+    subtotalAmount: Number(inv.subtotal_amount ?? inv.subtotalAmount ?? 0),
+    discountAmount: Number(inv.discount_amount ?? inv.discountAmount ?? 0),
+    taxAmount: Number(inv.tax_amount ?? inv.taxAmount ?? 0),
+    totalAmount: Number(inv.total_amount ?? inv.totalAmount ?? 0),
+    paidAmount: Number(inv.paid_amount ?? inv.paidAmount ?? 0),
+    paidAt: inv.paid_at ?? inv.paidAt ?? null,
+    notes: inv.notes ?? null,
+    items: rawItems.map(normalizeInvoiceItem),
+  };
+}
+
+export function normalizeSummary(data) {
+  if (!data) {
+    return emptySummary();
+  }
+
+  return {
+    totalCount: Number(data.total_count ?? data.totalCount ?? 0),
+    totalAmount: Number(data.total_amount ?? data.totalAmount ?? 0),
+    paidCount: Number(data.paid_count ?? data.paidCount ?? 0),
+    paidAmount: Number(data.paid_amount ?? data.paidAmount ?? 0),
+    paidPercentage: String(data.paid_percentage ?? data.paidPercentage ?? '0'),
+    unpaidCount: Number(data.unpaid_count ?? data.unpaidCount ?? 0),
+    unpaidAmount: Number(data.unpaid_amount ?? data.unpaidAmount ?? 0),
+    unpaidPercentage: String(data.unpaid_percentage ?? data.unpaidPercentage ?? '0'),
+    overdueCount: Number(data.overdue_count ?? data.overdueCount ?? 0),
+  };
+}
+
+export function mapInvoiceCreatePayload(payload) {
+  return {
+    invoice_number: (payload.invoiceNumber ?? '').trim(),
+    invoice_date: payload.invoiceDate,
+    due_date: payload.status === 'Lunas' ? null : (payload.dueDate || null),
+    supplier_id: payload.supplierId ? Number(payload.supplierId) : null,
+    warehouse_id: payload.warehouseId ? Number(payload.warehouseId) : null,
+    status: payload.status || 'Belum Lunas',
+    tax_type: payload.taxType || 'non_tax',
+    notes: payload.notes ? String(payload.notes).trim() : null,
+    items: Array.isArray(payload.items)
+      ? payload.items.map((item) => ({
+          medicine_id: Number(item.medicineId),
+          quantity: Number(item.quantity),
+          price: Number(item.price),
+          discount_type: item.discountType === 'nominal' ? 'nominal' : 'percentage',
+          discount: item.discount !== undefined && item.discount !== null && item.discount !== ''
+            ? Number(item.discount)
+            : 0,
+          is_repack: Boolean(item.isRepack),
+          margin: item.margin !== undefined && item.margin !== null && item.margin !== ''
+            ? Number(item.margin)
+            : 0,
+          batch_number: (item.batchNumber ?? '').trim(),
+          expired_date: item.expiredDate,
+        }))
+      : [],
+  };
+}
+
+export function useInvoices(options = {}) {
+  const { autoFetch = true } = options;
+
+  const invoices = ref([]);
+  const summary = ref(emptySummary());
+  const warehouses = ref([]);
+  const warehousesLoading = ref(false);
+  const warehousesError = ref('');
 
   const loading = ref(false);
+  const summaryLoading = ref(false);
   const submitting = ref(false);
-  const error = ref(null);
+  const exporting = ref(false);
+  const error = ref('');
+  const exportError = ref('');
 
-  const defaultFilters = () => ({
-    invoiceNumber: '',
+  const detailLoading = ref(false);
+  const detailError = ref('');
+
+  let latestListRequestId = 0;
+  let latestSummaryRequestId = 0;
+  let latestDetailRequestId = 0;
+
+  const appliedFilters = reactive({
+    search: '',
     supplierId: '',
+    warehouseId: '',
     status: '',
     invoiceDateStart: '',
     invoiceDateEnd: '',
     dueDateStart: '',
     dueDateEnd: '',
-    search: ''
   });
 
-  const filters = reactive(defaultFilters());
-  const appliedFilters = reactive(defaultFilters());
+  const filters = reactive({
+    supplierId: '',
+    warehouseId: '',
+    status: '',
+    invoiceDateStart: '',
+    invoiceDateEnd: '',
+    dueDateStart: '',
+    dueDateEnd: '',
+  });
 
+  const searchQuery = ref('');
   const sort = reactive({
     column: 'invoiceDate',
-    direction: 'desc'
+    direction: 'desc',
   });
 
   const pagination = reactive({
-    current_page: 1,
-    per_page: 10
+    page: 1,
+    perPage: 10,
+    total: 0,
+    lastPage: 1,
+    from: 0,
+    to: 0,
   });
 
-  // Check if a due date is overdue compared to real current date
-  const isOverdue = (dueDate, status) => {
-    if (status === 'Lunas' || !dueDate) return false;
-    const due = new Date(dueDate);
-    const now = new Date();
-    due.setHours(0, 0, 0, 0);
-    now.setHours(0, 0, 0, 0);
-    return due < now;
+  const paginationInfo = computed(() => ({
+    current_page: pagination.page,
+    per_page: pagination.perPage,
+    last_page: pagination.lastPage,
+    total: pagination.total,
+    from: pagination.from,
+    to: pagination.to,
+  }));
+
+  const hasActiveFilters = computed(() => Boolean(
+    appliedFilters.search
+    || appliedFilters.supplierId
+    || appliedFilters.warehouseId
+    || appliedFilters.status
+    || appliedFilters.invoiceDateStart
+    || appliedFilters.invoiceDateEnd
+    || appliedFilters.dueDateStart
+    || appliedFilters.dueDateEnd
+  ));
+
+  const buildFilterParams = () => {
+    const params = {};
+    if (appliedFilters.search) params.search = appliedFilters.search;
+    if (appliedFilters.supplierId) params.supplier_id = appliedFilters.supplierId;
+    if (appliedFilters.warehouseId) params.warehouse_id = appliedFilters.warehouseId;
+    if (appliedFilters.status) params.status = appliedFilters.status;
+    if (appliedFilters.invoiceDateStart) params.invoice_date_start = appliedFilters.invoiceDateStart;
+    if (appliedFilters.invoiceDateEnd) params.invoice_date_end = appliedFilters.invoiceDateEnd;
+    if (appliedFilters.dueDateStart) params.due_date_start = appliedFilters.dueDateStart;
+    if (appliedFilters.dueDateEnd) params.due_date_end = appliedFilters.dueDateEnd;
+    return params;
   };
 
-  const getDueStatusText = (invoice) => {
-    if (!invoice || invoice.status === 'Lunas' || !invoice.dueDate) {
-      return '';
-    }
+  const fetchInvoices = async () => {
+    const requestId = ++latestListRequestId;
+    loading.value = true;
+    error.value = '';
 
-    const due = new Date(invoice.dueDate);
-    if (isNaN(due.getTime())) return '';
-    const now = new Date();
-    due.setHours(0, 0, 0, 0);
-    now.setHours(0, 0, 0, 0);
+    try {
+      const params = {
+        ...buildFilterParams(),
+        page: pagination.page,
+        per_page: pagination.perPage,
+        sort: SORT_FIELD_MAP[sort.column] || 'invoice_date',
+        direction: sort.direction === 'asc' ? 'asc' : 'desc',
+      };
 
-    const diffTime = due.getTime() - now.getTime();
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-    if (diffDays < 0) {
-      return `(Lewat ${Math.abs(diffDays)} hari)`;
-    } else if (diffDays === 0) {
-      return '(Jatuh tempo hari ini)';
-    } else {
-      return `(Sisa ${diffDays} hari)`;
-    }
-  };
-
-  // Summary statistics computed automatically from invoices
-  const summary = computed(() => {
-    const all = invoices.value;
-    const totalCount = all.length;
-    const totalAmount = all.reduce((sum, inv) => sum + (Number(inv.totalAmount) || 0), 0);
-
-    const paidList = all.filter((inv) => inv.status === 'Lunas');
-    const paidCount = paidList.length;
-    const paidAmount = paidList.reduce((sum, inv) => sum + (Number(inv.totalAmount) || 0), 0);
-    const paidPercentage = totalCount > 0 ? ((paidCount / totalCount) * 100).toFixed(1) : '0';
-
-    const unpaidList = all.filter((inv) => inv.status !== 'Lunas');
-    const unpaidCount = unpaidList.length;
-    const unpaidAmount = unpaidList.reduce((sum, inv) => sum + (Number(inv.totalAmount) || 0), 0);
-    const unpaidPercentage = totalCount > 0 ? ((unpaidCount / totalCount) * 100).toFixed(1) : '0';
-
-    const overdueCount = unpaidList.filter((inv) => isOverdue(inv.dueDate, inv.status)).length;
-
-    return {
-      totalCount,
-      totalAmount,
-      paidCount,
-      paidAmount,
-      paidPercentage,
-      unpaidCount,
-      unpaidAmount,
-      unpaidPercentage,
-      overdueCount
-    };
-  });
-
-  // Filtered list
-  const filteredInvoices = computed(() => {
-    let result = [...invoices.value];
-
-    // Applied filters
-    if (appliedFilters.invoiceNumber) {
-      const q = appliedFilters.invoiceNumber.toLowerCase().trim();
-      result = result.filter(
-        (inv) =>
-          (inv.invoiceNumber && inv.invoiceNumber.toLowerCase().includes(q)) ||
-          (inv.referenceNumber && inv.referenceNumber.toLowerCase().includes(q))
-      );
-    }
-
-    if (appliedFilters.supplierId) {
-      result = result.filter(
-        (inv) => String(inv.supplierId) === String(appliedFilters.supplierId)
-      );
-    }
-
-    if (appliedFilters.status) {
-      result = result.filter((inv) => inv.status === appliedFilters.status);
-    }
-
-    if (appliedFilters.invoiceDateStart) {
-      result = result.filter((inv) => inv.invoiceDate >= appliedFilters.invoiceDateStart);
-    }
-
-    if (appliedFilters.invoiceDateEnd) {
-      result = result.filter((inv) => inv.invoiceDate <= appliedFilters.invoiceDateEnd);
-    }
-
-    if (appliedFilters.dueDateStart) {
-      result = result.filter((inv) => inv.dueDate >= appliedFilters.dueDateStart);
-    }
-
-    if (appliedFilters.dueDateEnd) {
-      result = result.filter((inv) => inv.dueDate <= appliedFilters.dueDateEnd);
-    }
-
-    // Search within results (instant search)
-    if (filters.search) {
-      const sq = filters.search.toLowerCase().trim();
-      result = result.filter((inv) => {
-        return (
-          (inv.invoiceNumber && inv.invoiceNumber.toLowerCase().includes(sq)) ||
-          (inv.referenceNumber && inv.referenceNumber.toLowerCase().includes(sq)) ||
-          (inv.supplierName && inv.supplierName.toLowerCase().includes(sq)) ||
-          (inv.notes && inv.notes.toLowerCase().includes(sq)) ||
-          (inv.items && inv.items.some((item) => item.medicineName && item.medicineName.toLowerCase().includes(sq)))
-        );
-      });
-    }
-
-    return result;
-  });
-
-  // Sorted list
-  const sortedInvoices = computed(() => {
-    const list = [...filteredInvoices.value];
-    const { column, direction } = sort;
-    const modifier = direction === 'asc' ? 1 : -1;
-
-    return list.sort((a, b) => {
-      let valA = a[column];
-      let valB = b[column];
-
-      if (column === 'totalAmount') {
-        return (Number(valA) - Number(valB)) * modifier;
+      const res = await invoicesService.getInvoices(params);
+      if (requestId !== latestListRequestId) {
+        return;
       }
 
-      if (typeof valA === 'string') {
-        return valA.localeCompare(valB || '') * modifier;
+      const items = Array.isArray(res?.data) ? res.data : [];
+      invoices.value = items.map(normalizeInvoice);
+
+      const meta = res?.meta || {};
+      pagination.page = Number(meta.current_page ?? pagination.page);
+      pagination.perPage = Number(meta.per_page ?? pagination.perPage);
+      pagination.total = Number(meta.total ?? items.length);
+      pagination.lastPage = Number(meta.last_page ?? 1);
+      pagination.from = Number(meta.from ?? (items.length > 0 ? 1 : 0));
+      pagination.to = Number(meta.to ?? items.length);
+    } catch (err) {
+      if (requestId !== latestListRequestId) {
+        return;
       }
-
-      if (valA < valB) return -1 * modifier;
-      if (valA > valB) return 1 * modifier;
-      return 0;
-    });
-  });
-
-  // Paginated list
-  const paginatedInvoices = computed(() => {
-    const start = (pagination.current_page - 1) * pagination.per_page;
-    const end = start + pagination.per_page;
-    return sortedInvoices.value.slice(start, end);
-  });
-
-  // Pagination info
-  const paginationInfo = computed(() => {
-    const total = sortedInvoices.value.length;
-    const perPage = pagination.per_page;
-    const lastPage = Math.max(1, Math.ceil(total / perPage));
-    const currentPage = Math.min(pagination.current_page, lastPage);
-    const from = total === 0 ? 0 : (currentPage - 1) * perPage + 1;
-    const to = total === 0 ? 0 : Math.min(currentPage * perPage, total);
-
-    return {
-      current_page: currentPage,
-      per_page: perPage,
-      last_page: lastPage,
-      total,
-      from,
-      to
-    };
-  });
-
-  const setPage = (page) => {
-    if (page >= 1 && page <= paginationInfo.value.last_page) {
-      pagination.current_page = page;
+      invoices.value = [];
+      pagination.total = 0;
+      pagination.lastPage = 1;
+      pagination.from = 0;
+      pagination.to = 0;
+      error.value = err?.response?.data?.message || 'Gagal memuat daftar faktur dari server.';
+    } finally {
+      if (requestId === latestListRequestId) {
+        loading.value = false;
+      }
     }
   };
 
-  const setPerPage = (perPage) => {
-    pagination.per_page = Number(perPage);
-    pagination.current_page = 1;
+  const fetchSummary = async () => {
+    const requestId = ++latestSummaryRequestId;
+    summaryLoading.value = true;
+
+    try {
+      const res = await invoicesService.getSummary(buildFilterParams());
+      if (requestId !== latestSummaryRequestId) {
+        return;
+      }
+      summary.value = normalizeSummary(res);
+    } catch {
+      if (requestId === latestSummaryRequestId) {
+        summary.value = emptySummary();
+      }
+    } finally {
+      if (requestId === latestSummaryRequestId) {
+        summaryLoading.value = false;
+      }
+    }
   };
 
-  const setSort = (column) => {
-    if (sort.column === column) {
-      sort.direction = sort.direction === 'asc' ? 'desc' : 'asc';
-    } else {
-      sort.column = column;
-      sort.direction = 'asc';
+  const fetchWarehouses = async () => {
+    warehousesLoading.value = true;
+    warehousesError.value = '';
+
+    try {
+      const res = await invoicesService.getWarehousesLookup();
+      const raw = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []);
+      warehouses.value = raw.map((wh) => ({
+        id: wh.id,
+        code: wh.code ?? null,
+        name: wh.name ?? wh.nama ?? '-',
+      }));
+    } catch (err) {
+      warehouses.value = [];
+      warehousesError.value = err?.response?.data?.message || 'Gagal memuat daftar gudang.';
+    } finally {
+      warehousesLoading.value = false;
     }
-    pagination.current_page = 1;
   };
+
+  const fetchAll = async () => {
+    await Promise.all([fetchInvoices(), fetchSummary()]);
+  };
+
+  let searchTimer = null;
+  watch(searchQuery, (val) => {
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      appliedFilters.search = String(val || '').trim();
+      pagination.page = 1;
+      fetchAll();
+    }, 300);
+  });
 
   const applyFilters = () => {
-    loading.value = true;
-    Object.assign(appliedFilters, {
-      invoiceNumber: filters.invoiceNumber,
-      supplierId: filters.supplierId,
-      status: filters.status,
-      invoiceDateStart: filters.invoiceDateStart,
-      invoiceDateEnd: filters.invoiceDateEnd,
-      dueDateStart: filters.dueDateStart,
-      dueDateEnd: filters.dueDateEnd
-    });
-    pagination.current_page = 1;
-    setTimeout(() => {
-      loading.value = false;
-    }, 150);
+    appliedFilters.supplierId = filters.supplierId;
+    appliedFilters.warehouseId = filters.warehouseId;
+    appliedFilters.status = filters.status;
+    appliedFilters.invoiceDateStart = filters.invoiceDateStart;
+    appliedFilters.invoiceDateEnd = filters.invoiceDateEnd;
+    appliedFilters.dueDateStart = filters.dueDateStart;
+    appliedFilters.dueDateEnd = filters.dueDateEnd;
+    pagination.page = 1;
+    return fetchAll();
   };
 
   const resetFilters = () => {
-    Object.assign(filters, defaultFilters());
-    Object.assign(appliedFilters, defaultFilters());
-    pagination.current_page = 1;
+    filters.supplierId = '';
+    filters.warehouseId = '';
+    filters.status = '';
+    filters.invoiceDateStart = '';
+    filters.invoiceDateEnd = '';
+    filters.dueDateStart = '';
+    filters.dueDateEnd = '';
+    searchQuery.value = '';
+
+    appliedFilters.search = '';
+    appliedFilters.supplierId = '';
+    appliedFilters.warehouseId = '';
+    appliedFilters.status = '';
+    appliedFilters.invoiceDateStart = '';
+    appliedFilters.invoiceDateEnd = '';
+    appliedFilters.dueDateStart = '';
+    appliedFilters.dueDateEnd = '';
+
+    pagination.page = 1;
+    return fetchAll();
   };
 
-  /**
-   * Fetch active suppliers from backend database lookup
-   */
-  const fetchSuppliers = async () => {
-    try {
-      const data = await invoicesService.getSuppliersLookup();
-      if (Array.isArray(data) && data.length > 0) {
-        suppliers.value = data.map((s) => ({
-          id: s.id,
-          name: s.name,
-          city: s.address || s.city || '',
-          npwp: s.phone || s.npwp || '',
-          phone: s.phone || ''
-        }));
-      }
-    } catch {
-      // Keep existing mock suppliers fallback on error/test
+  const toggleSort = (col) => {
+    if (sort.column === col) {
+      sort.direction = sort.direction === 'asc' ? 'desc' : 'asc';
+    } else {
+      sort.column = col;
+      sort.direction = 'asc';
     }
+    pagination.page = 1;
+    return fetchInvoices();
   };
 
-  /**
-   * Fetch active medicines from backend database lookup
-   */
-  const fetchMedicines = async () => {
-    try {
-      const data = await invoicesService.getMedicinesLookup();
-      if (Array.isArray(data) && data.length > 0) {
-        medicines.value = data.map((m) => ({
-          id: m.id,
-          code: m.code || `MED-${m.id}`,
-          name: m.name,
-          unit: m.unit || 'Box',
-          price: Number(m.price) || 0
-        }));
-      }
-    } catch {
-      // Keep existing mock medicines fallback on error/test
-    }
+  const setPage = (pageNum) => {
+    if (pageNum < 1 || pageNum > pagination.lastPage) return;
+    pagination.page = pageNum;
+    return fetchInvoices();
   };
 
-  /**
-   * Fetch all invoices from backend database
-   */
-  const fetchInvoices = async () => {
-    loading.value = true;
-    error.value = null;
+  const setPerPage = (limit) => {
+    pagination.perPage = Number(limit);
+    pagination.page = 1;
+    return fetchInvoices();
+  };
+
+  const fetchInvoiceDetail = async (id) => {
+    const requestId = ++latestDetailRequestId;
+    detailLoading.value = true;
+    detailError.value = '';
+
     try {
-      const res = await invoicesService.getInvoices({ per_page: 'all' });
-      const items = res.data || res;
-      if (Array.isArray(items) && items.length > 0) {
-        invoices.value = items.map((inv) => ({
-          id: inv.id,
-          invoiceNumber: inv.invoiceNumber || inv.invoice_number,
-          referenceNumber: inv.referenceNumber || inv.reference_number || '',
-          invoiceDate: inv.invoiceDate || inv.invoice_date,
-          dueDate: inv.dueDate || inv.due_date,
-          supplierId: Number(inv.supplierId || inv.supplier_id),
-          supplierName: inv.supplierName || inv.supplier_name || 'Supplier',
-          supplierCity: inv.supplierCity || inv.supplier_city || '',
-          supplierNpwp: inv.supplierNpwp || inv.supplier_npwp || '',
-          status: inv.status || 'Belum Lunas',
-          notes: inv.notes || '',
-          paidAt: inv.paidAt || inv.paid_at || null,
-          totalAmount: Number(inv.totalAmount || inv.total_amount) || 0,
-          items: Array.isArray(inv.items)
-            ? inv.items.map((it, idx) => ({
-                id: it.id || idx + 1,
-                medicineId: it.medicineId || it.medicine_id,
-                medicineName: it.medicineName || it.medicine_name,
-                quantity: Number(it.quantity) || 1,
-                unit: it.unit || 'Box',
-                price: Number(it.price) || 0,
-                discount: Number(it.discount) || 0,
-                subtotal: Number(it.subtotal) || 0
-              }))
-            : []
-        }));
+      const data = await invoicesService.getInvoice(id);
+      if (requestId !== latestDetailRequestId) {
+        return null;
       }
+      return normalizeInvoice(data);
     } catch (err) {
-      error.value = err.response?.data?.message || err.message;
-      // In test/mock mode, retain local initial invoices
-    } finally {
-      loading.value = false;
-    }
-  };
-
-  /**
-   * Fetch active warehouses from backend database lookup
-   */
-  const fetchWarehouses = async () => {
-    try {
-      const data = await invoicesService.getWarehousesLookup();
-      if (Array.isArray(data) && data.length > 0) {
-        warehouses.value = data.map((w) => ({
-          id: w.id,
-          name: w.name,
-          code: w.code || ''
-        }));
+      if (requestId === latestDetailRequestId) {
+        detailError.value = err?.response?.data?.message || 'Gagal memuat detail faktur.';
       }
-    } catch {
-      // Keep existing default warehouse
-    }
-  };
-
-  /**
-   * Load all initial data from backend database
-   */
-  const loadInitialData = async () => {
-    loading.value = true;
-    try {
-      await Promise.allSettled([
-        fetchSuppliers(),
-        fetchMedicines(),
-        fetchWarehouses(),
-        fetchInvoices()
-      ]);
+      return null;
     } finally {
-      loading.value = false;
+      if (requestId === latestDetailRequestId) {
+        detailLoading.value = false;
+      }
     }
   };
 
-  // Add invoice to backend and update state
   const addInvoice = async (payload) => {
     submitting.value = true;
-    error.value = null;
-
-    const isPaid = payload.status === 'Lunas';
 
     try {
-      const res = await invoicesService.createInvoice({
-        invoiceNumber: payload.invoiceNumber,
-        invoiceDate: payload.invoiceDate,
-        dueDate: isPaid ? null : (payload.dueDate || null),
-        supplierId: Number(payload.supplierId),
-        status: payload.status || 'Belum Lunas',
-        taxType: payload.taxType || 'non_tax',
-        taxRate: Number(payload.taxRate) || 0,
-        notes: payload.notes || '',
-        totalAmount: Number(payload.totalAmount) || 0,
-        items: payload.items.map((it) => ({
-          medicineId: it.medicineId,
-          medicineName: it.medicineName,
-          batchNumber: it.batchNumber || it.batch_number || '',
-          expiredDate: it.expiredDate || it.expired_date || null,
-          quantity: Number(it.quantity) || 1,
-          unit: it.unit || 'Box',
-          isRepack: Boolean(it.isRepack || it.is_repack),
-          price: Number(it.price) || 0,
-          discountType: it.discountType || it.discount_type || 'percentage',
-          discount: Number(it.discount) || 0,
-          margin: it.margin != null ? Number(it.margin) : 0.28,
-          subtotal: Number(it.subtotal) || 0
-        }))
-      });
-
-      const newRecord = res.data || res;
-      const formatted = {
-        id: newRecord.id,
-        invoiceNumber: newRecord.invoiceNumber || newRecord.invoice_number || payload.invoiceNumber,
-        referenceNumber: newRecord.referenceNumber || newRecord.reference_number || '',
-        invoiceDate: newRecord.invoiceDate || newRecord.invoice_date || payload.invoiceDate,
-        dueDate: isPaid ? null : (newRecord.dueDate || newRecord.due_date || payload.dueDate || null),
-        supplierId: Number(newRecord.supplierId || newRecord.supplier_id || payload.supplierId),
-        supplierName: newRecord.supplierName || newRecord.supplier_name || payload.supplierName,
-        supplierCity: newRecord.supplierCity || newRecord.supplier_city || '',
-        supplierNpwp: newRecord.supplierNpwp || newRecord.supplier_npwp || '',
-        supplierPhone: newRecord.supplierPhone || newRecord.supplier_phone || '',
-        warehouseId: Number(newRecord.warehouseId || newRecord.warehouse_id || 1),
-        warehouseName: newRecord.warehouseName || newRecord.warehouse_name || 'Gudang Utama',
-        status: newRecord.status || payload.status || 'Belum Lunas',
-        taxType: newRecord.taxType || newRecord.tax_type || payload.taxType || 'non_tax',
-        taxRate: Number(newRecord.taxRate ?? newRecord.tax_rate ?? payload.taxRate ?? 0),
-        notes: newRecord.notes || payload.notes || '',
-        paidAt: newRecord.paidAt || newRecord.paid_at || (payload.status === 'Lunas' ? new Date().toISOString().split('T')[0] : null),
-        subtotalAmount: Number(newRecord.subtotalAmount || newRecord.subtotal_amount) || 0,
-        discountAmount: Number(newRecord.discountAmount || newRecord.discount_amount) || 0,
-        taxAmount: Number(newRecord.taxAmount || newRecord.tax_amount) || 0,
-        totalAmount: Number(newRecord.totalAmount || newRecord.total_amount || payload.totalAmount) || 0,
-        paidAmount: Number(newRecord.paidAmount || newRecord.paid_amount) || 0,
-        items: (newRecord.items || payload.items).map((it, idx) => ({
-          id: it.id || idx + 1,
-          medicineId: it.medicineId || it.medicine_id,
-          medicineName: it.medicineName || it.medicine_name,
-          batchNumber: it.batchNumber || it.batch_number || '',
-          expiredDate: it.expiredDate || it.expired_date || null,
-          quantity: Number(it.quantity) || 1,
-          unit: it.unit || 'Box',
-          isRepack: Boolean(it.isRepack || it.is_repack),
-          price: Number(it.price) || 0,
-          discountType: it.discountType || it.discount_type || 'percentage',
-          discount: Number(it.discount) || 0,
-          margin: it.margin != null ? Number(it.margin) : 0.28,
-          subtotal: Number(it.subtotal) || 0
-        }))
-      };
-
-      invoices.value.unshift(formatted);
-      return { success: true, data: formatted };
+      const apiPayload = mapInvoiceCreatePayload(payload);
+      const data = await invoicesService.createInvoice(apiPayload);
+      await fetchAll();
+      return { success: true, data: normalizeInvoice(data) };
     } catch (err) {
-      if (err?.response?.status === 422) {
-        return {
-          success: false,
-          errors: err.response.data?.errors || {},
-          message: err.response.data?.message || 'Validasi formulir gagal.'
-        };
-      }
-
-      // Graceful fallback for offline / test mock mode
-      const nextId = invoices.value.length > 0 ? Math.max(...invoices.value.map((i) => i.id)) + 1 : 1;
-      const supplier = suppliers.value.find((s) => s.id === Number(payload.supplierId));
-
-      const fallbackInvoice = {
-        id: nextId,
-        invoiceNumber: payload.invoiceNumber,
-        referenceNumber: '',
-        invoiceDate: payload.invoiceDate,
-        dueDate: isPaid ? null : (payload.dueDate || null),
-        supplierId: Number(payload.supplierId),
-        supplierName: supplier ? supplier.name : payload.supplierName || 'Supplier',
-        supplierCity: supplier ? supplier.city : '',
-        supplierNpwp: supplier ? supplier.npwp : '',
-        supplierPhone: supplier ? supplier.phone : '',
-        warehouseId: 1,
-        warehouseName: 'Gudang Utama',
-        status: payload.status || 'Belum Lunas',
-        taxType: payload.taxType || 'non_tax',
-        taxRate: Number(payload.taxRate) || 0,
-        notes: payload.notes || '',
-        paidAt: payload.status === 'Lunas' ? new Date().toISOString().split('T')[0] : null,
-        items: payload.items.map((it, idx) => ({
-          id: idx + 1,
-          medicineId: it.medicineId,
-          medicineName: it.medicineName,
-          batchNumber: it.batchNumber || it.batch_number || '',
-          expiredDate: it.expiredDate || it.expired_date || null,
-          quantity: Number(it.quantity) || 1,
-          unit: it.unit || 'Box',
-          isRepack: Boolean(it.isRepack || it.is_repack),
-          price: Number(it.price) || 0,
-          discountType: it.discountType || it.discount_type || 'percentage',
-          discount: Number(it.discount) || 0,
-          margin: it.margin != null ? Number(it.margin) : 0.28,
-          subtotal: Number(it.subtotal) || 0
-        })),
-        totalAmount: payload.items.reduce((acc, it) => acc + (Number(it.subtotal) || 0), 0)
+      const responseData = err?.response?.data || {};
+      return {
+        success: false,
+        errors: responseData.errors || {},
+        message: responseData.message || 'Gagal menyimpan faktur.',
       };
-
-      invoices.value.unshift(fallbackInvoice);
-      return { success: true, data: fallbackInvoice };
     } finally {
       submitting.value = false;
     }
   };
 
-  // Update existing invoice in backend and update state
-  const updateInvoice = async (id, payload) => {
-    submitting.value = true;
-    error.value = null;
-
-    const isPaid = payload.status === 'Lunas';
-
-    try {
-      const res = await invoicesService.updateInvoice(id, {
-        invoiceNumber: payload.invoiceNumber,
-        invoiceDate: payload.invoiceDate,
-        dueDate: isPaid ? null : (payload.dueDate || null),
-        supplierId: Number(payload.supplierId),
-        status: payload.status,
-        taxType: payload.taxType || 'non_tax',
-        taxRate: Number(payload.taxRate) || 0,
-        notes: payload.notes || '',
-        totalAmount: Number(payload.totalAmount) || 0,
-        items: payload.items.map((it) => ({
-          medicineId: it.medicineId,
-          medicineName: it.medicineName,
-          batchNumber: it.batchNumber || it.batch_number || '',
-          expiredDate: it.expiredDate || it.expired_date || null,
-          quantity: Number(it.quantity) || 1,
-          unit: it.unit || 'Box',
-          isRepack: Boolean(it.isRepack || it.is_repack),
-          price: Number(it.price) || 0,
-          discountType: it.discountType || it.discount_type || 'percentage',
-          discount: Number(it.discount) || 0,
-          margin: it.margin != null ? Number(it.margin) : 0.28,
-          subtotal: Number(it.subtotal) || 0
-        }))
-      });
-
-      const updatedRecord = res.data || res;
-      const index = invoices.value.findIndex((i) => i.id === id);
-
-      if (index !== -1) {
-        const prev = invoices.value[index];
-        const supplier = suppliers.value.find((s) => s.id === Number(payload.supplierId));
-
-        invoices.value[index] = {
-          ...prev,
-          invoiceNumber: updatedRecord.invoiceNumber || updatedRecord.invoice_number || payload.invoiceNumber,
-          referenceNumber: updatedRecord.referenceNumber || updatedRecord.reference_number || prev.referenceNumber || '',
-          invoiceDate: updatedRecord.invoiceDate || updatedRecord.invoice_date || payload.invoiceDate,
-          dueDate: isPaid ? null : (updatedRecord.dueDate || updatedRecord.due_date || payload.dueDate || null),
-          supplierId: Number(updatedRecord.supplierId || updatedRecord.supplier_id || payload.supplierId),
-          supplierName: supplier ? supplier.name : prev.supplierName,
-          supplierCity: supplier ? supplier.city : prev.supplierCity,
-          supplierNpwp: supplier ? supplier.npwp : prev.supplierNpwp,
-          supplierPhone: supplier ? supplier.phone : (prev.supplierPhone || ''),
-          status: updatedRecord.status || payload.status,
-          taxType: updatedRecord.taxType || updatedRecord.tax_type || payload.taxType || 'non_tax',
-          taxRate: Number(updatedRecord.taxRate ?? updatedRecord.tax_rate ?? payload.taxRate ?? 0),
-          notes: updatedRecord.notes || payload.notes || '',
-          paidAt: updatedRecord.paidAt || updatedRecord.paid_at || (payload.status === 'Lunas' ? (prev.paidAt || new Date().toISOString().split('T')[0]) : null),
-          subtotalAmount: Number(updatedRecord.subtotalAmount || updatedRecord.subtotal_amount) || 0,
-          discountAmount: Number(updatedRecord.discountAmount || updatedRecord.discount_amount) || 0,
-          taxAmount: Number(updatedRecord.taxAmount || updatedRecord.tax_amount) || 0,
-          totalAmount: Number(updatedRecord.totalAmount || updatedRecord.total_amount || payload.totalAmount) || 0,
-          paidAmount: Number(updatedRecord.paidAmount || updatedRecord.paid_amount) || 0,
-          items: (updatedRecord.items || payload.items).map((it, idx) => ({
-            id: it.id || idx + 1,
-            medicineId: it.medicineId || it.medicine_id,
-            medicineName: it.medicineName || it.medicine_name,
-            batchNumber: it.batchNumber || it.batch_number || '',
-            expiredDate: it.expiredDate || it.expired_date || null,
-            quantity: Number(it.quantity) || 1,
-            unit: it.unit || 'Box',
-            isRepack: Boolean(it.isRepack || it.is_repack),
-            price: Number(it.price) || 0,
-            discountType: it.discountType || it.discount_type || 'percentage',
-            discount: Number(it.discount) || 0,
-            margin: it.margin != null ? Number(it.margin) : 0.28,
-            subtotal: Number(it.subtotal) || 0
-          }))
-        };
-      }
-
-      return { success: true, data: invoices.value[index] };
-    } catch (err) {
-      if (err?.response?.status === 422) {
-        return {
-          success: false,
-          errors: err.response.data?.errors || {},
-          message: err.response.data?.message || 'Validasi formulir gagal.'
-        };
-      }
-
-      // Graceful fallback for offline / test mock mode
-      const index = invoices.value.findIndex((i) => i.id === id);
-      if (index === -1) {
-        return { success: false, error: 'Faktur tidak ditemukan.' };
-      }
-
-      const supplier = suppliers.value.find((s) => s.id === Number(payload.supplierId));
-      const warehouse = warehouses.value.find((w) => w.id === Number(payload.warehouseId));
-      const prev = invoices.value[index];
-
-      const updated = {
-        ...prev,
-        invoiceNumber: payload.invoiceNumber,
-        referenceNumber: payload.referenceNumber || '',
-        invoiceDate: payload.invoiceDate,
-        dueDate: payload.dueDate,
-        supplierId: Number(payload.supplierId),
-        supplierName: supplier ? supplier.name : prev.supplierName,
-        supplierCity: supplier ? supplier.city : prev.supplierCity,
-        supplierNpwp: supplier ? supplier.npwp : prev.supplierNpwp,
-        supplierPhone: supplier ? supplier.phone : (prev.supplierPhone || ''),
-        warehouseId: Number(payload.warehouseId) || 1,
-        warehouseName: warehouse ? warehouse.name : (prev.warehouseName || 'Gudang Utama'),
-        status: payload.status,
-        taxType: payload.taxType || 'non_tax',
-        taxRate: Number(payload.taxRate) || 0,
-        notes: payload.notes || '',
-        paidAt: payload.status === 'Lunas' ? (prev.paidAt || new Date().toISOString().split('T')[0]) : null,
-        items: payload.items.map((it, idx) => ({
-          id: it.id || idx + 1,
-          medicineId: it.medicineId,
-          medicineName: it.medicineName,
-          batchNumber: it.batchNumber || it.batch_number || '',
-          expiredDate: it.expiredDate || it.expired_date || null,
-          quantity: Number(it.quantity) || 1,
-          unit: it.unit || 'Box',
-          isRepack: Boolean(it.isRepack || it.is_repack),
-          price: Number(it.price) || 0,
-          discountType: it.discountType || it.discount_type || 'percentage',
-          discount: Number(it.discount) || 0,
-          margin: it.margin != null ? Number(it.margin) : 0.28,
-          subtotal: Number(it.subtotal) || 0
-        })),
-        totalAmount: payload.items.reduce((acc, it) => acc + (Number(it.subtotal) || 0), 0)
-      };
-
-      invoices.value[index] = updated;
-      return { success: true, data: updated };
-    } finally {
-      submitting.value = false;
-    }
-  };
-
-  // Delete invoice from backend and update state
-  const deleteInvoice = async (id) => {
-    submitting.value = true;
-    error.value = null;
-
-    try {
-      await invoicesService.deleteInvoice(id);
-    } catch {
-      // Graceful fallback for offline / test mock mode
-    } finally {
-      invoices.value = invoices.value.filter((i) => i.id !== id);
-      submitting.value = false;
-    }
-
-    return { success: true };
-  };
-
-  // Format currency helper
-  const formatRupiah = (value) => {
-    if (value === undefined || value === null) return 'Rp 0';
-    return new Intl.NumberFormat('id-ID', {
-      style: 'currency',
-      currency: 'IDR',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0
-    }).format(value);
-  };
-
-  // Format date helper (e.g. 12 Sep 2026)
-  const formatDateIndo = (dateStr) => {
-    if (!dateStr) return '-';
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return dateStr;
-    const day = String(d.getDate()).padStart(2, '0');
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-    return `${day} ${months[d.getMonth()]} ${d.getFullYear()}`;
-  };
-
-  // Export to CSV
   const exportInvoicesCsv = async () => {
+    exporting.value = true;
+    exportError.value = '';
+
     try {
-      const blob = await invoicesService.exportCsv();
-      const url = window.URL.createObjectURL(new Blob([blob], { type: 'text/csv' }));
+      const blob = await invoicesService.exportCsv(buildFilterParams());
+      const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
       link.setAttribute('download', `Data_Faktur_${new Date().toISOString().split('T')[0]}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
-      return true;
-    } catch {
-      // Fallback to client-side CSV generator if backend stream unavailable
-      const list = sortedInvoices.value;
-      const headers = ['No', 'Nomor Faktur', 'Nomor PO', 'Tanggal Faktur', 'Supplier', 'NPWP', 'Total (IDR)', 'Status', 'Jatuh Tempo'];
-      const rows = list.map((inv, idx) => [
-        idx + 1,
-        inv.invoiceNumber,
-        inv.referenceNumber || '-',
-        inv.invoiceDate,
-        `"${inv.supplierName}"`,
-        inv.supplierNpwp || '-',
-        inv.totalAmount,
-        inv.status,
-        inv.dueDate
-      ]);
-
-      const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-      const encodedUri = encodeURI(csvContent);
-      const link = document.createElement('a');
-      link.setAttribute('href', encodedUri);
-      link.setAttribute('download', `Data_Faktur_${new Date().toISOString().split('T')[0]}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      return true;
+      URL.revokeObjectURL(url);
+      return { success: true };
+    } catch (err) {
+      const msg = err?.response?.data?.message || 'Gagal mengekspor data faktur ke CSV.';
+      exportError.value = msg;
+      return { success: false, message: msg };
+    } finally {
+      exporting.value = false;
     }
   };
 
+  const formatRupiah = (amount) => {
+    const num = Number(amount) || 0;
+    return `Rp ${new Intl.NumberFormat('id-ID').format(Math.round(num))}`;
+  };
+
+  const formatDateIndo = (dateStr) => {
+    if (!dateStr) return '-';
+    const d = new Date(dateStr);
+    if (Number.isNaN(d.getTime())) return dateStr;
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    return `${String(d.getDate()).padStart(2, '0')} ${months[d.getMonth()]} ${d.getFullYear()}`;
+  };
+
+  const isOverdue = (dueDateStr, status) => {
+    if (status === 'Lunas' || !dueDateStr) return false;
+    const due = new Date(dueDateStr);
+    due.setHours(0, 0, 0, 0);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return due < today;
+  };
+
+  const getDueStatusText = (invoice) => {
+    if (invoice.status === 'Lunas') {
+      return invoice.paidAt ? `Dibayar ${formatDateIndo(invoice.paidAt)}` : '(Lunas)';
+    }
+    if (!invoice.dueDate) return '';
+
+    const due = new Date(invoice.dueDate);
+    due.setHours(0, 0, 0, 0);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const diffDays = Math.ceil((due - today) / (1000 * 60 * 60 * 24));
+
+    if (diffDays < 0) return `(Lewat ${Math.abs(diffDays)} hari)`;
+    if (diffDays === 0) return '(Jatuh tempo hari ini)';
+    return `(Sisa ${diffDays} hari)`;
+  };
+
+  if (autoFetch) {
+    onMounted(() => {
+      fetchAll();
+      fetchWarehouses();
+    });
+  }
+
   return {
     invoices,
-    suppliers,
-    medicines,
     warehouses,
+    warehousesLoading,
+    warehousesError,
+    loading,
+    summaryLoading,
+    submitting,
+    exporting,
+    error,
+    exportError,
+    detailLoading,
+    detailError,
     filters,
     appliedFilters,
+    searchQuery,
     sort,
     pagination,
     paginationInfo,
-    loading,
-    submitting,
-    error,
     summary,
-    filteredInvoices,
-    sortedInvoices,
-    paginatedInvoices,
-    isOverdue,
-    getDueStatusText,
-    setPage,
-    setPerPage,
-    setSort,
+    hasActiveFilters,
+    fetchInvoices,
+    fetchSummary,
+    fetchWarehouses,
+    fetchAll,
+    fetchInvoiceDetail,
     applyFilters,
     resetFilters,
-    fetchInvoices,
-    fetchSuppliers,
-    fetchMedicines,
-    fetchWarehouses,
-    loadInitialData,
+    toggleSort,
+    setPage,
+    setPerPage,
     addInvoice,
-    updateInvoice,
-    deleteInvoice,
+    exportInvoicesCsv,
     formatRupiah,
     formatDateIndo,
-    exportInvoicesCsv
+    isOverdue,
+    getDueStatusText,
   };
 }

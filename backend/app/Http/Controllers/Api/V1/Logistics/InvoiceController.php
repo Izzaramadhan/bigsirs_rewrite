@@ -1,0 +1,48 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1\Logistics;
+
+use App\Actions\Logistics\Invoice\ExportInvoicesCsv;
+use App\Actions\Logistics\Invoice\GetInvoiceSummary;
+use App\Actions\Logistics\Invoice\SaveInvoice;
+use App\Http\Requests\Logistics\Invoice\ListInvoicesRequest;
+use App\Http\Requests\Logistics\Invoice\StoreInvoiceRequest;
+use App\Http\Resources\Logistics\InvoiceResource;
+use App\Models\Logistics\Invoice;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+final class InvoiceController
+{
+    public function index(ListInvoicesRequest $request): AnonymousResourceCollection
+    {
+        return InvoiceResource::collection(
+            $request->paginate(Invoice::query()->with(SaveInvoice::LIST_RELATIONS))
+        );
+    }
+
+    public function summary(ListInvoicesRequest $request, GetInvoiceSummary $getSummary): JsonResponse
+    {
+        return response()->json([
+            'data' => $getSummary->handle($request),
+        ]);
+    }
+
+    public function show(Invoice $invoice): InvoiceResource
+    {
+        return InvoiceResource::make($invoice->load(SaveInvoice::DETAIL_RELATIONS));
+    }
+
+    public function store(StoreInvoiceRequest $request, SaveInvoice $save): JsonResponse
+    {
+        $invoice = $save->handle($request->toColumns(), $request->itemInputs());
+
+        return InvoiceResource::make($invoice)->response()->setStatusCode(201);
+    }
+
+    public function export(ListInvoicesRequest $request, ExportInvoicesCsv $export): StreamedResponse
+    {
+        return $export->handle($request);
+    }
+}
