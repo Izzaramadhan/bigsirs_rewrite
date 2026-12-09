@@ -811,4 +811,53 @@ it('mencegah pemindahan stok ganda saat retry dengan kunci idempotensi meski sal
 
     expect((float) $fallbackSaveRes->json('data.items.0.unit_price'))->toBe(5000.0)
         ->and((float) $fallbackSaveRes->json('data.total_value'))->toBe(10000.0);
+
+    // Harga beli faktur negatif (-200) ketika harga lot dan master obat nol -> lookup stok & mutasi tersimpan sama-sama 0 (bukan -200)
+    $negativePurchaseLot = Editor::actAs($this->staff->id, static function () use ($fixtures): StockLog {
+        $fixtures['medicineB']->harga_jual = 0;
+        $fixtures['medicineB']->save();
+
+        $fdNeg = InvoiceDetail::create([
+            'id_lgs_faktur' => $fixtures['lotB1']->fakturDetail->id_lgs_faktur,
+            'id_obat' => $fixtures['medicineB']->id,
+            'qty' => 5,
+            'harga_beli' => -200,
+            'diskon' => '0',
+            'ed' => '2028-04-01',
+            'batch' => 'BATCH-NEG-BUY',
+            'status' => 1,
+            'qty_send' => 5,
+        ]);
+
+        return StockLog::create([
+            'id_lgs_faktur_detail' => $fdNeg->id,
+            'id_gudang' => $fixtures['sourceWarehouse']->id,
+            'qty' => 5,
+            'tanggal_transaksi' => '2026-12-09 07:25:00',
+            'harga_jual' => 0,
+            'status' => 1,
+        ]);
+    });
+
+    $negStockLookup = $this->getJson(route('v1.logistics.warehouse-stocks', [
+        'warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'search' => 'BATCH-NEG-BUY',
+    ]))->assertOk();
+    expect((float) $negStockLookup->json('data.0.selling_price'))->toBe(0.0);
+
+    $negSaveRes = $this->withHeaders(['Idempotency-Key' => 'mut-neg-buy-001'])
+        ->postJson(route('v1.logistics.mutations.store'), [
+            'mutation_date' => '2026-12-09',
+            'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+            'target_warehouse_id' => $fixtures['thirdWarehouse']->id,
+            'notes' => 'Neg buy fallback zero',
+            'items' => [[
+                'warehouse_stock_id' => $negativePurchaseLot->id,
+                'medicine_id' => $fixtures['medicineB']->id,
+                'quantity' => 2,
+            ]],
+        ])->assertCreated();
+
+    expect((float) $negSaveRes->json('data.items.0.unit_price'))->toBe(0.0)
+        ->and((float) $negSaveRes->json('data.total_value'))->toBe(0.0);
 });

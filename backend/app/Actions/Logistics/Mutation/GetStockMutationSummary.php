@@ -7,6 +7,7 @@ use App\Models\Logistics\StockLog;
 use App\Models\Logistics\StockMutation;
 use App\Models\Logistics\StockMutationDetail;
 use App\Models\MasterData\Warehouse;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 final class GetStockMutationSummary
@@ -63,7 +64,7 @@ final class GetStockMutationSummary
             ->select(['s.id_lgs_faktur_detail', 's.harga_jual']);
 
         $estimatedValue = 0.0;
-        $detailRows = StockMutationDetail::query()
+        StockMutationDetail::query()
             ->join('lgs_mutasi as m', 'm.id', '=', 'lgs_mutasi_detail.id_mutasi')
             ->join('lgs_faktur_detail as fd', 'fd.id', '=', 'lgs_mutasi_detail.id_lgs_faktur_detail')
             ->leftJoin('lgs_mutasi_detail_lots as mdl', 'mdl.id_mutasi_detail', '=', 'lgs_mutasi_detail.id')
@@ -76,14 +77,14 @@ final class GetStockMutationSummary
                 $join->on('lsf.id_lgs_faktur_detail', '=', 'lgs_mutasi_detail.id_lgs_faktur_detail');
             })
             ->whereIn('lgs_mutasi_detail.id_mutasi', $filteredIdsQuery)
-            ->selectRaw('lgs_mutasi_detail.qty as qty, (CASE WHEN mdl.id IS NOT NULL THEN (CASE WHEN mdl.harga_satuan > 0 THEN mdl.harga_satuan ELSE 0 END) WHEN lss.harga_jual > 0 THEN lss.harga_jual WHEN lsf.harga_jual > 0 THEN lsf.harga_jual WHEN o.harga_jual > 0 THEN o.harga_jual WHEN fd.harga_beli > 0 THEN fd.harga_beli ELSE 0 END) as unit_price')
+            ->selectRaw('lgs_mutasi_detail.id as id, lgs_mutasi_detail.qty as qty, (CASE WHEN mdl.id IS NOT NULL THEN (CASE WHEN mdl.harga_satuan > 0 THEN mdl.harga_satuan ELSE 0 END) WHEN lss.harga_jual > 0 THEN lss.harga_jual WHEN lsf.harga_jual > 0 THEN lsf.harga_jual WHEN o.harga_jual > 0 THEN o.harga_jual WHEN fd.harga_beli > 0 THEN fd.harga_beli ELSE 0 END) as unit_price')
             ->toBase()
-            ->cursor();
-
-        foreach ($detailRows as $row) {
-            /** @var object{qty: int|float|string|null, unit_price: int|float|string|null} $row */
-            $estimatedValue += round((float) ($row->qty ?? 0) * (float) ($row->unit_price ?? 0), 2);
-        }
+            ->chunkById(2000, static function (Collection $rows) use (&$estimatedValue): void {
+                foreach ($rows as $row) {
+                    /** @var object{qty: int|float|string|null, unit_price: int|float|string|null} $row */
+                    $estimatedValue += round((float) ($row->qty ?? 0) * (float) ($row->unit_price ?? 0), 2);
+                }
+            }, 'lgs_mutasi_detail.id', 'id');
 
         $estimatedValue = round($estimatedValue, 2);
 

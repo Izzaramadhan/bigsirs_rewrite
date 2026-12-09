@@ -3,6 +3,7 @@
 namespace App\Actions\Logistics\GoodsIssue;
 
 use App\Http\Requests\Logistics\GoodsIssue\ListGoodsIssuesRequest;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 final class GetGoodsIssueSummary
@@ -22,23 +23,23 @@ final class GetGoodsIssueSummary
 
         $totalQuantity = 0.0;
         $estimatedValue = 0.0;
-        $detailRows = DB::table('lgs_pengeluaran_detail as d')
-            ->join('lgs_log_stok as s', 'd.id_lgs_log_stok', '=', 's.id')
+        DB::table('lgs_pengeluaran_detail as d')
+            ->leftJoin('lgs_log_stok as s', 'd.id_lgs_log_stok', '=', 's.id')
             ->leftJoin('lgs_faktur_detail as fd', 's.id_lgs_faktur_detail', '=', 'fd.id')
             ->leftJoin('ref_obat as o', 'fd.id_obat', '=', 'o.id')
             ->whereIn('d.id_lgs_pengeluaran', clone $filteredIds)
             ->whereNull('d.deleted_at')
             ->where('d.status', 1)
-            ->selectRaw('COALESCE(d.jumlah, 0) as qty, (CASE WHEN s.harga_jual > 0 THEN s.harga_jual WHEN o.harga_jual > 0 THEN o.harga_jual ELSE 0 END) as unit_price')
-            ->cursor();
-
-        foreach ($detailRows as $row) {
-            /** @var object{qty: int|float|string|null, unit_price: int|float|string|null} $row */
-            $qty = (float) ($row->qty ?? 0);
-            $unitPrice = (float) ($row->unit_price ?? 0);
-            $totalQuantity += $qty;
-            $estimatedValue += round($qty * $unitPrice, 2);
-        }
+            ->selectRaw('d.id as id, COALESCE(d.jumlah, 0) as qty, (CASE WHEN s.harga_jual > 0 THEN s.harga_jual WHEN o.harga_jual > 0 THEN o.harga_jual ELSE 0 END) as unit_price')
+            ->chunkById(2000, static function (Collection $rows) use (&$totalQuantity, &$estimatedValue): void {
+                foreach ($rows as $row) {
+                    /** @var object{qty: int|float|string|null, unit_price: int|float|string|null} $row */
+                    $qty = (float) ($row->qty ?? 0);
+                    $unitPrice = (float) ($row->unit_price ?? 0);
+                    $totalQuantity += $qty;
+                    $estimatedValue += round($qty * $unitPrice, 2);
+                }
+            }, 'd.id', 'id');
 
         $estimatedValue = round($estimatedValue, 2);
 

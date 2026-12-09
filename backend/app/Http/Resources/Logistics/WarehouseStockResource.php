@@ -26,6 +26,7 @@ final class WarehouseStockResource extends JsonResource
         if ($sellingPrice <= 0 && $detail !== null) {
             $sellingPrice = (float) $detail->harga_beli;
         }
+        $sellingPrice = max(0.0, $sellingPrice);
 
         return [
             'id' => $stockLog->id,

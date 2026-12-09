@@ -410,4 +410,31 @@ it('menyamakan perhitungan nilai daftar, detail, ringkasan, dan CSV ketika harga
 
     expect((float) $subHalfDetail->json('data.total_value'))->toBe(2.12)
         ->and((float) $subHalfSummary->json('data.estimated_value'))->toBe(2.12);
+
+    // Baris historis dengan referensi lgs_log_stok yang hilang tetap dihitung pada total kuantitas (1.5 + 7 = 8.5) dengan nilai 0
+    Editor::actAs($user->id, static function () use ($fixtures): void {
+        $fixtures['validStock']->harga_jual = 1000;
+        $fixtures['validStock']->save();
+
+        GoodsIssueDetail::query()
+            ->where('id_lgs_pengeluaran', $fixtures['explicitIssue']->id)
+            ->update(['jumlah' => 1.5]);
+
+        GoodsIssueDetail::create([
+            'id_lgs_pengeluaran' => $fixtures['explicitIssue']->id,
+            'id_lgs_log_stok' => 99999999,
+            'jumlah' => 7,
+            'status' => 1,
+        ]);
+    });
+
+    $orphanDetail = $this->getJson(route('v1.logistics.goods-issues.show', $fixtures['explicitIssue']->id))->assertOk();
+    $orphanSummary = $this->getJson(route('v1.logistics.goods-issues.summary', [
+        'warehouse_id' => $fixtures['mainWarehouse']->id,
+    ]))->assertOk();
+
+    expect((float) $orphanDetail->json('data.total_quantity'))->toBe(8.5)
+        ->and((float) $orphanSummary->json('data.total_item_out'))->toBe(8.5)
+        ->and((float) $orphanDetail->json('data.total_value'))->toBe(1500.0)
+        ->and((float) $orphanSummary->json('data.estimated_value'))->toBe(1500.0);
 });
