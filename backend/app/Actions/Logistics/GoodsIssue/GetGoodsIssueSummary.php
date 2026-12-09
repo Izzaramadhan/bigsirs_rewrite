@@ -33,7 +33,7 @@ final class GetGoodsIssueSummary
             ->whereIn('d.id_lgs_pengeluaran', clone $filteredIds)
             ->whereNull('d.deleted_at')
             ->where('d.status', 1)
-            ->selectRaw('COALESCE(SUM(ROUND(COALESCE(d.jumlah, 0) * (CASE WHEN s.harga_jual > 0 THEN s.harga_jual WHEN o.harga_jual > 0 THEN o.harga_jual ELSE 0 END), 2)), 0) as total_val')
+            ->selectRaw('COALESCE(SUM(ROUND(CAST(COALESCE(d.jumlah, 0) AS DECIMAL(20, 6)) * CAST((CASE WHEN s.harga_jual > 0 THEN s.harga_jual WHEN o.harga_jual > 0 THEN o.harga_jual ELSE 0 END) AS DECIMAL(20, 6)), 2)), 0) as total_val')
             ->value('total_val') ?? 0);
 
         $damagedCount = (clone $filteredQuery)->reorder()->where('keperluan', 'like', '%rusak%')->count();

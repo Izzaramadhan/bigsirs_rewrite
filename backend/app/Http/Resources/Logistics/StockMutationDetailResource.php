@@ -20,33 +20,39 @@ final class StockMutationDetailResource extends JsonResource
         $medicine = $detail !== null && $detail->relationLoaded('medicine') ? $detail->medicine : null;
         $unit = $medicine !== null && $medicine->relationLoaded('unit') ? $medicine->unit : null;
 
+        $lotAllocation = $item->relationLoaded('lotAllocation') ? $item->lotAllocation : null;
         $stockLog = null;
-        if ($detail !== null) {
-            if ($detail->relationLoaded('stockLogs')) {
-                $sortedLogs = $detail->stockLogs
-                    ->filter(static fn (StockLog $log): bool => (int) ($log->status ?? 0) === 1 && $log->harga_jual > 0)
-                    ->sortBy('id');
-                if ($mutation !== null) {
-                    $stockLog = $sortedLogs->first(
-                        static fn (StockLog $log): bool => $log->id_gudang === $mutation->id_gudang_asal
-                    );
-                }
-                $stockLog ??= $sortedLogs->first();
-            } elseif ($detail->relationLoaded('stockLog')) {
-                $candidateLog = $detail->stockLog;
-                if ($candidateLog !== null && (int) ($candidateLog->status ?? 0) === 1 && $candidateLog->harga_jual > 0) {
-                    $stockLog = $candidateLog;
+
+        if ($lotAllocation !== null) {
+            $unitPrice = max(0.0, (float) $lotAllocation->harga_satuan);
+        } else {
+            if ($detail !== null) {
+                if ($detail->relationLoaded('stockLogs')) {
+                    $sortedLogs = $detail->stockLogs
+                        ->filter(static fn (StockLog $log): bool => (int) ($log->status ?? 0) === 1 && $log->harga_jual > 0)
+                        ->sortBy('id');
+                    if ($mutation !== null) {
+                        $stockLog = $sortedLogs->first(
+                            static fn (StockLog $log): bool => $log->id_gudang === $mutation->id_gudang_asal
+                        );
+                    }
+                    $stockLog ??= $sortedLogs->first();
+                } elseif ($detail->relationLoaded('stockLog')) {
+                    $candidateLog = $detail->stockLog;
+                    if ($candidateLog !== null && (int) ($candidateLog->status ?? 0) === 1 && $candidateLog->harga_jual > 0) {
+                        $stockLog = $candidateLog;
+                    }
                 }
             }
-        }
 
-        $unitPrice = 0.0;
-        if ($stockLog !== null && $stockLog->harga_jual > 0) {
-            $unitPrice = (float) $stockLog->harga_jual;
-        } elseif ($medicine !== null && ($medicine->harga_jual ?? 0) > 0) {
-            $unitPrice = (float) $medicine->harga_jual;
-        } elseif ($detail !== null) {
-            $unitPrice = (float) $detail->harga_beli;
+            $unitPrice = 0.0;
+            if ($stockLog !== null && $stockLog->harga_jual > 0) {
+                $unitPrice = (float) $stockLog->harga_jual;
+            } elseif ($medicine !== null && ($medicine->harga_jual ?? 0) > 0) {
+                $unitPrice = (float) $medicine->harga_jual;
+            } elseif ($detail !== null && $detail->harga_beli > 0) {
+                $unitPrice = (float) $detail->harga_beli;
+            }
         }
 
         $subtotal = round($item->qty * $unitPrice, 2);

@@ -6,6 +6,7 @@ use App\Models\Logistics\InvoiceDetail;
 use App\Models\Logistics\StockLog;
 use App\Models\Logistics\StockMutation;
 use App\Models\Logistics\StockMutationDetail;
+use App\Models\Logistics\StockMutationDetailLot;
 use App\Models\MasterData\District;
 use App\Models\MasterData\Medicine;
 use App\Models\MasterData\MedicineUnit;
@@ -560,8 +561,8 @@ it('mencegah pemindahan stok ganda saat retry dengan kunci idempotensi meski sal
         ->and((float) $detailRes->json('data.items.0.subtotal'))->toBe(5000.0)
         ->and((float) $summaryRes->json('data.estimated_value'))->toBe(5000.0);
 
-    // Dua baris lgs_log_stok pada gudang asal untuk detail faktur sama: baris ID lebih kecil harga 0, baris kedua harga 9000, master 2000 -> summary & detail harus sama-sama 9000
-    Editor::actAs($this->staff->id, static function () use ($fixtures): void {
+    // Buat mutasi historis tanpa lgs_mutasi_detail_lots (simulasi data pra-rewrite) untuk verifikasi fallback lot aktif vs nonaktif/0
+    $legacyMut = Editor::actAs($this->staff->id, static function () use ($fixtures): StockMutation {
         $fixtures['medicineB']->harga_jual = 2000;
         $fixtures['medicineB']->save();
 
@@ -570,20 +571,33 @@ it('mencegah pemindahan stok ganda saat retry dengan kunci idempotensi meski sal
             'id_gudang' => $fixtures['sourceWarehouse']->id,
             'qty' => 0,
             'tanggal_transaksi' => '2026-12-08 08:00:00',
-            'harga_jual' => 0,
+            'harga_jual' => 9000,
             'status' => 1,
         ]);
 
-        // Tukar id/harga agar baris ber-ID lebih kecil bernilai 0 dan baris berikutnya bernilai 9000
         $fixtures['lotB1']->harga_jual = 0;
         $fixtures['lotB1']->save();
 
-        $oldZeroLog->harga_jual = 9000;
-        $oldZeroLog->save();
+        $mut = StockMutation::create([
+            'id_gudang_asal' => $fixtures['sourceWarehouse']->id,
+            'id_gudang_tujuan' => $fixtures['targetWarehouse']->id,
+            'note' => 'Legacy fallback test',
+            'tanggal' => '2026-12-09',
+            'status' => 1,
+        ]);
+
+        StockMutationDetail::create([
+            'id_mutasi' => $mut->id,
+            'id_lgs_faktur_detail' => $oldZeroLog->id_lgs_faktur_detail,
+            'qty' => 2,
+            'status' => 1,
+        ]);
+
+        return $mut;
     });
 
-    $syncedDetail = $this->getJson(route('v1.logistics.mutations.show', $firstRes->json('data.id')))->assertOk();
-    $syncedSummary = $this->getJson(route('v1.logistics.mutations.summary'))->assertOk();
+    $syncedDetail = $this->getJson(route('v1.logistics.mutations.show', $legacyMut->id))->assertOk();
+    $syncedSummary = $this->getJson(route('v1.logistics.mutations.summary', ['search' => 'Legacy fallback test']))->assertOk();
 
     expect((float) $syncedDetail->json('data.total_value'))->toBe(18000.0)
         ->and((float) $syncedDetail->json('data.items.0.unit_price'))->toBe(9000.0)
@@ -597,10 +611,111 @@ it('mencegah pemindahan stok ganda saat retry dengan kunci idempotensi meski sal
             ->update(['harga_jual' => 2500, 'status' => 0]);
     });
 
-    $activeDetail = $this->getJson(route('v1.logistics.mutations.show', $firstRes->json('data.id')))->assertOk();
-    $activeSummary = $this->getJson(route('v1.logistics.mutations.summary'))->assertOk();
+    $activeDetail = $this->getJson(route('v1.logistics.mutations.show', $legacyMut->id))->assertOk();
+    $activeSummary = $this->getJson(route('v1.logistics.mutations.summary', ['search' => 'Legacy fallback test']))->assertOk();
 
     expect((float) $activeDetail->json('data.total_value'))->toBe(18000.0)
         ->and((float) $activeDetail->json('data.items.0.unit_price'))->toBe(9000.0)
         ->and((float) $activeSummary->json('data.estimated_value'))->toBe(18000.0);
+
+    // Dua lot aktif berbeda harga (1800 vs 9000) untuk detail faktur sama: pilih lot 9000 harus tersimpan di lgs_mutasi_detail_lots dan tidak berubah ke 1800
+    $splitLots = Editor::actAs($this->staff->id, static function () use ($fixtures): array {
+        $fdSplit = InvoiceDetail::create([
+            'id_lgs_faktur' => $fixtures['lotA1']->fakturDetail->id_lgs_faktur,
+            'id_obat' => $fixtures['medicineA']->id,
+            'qty' => 20,
+            'harga_beli' => 4.125,
+            'diskon' => '0',
+            'ed' => '2028-01-15',
+            'batch' => 'BATCH-SPLIT',
+            'status' => 1,
+            'qty_send' => 20,
+        ]);
+
+        $lotCheap = StockLog::create([
+            'id_lgs_faktur_detail' => $fdSplit->id,
+            'id_gudang' => $fixtures['sourceWarehouse']->id,
+            'qty' => 5,
+            'tanggal_transaksi' => '2026-12-09 07:00:00',
+            'harga_jual' => 1800,
+            'status' => 1,
+        ]);
+
+        $lotExpensive = StockLog::create([
+            'id_lgs_faktur_detail' => $fdSplit->id,
+            'id_gudang' => $fixtures['sourceWarehouse']->id,
+            'qty' => 5,
+            'tanggal_transaksi' => '2026-12-09 07:05:00',
+            'harga_jual' => 9000,
+            'status' => 1,
+        ]);
+
+        return ['cheap' => $lotCheap, 'expensive' => $lotExpensive, 'fd' => $fdSplit];
+    });
+
+    $splitRes = $this->withHeaders(['Idempotency-Key' => 'mut-split-lot-001'])
+        ->postJson(route('v1.logistics.mutations.store'), [
+            'mutation_date' => '2026-12-09',
+            'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+            'target_warehouse_id' => $fixtures['thirdWarehouse']->id,
+            'notes' => 'Pilih lot mahal 9000',
+            'items' => [[
+                'warehouse_stock_id' => $splitLots['expensive']->id,
+                'medicine_id' => $fixtures['medicineA']->id,
+                'quantity' => 2,
+            ]],
+        ])->assertCreated();
+
+    $splitShow = $this->getJson(route('v1.logistics.mutations.show', $splitRes->json('data.id')))->assertOk();
+    $splitSummary = $this->getJson(route('v1.logistics.mutations.summary', ['search' => 'Pilih lot mahal 9000']))->assertOk();
+
+    expect($splitLots['cheap']->fresh()->qty)->toBe(5)
+        ->and($splitLots['expensive']->fresh()->qty)->toBe(3)
+        ->and((float) $splitShow->json('data.items.0.unit_price'))->toBe(9000.0)
+        ->and((float) $splitShow->json('data.total_value'))->toBe(18000.0)
+        ->and((float) $splitSummary->json('data.estimated_value'))->toBe(18000.0);
+
+    // Uji pembulatan half-up DECIMAL(20,6) 4.125 -> 4.13 di MySQL 5.7 & SQLite
+    Editor::actAs($this->staff->id, static function () use ($fixtures, $splitLots): void {
+        $fixtures['medicineA']->harga_jual = 4.125;
+        $fixtures['medicineA']->save();
+
+        $lotHalf = StockLog::create([
+            'id_lgs_faktur_detail' => $splitLots['fd']->id,
+            'id_gudang' => $fixtures['sourceWarehouse']->id,
+            'qty' => 3,
+            'tanggal_transaksi' => '2026-12-09 07:10:00',
+            'harga_jual' => 0,
+            'status' => 1,
+        ]);
+
+        $mutRound = StockMutation::create([
+            'id_gudang_asal' => $fixtures['sourceWarehouse']->id,
+            'id_gudang_tujuan' => $fixtures['thirdWarehouse']->id,
+            'note' => 'Mutasi 4.125',
+            'tanggal' => '2026-12-09',
+            'status' => 1,
+        ]);
+
+        $detRound = StockMutationDetail::create([
+            'id_mutasi' => $mutRound->id,
+            'id_lgs_faktur_detail' => $splitLots['fd']->id,
+            'qty' => 1,
+            'status' => 1,
+        ]);
+
+        StockMutationDetailLot::create([
+            'id_mutasi_detail' => $detRound->id,
+            'id_lgs_log_stok_asal' => $lotHalf->id,
+            'harga_satuan' => 4.125,
+            'created_at' => now(),
+        ]);
+    });
+
+    $mutRoundModel = StockMutation::query()->where('note', 'Mutasi 4.125')->firstOrFail();
+    $roundShow = $this->getJson(route('v1.logistics.mutations.show', $mutRoundModel->id))->assertOk();
+    $roundSummary = $this->getJson(route('v1.logistics.mutations.summary', ['search' => 'Mutasi 4.125']))->assertOk();
+
+    expect((float) $roundShow->json('data.total_value'))->toBe(4.13)
+        ->and((float) $roundSummary->json('data.estimated_value'))->toBe(4.13);
 });

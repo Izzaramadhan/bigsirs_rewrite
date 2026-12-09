@@ -382,6 +382,28 @@ describe('Logistics Faktur (Invoice) Module', () => {
 
       expect(wrapper.vm.summaryTotals.subtotalGross).toBe(10.07);
       expect(wrapper.vm.summaryTotals.totalAmount).toBe(10.07);
+
+      // Single row 100.005 x 2 aligns with server round(price, 2) = 200.02, and 123.454999999998 -> 123.45
+      wrapper.vm.formData.items = [
+        { medicineId: 5, medicineName: 'Obat E', quantity: 2, price: 100.005, discountType: 'percentage', discount: 0 },
+      ];
+      await wrapper.vm.$nextTick();
+      expect(wrapper.vm.summaryTotals.subtotalGross).toBe(200.02);
+
+      wrapper.vm.formData.invoiceNumber = 'FKT-PREC';
+      wrapper.vm.formData.invoiceDate = '2026-12-01';
+      wrapper.vm.formData.supplierId = 1;
+      wrapper.vm.formData.warehouseId = 1;
+      wrapper.vm.formData.status = 'Lunas';
+      wrapper.vm.formData.items = [
+        { medicineId: 6, medicineName: 'Obat F', quantity: 1, price: 123.454999999998, discountType: 'percentage', discount: 0, batchNumber: 'B1', expiredDate: '2028-01-01' },
+      ];
+      await wrapper.vm.$nextTick();
+      expect(wrapper.vm.summaryTotals.totalAmount).toBe(123.45);
+
+      await wrapper.find('form').trigger('submit.prevent');
+      expect(wrapper.emitted('submit')).toBeFalsy();
+      expect(wrapper.text()).toContain('Harga beli maksimal 4 angka di belakang koma.');
     });
   });
 

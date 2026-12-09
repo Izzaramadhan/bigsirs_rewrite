@@ -5,6 +5,7 @@ namespace App\Actions\Logistics\Mutation;
 use App\Models\Logistics\StockLog;
 use App\Models\Logistics\StockMutation;
 use App\Models\Logistics\StockMutationDetail;
+use App\Models\Logistics\StockMutationDetailLot;
 use App\Models\MasterData\Medicine;
 use App\Models\MasterData\Warehouse;
 use Carbon\Carbon;
@@ -20,6 +21,7 @@ final class SaveStockMutation
         'targetWarehouse:id,kode,nama',
         'editor:id,nama',
         'items:id,id_mutasi,id_lgs_faktur_detail,qty',
+        'items.lotAllocation:id,id_mutasi_detail,id_lgs_log_stok_asal,harga_satuan',
         'items.mutation:id,id_gudang_asal',
         'items.fakturDetail:id,id_obat,harga_beli,ed,batch',
         'items.fakturDetail.medicine:id,kode,nama,id_satuan_obat,harga_jual',
@@ -61,33 +63,24 @@ final class SaveStockMutation
 
         $keyHash = hash('sha256', $idempotencyKey);
 
+        /** @var object{request_hash: string, id_mutasi: int|string}|null $fastPathKey */
+        $fastPathKey = DB::table('lgs_mutasi_idempotency')
+            ->where('id_user', $userId)
+            ->where('key_hash', $keyHash)
+            ->first();
+
+        if ($fastPathKey !== null) {
+            return $this->resolveExistingIdempotentMutation($fastPathKey, $fingerprint);
+        }
+
         try {
             /** @var array{mutation: StockMutation, replayed: bool} $result */
             $result = DB::transaction(function () use ($columns, $items, $userId, $keyHash, $fingerprint): array {
-                /** @var object{request_hash: string, id_mutasi: int|string}|null $existingKey */
-                $existingKey = DB::table('lgs_mutasi_idempotency')
-                    ->where('id_user', $userId)
-                    ->where('key_hash', $keyHash)
-                    ->first();
-
-                if ($existingKey !== null) {
-                    return $this->resolveExistingIdempotentMutation($existingKey, $fingerprint);
-                }
-
-                $mutation = $this->executeStockTransfer($columns, $items);
-
-                DB::table('lgs_mutasi_idempotency')->insert([
-                    'id_user' => $userId,
+                return $this->executeStockTransfer($columns, $items, [
+                    'user_id' => $userId,
                     'key_hash' => $keyHash,
-                    'request_hash' => $fingerprint,
-                    'id_mutasi' => $mutation->id,
-                    'created_at' => now(),
+                    'fingerprint' => $fingerprint,
                 ]);
-
-                return [
-                    'mutation' => $mutation,
-                    'replayed' => false,
-                ];
             }, 10);
 
             return $result;
@@ -128,7 +121,7 @@ final class SaveStockMutation
      */
     public function handle(array $columns, array $items): StockMutation
     {
-        return DB::transaction(fn (): StockMutation => $this->executeStockTransfer($columns, $items), 5);
+        return DB::transaction(fn (): StockMutation => $this->executeStockTransfer($columns, $items)['mutation'], 5);
     }
 
     /**
@@ -167,8 +160,10 @@ final class SaveStockMutation
      *     quantity: int,
      *     batch_number: string|null,
      * }>  $items
+     * @param  array{user_id: int, key_hash: string, fingerprint: string}|null  $idempotencyContext
+     * @return array{mutation: StockMutation, replayed: bool}
      */
-    private function executeStockTransfer(array $columns, array $items): StockMutation
+    private function executeStockTransfer(array $columns, array $items, ?array $idempotencyContext = null): array
     {
         $sourceId = $columns['id_gudang_asal'];
         $targetId = $columns['id_gudang_tujuan'];
@@ -188,6 +183,19 @@ final class SaveStockMutation
             ->lockForUpdate()
             ->get()
             ->keyBy('id');
+
+        if ($idempotencyContext !== null) {
+            /** @var object{request_hash: string, id_mutasi: int|string}|null $existingAfterLock */
+            $existingAfterLock = DB::table('lgs_mutasi_idempotency')
+                ->where('id_user', $idempotencyContext['user_id'])
+                ->where('key_hash', $idempotencyContext['key_hash'])
+                ->lockForUpdate()
+                ->first();
+
+            if ($existingAfterLock !== null) {
+                return $this->resolveExistingIdempotentMutation($existingAfterLock, $idempotencyContext['fingerprint']);
+            }
+        }
 
         $sourceWarehouse = $warehouses->get($sourceId);
         if ($sourceWarehouse === null || ! $sourceWarehouse->isActive()) {
@@ -213,7 +221,7 @@ final class SaveStockMutation
             ->whereIn('id', $medicineIds)
             ->orderBy('id')
             ->lockForUpdate()
-            ->get(['id', 'nama', 'status'])
+            ->get(['id', 'nama', 'harga_jual', 'status'])
             ->keyBy('id');
 
         $seenLotKeys = [];
@@ -330,11 +338,24 @@ final class SaveStockMutation
                 $deductQty = min($lotAvailable, $remaining);
                 $fakturDetailId = $sourceLog->id_lgs_faktur_detail;
 
-                StockMutationDetail::create([
+                $mutationDetail = StockMutationDetail::create([
                     'id_mutasi' => $mutation->id,
                     'id_lgs_faktur_detail' => $fakturDetailId,
                     'qty' => $deductQty,
                     'status' => 1,
+                ]);
+
+                $snapshotUnitPrice = $this->resolveLotUnitPrice(
+                    $sourceLog,
+                    $medicine,
+                    $fakturDetailId,
+                );
+
+                StockMutationDetailLot::create([
+                    'id_mutasi_detail' => $mutationDetail->id,
+                    'id_lgs_log_stok_asal' => $sourceLog->id,
+                    'harga_satuan' => $snapshotUnitPrice,
+                    'created_at' => now(),
                 ]);
 
                 $sourceLog->qty = $lotAvailable - $deductQty;
@@ -366,6 +387,47 @@ final class SaveStockMutation
             }
         }
 
-        return $mutation->load(self::RELATIONS);
+        if ($idempotencyContext !== null) {
+            DB::table('lgs_mutasi_idempotency')->insert([
+                'id_user' => $idempotencyContext['user_id'],
+                'key_hash' => $idempotencyContext['key_hash'],
+                'request_hash' => $idempotencyContext['fingerprint'],
+                'id_mutasi' => $mutation->id,
+                'created_at' => now(),
+            ]);
+        }
+
+        return [
+            'mutation' => $mutation->load(self::RELATIONS),
+            'replayed' => false,
+        ];
+    }
+
+    private function resolveLotUnitPrice(StockLog $sourceLog, Medicine $medicine, int $fakturDetailId): float
+    {
+        if ($sourceLog->harga_jual > 0) {
+            return (float) $sourceLog->harga_jual;
+        }
+
+        $fallbackPositiveLot = StockLog::query()
+            ->where('id_lgs_faktur_detail', $fakturDetailId)
+            ->where('status', 1)
+            ->where('harga_jual', '>', 0)
+            ->orderBy('id')
+            ->first(['id', 'harga_jual']);
+
+        if ($fallbackPositiveLot !== null && $fallbackPositiveLot->harga_jual > 0) {
+            return (float) $fallbackPositiveLot->harga_jual;
+        }
+
+        if (($medicine->harga_jual ?? 0) > 0) {
+            return (float) $medicine->harga_jual;
+        }
+
+        $fakturDetail = $sourceLog->relationLoaded('fakturDetail') ? $sourceLog->fakturDetail : null;
+
+        return ($fakturDetail !== null && $fakturDetail->harga_beli > 0)
+            ? (float) $fakturDetail->harga_beli
+            : 0.0;
     }
 }

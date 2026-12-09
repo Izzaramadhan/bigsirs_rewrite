@@ -321,15 +321,23 @@ const roundMoney = (val) => {
   const abs = Math.abs(num);
   if (abs < 0.001) return 0;
   if (abs >= 1e13) return sign * Math.round(abs);
-  const [intPart, decPart = ''] = abs.toPrecision(14).split('.');
+  const [intPart, decPart = ''] = abs.toPrecision(15).split('.');
   const digits = (decPart + '000').slice(0, 3);
   const cents = Number(intPart) * 100 + Number(digits.slice(0, 2));
   return (sign * (Number(digits[2]) >= 5 ? cents + 1 : cents)) / 100;
 };
 
+const hasAtMostFourDecimals = (val) => {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return false;
+  if (/^\d+(?:\.\d{1,4})?0*$/.test(String(val).trim())) return true;
+  const rounded4 = Number(num.toFixed(4));
+  return Math.abs(num - rounded4) <= 1e-13;
+};
+
 const calculateItemSubtotal = (item) => {
   const qty = Number(item.quantity) || 0;
-  const price = Number(item.price) || 0;
+  const price = roundMoney(item.price);
   const gross = roundMoney(qty * price);
   const disc = Number(item.discount) || 0;
   const discAmt = item.discountType === 'nominal'
@@ -387,7 +395,7 @@ const summaryTotals = computed(() => {
 
   for (const item of formData.items) {
     const qty = Number(item.quantity) || 0;
-    const price = Number(item.price) || 0;
+    const price = roundMoney(item.price);
     const gross = roundMoney(qty * price);
     const disc = Number(item.discount) || 0;
     const discAmt = item.discountType === 'nominal'
@@ -468,6 +476,9 @@ const validateForm = () => {
     if (Number.isNaN(priceNum) || priceNum < 0) {
       clientErrors[`items.${index}.price`] = 'Harga beli tidak boleh negatif.';
       valid = false;
+    } else if (!hasAtMostFourDecimals(item.price)) {
+      clientErrors[`items.${index}.price`] = 'Harga beli maksimal 4 angka di belakang koma.';
+      valid = false;
     }
 
     const batch = (item.batchNumber || '').trim();
@@ -488,6 +499,9 @@ const validateForm = () => {
     const disc = Number(item.discount) || 0;
     if (disc < 0) {
       clientErrors[`items.${index}.discount`] = 'Diskon tidak boleh negatif.';
+      valid = false;
+    } else if (!hasAtMostFourDecimals(item.discount ?? 0)) {
+      clientErrors[`items.${index}.discount`] = 'Diskon maksimal 4 angka di belakang koma.';
       valid = false;
     } else if (item.discountType === 'percentage' && disc > 100) {
       clientErrors[`items.${index}.discount`] = 'Diskon persentase maksimal 100%.';
@@ -963,7 +977,7 @@ const handleConfirmDiscard = () => {
                           v-model.number="item.price"
                           type="number"
                           min="0"
-                          step="any"
+                          step="0.0001"
                           class="form-input"
                           aria-label="Harga Beli Satuan"
                           @input="delete clientErrors[`items.${index}.price`]; recalculateItem(item)"
@@ -991,7 +1005,7 @@ const handleConfirmDiscard = () => {
                           v-model.number="item.discount"
                           type="number"
                           min="0"
-                          step="any"
+                          step="0.0001"
                           placeholder="0"
                           class="form-input"
                           aria-label="Diskon Item"

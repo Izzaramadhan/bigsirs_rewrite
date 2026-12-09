@@ -115,6 +115,18 @@ final class StoreInvoiceRequest extends FormRequest
                 $price = isset($item['price']) && is_numeric($item['price']) ? (float) $item['price'] : 0.0;
                 $gross = $quantity * $price;
 
+                if (isset($item['price']) && is_numeric($item['price']) && ! self::hasAtMostFourDecimals($item['price'])) {
+                    $validator->errors()->add("items.{$index}.price", 'Harga beli maksimal 4 angka di belakang koma.');
+                }
+
+                if (isset($item['discount']) && is_numeric($item['discount']) && ! self::hasAtMostFourDecimals($item['discount'])) {
+                    $validator->errors()->add("items.{$index}.discount", 'Diskon maksimal 4 angka di belakang koma.');
+                }
+
+                if (isset($item['margin']) && is_numeric($item['margin']) && ! self::hasAtMostFourDecimals($item['margin'])) {
+                    $validator->errors()->add("items.{$index}.margin", 'Margin maksimal 4 angka di belakang koma.');
+                }
+
                 if ($discountType === 'percentage' && $discount > 100.0) {
                     $validator->errors()->add("items.{$index}.discount", 'Diskon persentase maksimal 100%.');
                 }
@@ -238,5 +250,21 @@ final class StoreInvoiceRequest extends FormRequest
                 $fail('Kolom :attribute berisi karakter yang tidak didukung skema SIMRS.');
             }
         };
+    }
+
+    private static function hasAtMostFourDecimals(mixed $rawValue): bool
+    {
+        if (! is_numeric($rawValue)) {
+            return false;
+        }
+
+        $str = is_string($rawValue) ? trim($rawValue) : sprintf('%.15g', (float) $rawValue);
+        if (preg_match('/^\d+(?:\.\d{1,4})?0*$/', $str) === 1) {
+            return true;
+        }
+
+        $floatVal = (float) $rawValue;
+
+        return abs($floatVal - round($floatVal, 4)) <= 1e-13;
     }
 }

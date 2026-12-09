@@ -374,4 +374,22 @@ it('menyamakan perhitungan nilai daftar, detail, ringkasan, dan CSV ketika harga
     expect((float) $negDetail->json('data.total_value'))->toBe(25000.0)
         ->and((float) $negSummary->json('data.estimated_value'))->toBe(25000.0)
         ->and($negCsv)->toContain(',5,25000');
+
+    // Pembulatan half-up 4.125 (0.125 * 33) harus konsisten 4.13 di detail dan summary
+    Editor::actAs($user->id, static function () use ($fixtures): void {
+        $fixtures['validStock']->harga_jual = 33;
+        $fixtures['validStock']->save();
+
+        GoodsIssueDetail::query()
+            ->where('id_lgs_pengeluaran', $fixtures['explicitIssue']->id)
+            ->update(['jumlah' => 0.125]);
+    });
+
+    $roundDetail = $this->getJson(route('v1.logistics.goods-issues.show', $fixtures['explicitIssue']->id))->assertOk();
+    $roundSummary = $this->getJson(route('v1.logistics.goods-issues.summary', [
+        'warehouse_id' => $fixtures['mainWarehouse']->id,
+    ]))->assertOk();
+
+    expect((float) $roundDetail->json('data.total_value'))->toBe(4.13)
+        ->and((float) $roundSummary->json('data.estimated_value'))->toBe(4.13);
 });

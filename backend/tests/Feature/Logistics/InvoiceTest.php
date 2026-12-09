@@ -567,4 +567,53 @@ it('memfilter daftar, summary, ekspor CSV dengan proteksi formula injection, mem
     DB::disableQueryLog();
 
     expect($scaledQueryCount)->toBe($baselineQueryCount);
+
+    // Tolak presisi harga melebihi 4 angka di belakang koma (konsisten dengan form frontend)
+    $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => 'FKT-PREC-BAD',
+        'invoice_date' => '2026-11-10',
+        'supplier_id' => $supplierA->id,
+        'warehouse_id' => $warehouseA->id,
+        'status' => 'Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 1,
+            'price' => 123.454999999998,
+            'discount_type' => 'percentage',
+            'discount' => 0,
+            'batch_number' => 'B-PREC-BAD',
+            'expired_date' => '2028-01-01',
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['items.0.price']);
+
+    // Terima maksimal 4 desimal (10.075 -> 10.08 dan 100.005 x 2 -> 200.02)
+    $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => 'FKT-PREC-OK',
+        'invoice_date' => '2026-11-10',
+        'supplier_id' => $supplierA->id,
+        'warehouse_id' => $warehouseA->id,
+        'status' => 'Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [
+            [
+                'medicine_id' => $medicine->id,
+                'quantity' => 1,
+                'price' => 10.075,
+                'discount_type' => 'percentage',
+                'discount' => 0,
+                'batch_number' => 'B-PREC-1',
+                'expired_date' => '2028-01-01',
+            ],
+            [
+                'medicine_id' => $medicine->id,
+                'quantity' => 2,
+                'price' => 100.005,
+                'discount_type' => 'percentage',
+                'discount' => 0,
+                'batch_number' => 'B-PREC-2',
+                'expired_date' => '2028-01-01',
+            ],
+        ],
+    ])->assertCreated()->assertJsonPath('data.total_amount', 210.1);
 });

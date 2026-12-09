@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Table;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * @property int $id
@@ -24,6 +25,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int $status
  * @property-read StockMutation $mutation
  * @property-read InvoiceDetail|null $fakturDetail
+ * @property-read StockMutationDetailLot|null $lotAllocation
  */
 #[Table('lgs_mutasi_detail', timestamps: false)]
 #[Fillable([
@@ -65,5 +67,11 @@ final class StockMutationDetail extends Model implements MarksDeletedRows
     public function fakturDetail(): BelongsTo
     {
         return $this->belongsTo(InvoiceDetail::class, 'id_lgs_faktur_detail')->withDeleted();
+    }
+
+    /** @return HasOne<StockMutationDetailLot, $this> */
+    public function lotAllocation(): HasOne
+    {
+        return $this->hasOne(StockMutationDetailLot::class, 'id_mutasi_detail');
     }
 }
