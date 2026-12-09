@@ -9,10 +9,18 @@ const props = defineProps({
   mutation: {
     type: Object,
     default: null
+  },
+  loading: {
+    type: Boolean,
+    default: false
+  },
+  error: {
+    type: String,
+    default: null
   }
 });
 
-defineEmits(['close']);
+defineEmits(['close', 'retry']);
 
 const printMutation = () => {
   window.print();
@@ -38,14 +46,14 @@ const totalValue = computed(() => {
 
 <template>
   <Teleport to="body">
-    <div v-if="isOpen && mutation" class="modal-overlay" @click.self="$emit('close')">
+    <div v-if="isOpen && (mutation || loading || error)" class="modal-overlay" @click.self="$emit('close')">
       <div class="modal-content mutation-detail-modal">
         <!-- Header -->
         <div class="modal-header">
           <div class="header-left">
             <div class="title-row">
-              <h3 class="modal-title">{{ mutation.mutationNumber }}</h3>
-              <span class="wh-badge target-badge">Tervalidasi</span>
+              <h3 class="modal-title">{{ mutation?.mutationNumber || 'Detail Mutasi' }}</h3>
+              <span v-if="mutation" class="wh-badge target-badge">Tervalidasi</span>
             </div>
             <p class="modal-subtitle">Rincian data dan sediaan mutasi barang antarunit farmasi</p>
           </div>
@@ -59,6 +67,14 @@ const totalValue = computed(() => {
 
         <!-- Body -->
         <div class="modal-body">
+          <div v-if="loading" class="detail-state-box">
+            <span>Memuat detail mutasi dari server...</span>
+          </div>
+          <div v-else-if="error" class="detail-state-box detail-error" role="alert">
+            <span>{{ error }}</span>
+            <button type="button" class="btn-outline" @click="$emit('retry')">Coba Lagi</button>
+          </div>
+          <template v-else-if="mutation">
           <!-- 1. Bagian DATA MUTASI -->
           <div class="detail-section-card card">
             <div class="section-card-header">
@@ -149,8 +165,8 @@ const totalValue = computed(() => {
                       <!-- 1. Nama -->
                       <td class="col-name">
                         <strong class="text-navy font-semibold">{{ it.medicineName }}</strong>
-                        <span v-if="it.medicineCode" class="item-code-helper text-muted">
-                          {{ it.medicineCode }}
+                        <span v-if="it.medicineCode || it.batchNumber || it.expiredDate" class="item-code-helper text-muted">
+                          {{ [it.medicineCode, it.batchNumber ? `Batch: ${it.batchNumber}` : null, it.expiredDate ? `ED: ${it.expiredDate}` : null].filter(Boolean).join(' • ') }}
                         </span>
                       </td>
 
@@ -185,6 +201,7 @@ const totalValue = computed(() => {
               </div>
             </div>
           </div>
+          </template>
         </div>
 
         <!-- Footer -->
@@ -389,6 +406,25 @@ const totalValue = computed(() => {
   display: block;
   font-size: 0.72rem;
   margin-top: 0.15rem;
+}
+
+.detail-state-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 2.25rem 1rem;
+  color: var(--color-text-secondary, #64748b);
+  font-size: 0.88rem;
+  text-align: center;
+}
+
+.detail-state-box.detail-error {
+  color: #b91c1c;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
 }
 
 .total-row td {

@@ -1,0 +1,492 @@
+<?php
+
+use App\Enums\ActiveFlag;
+use App\Models\Logistics\Invoice;
+use App\Models\Logistics\InvoiceDetail;
+use App\Models\Logistics\StockLog;
+use App\Models\Logistics\StockMutation;
+use App\Models\Logistics\StockMutationDetail;
+use App\Models\MasterData\District;
+use App\Models\MasterData\Medicine;
+use App\Models\MasterData\MedicineUnit;
+use App\Models\MasterData\Supplier;
+use App\Models\MasterData\Warehouse;
+use App\Models\User;
+use App\Support\Editor;
+use Illuminate\Support\Facades\DB;
+use Tests\Support\Auth;
+
+beforeEach(function (): void {
+    $this->staff = User::factory()->create();
+});
+
+/**
+ * @return array{
+ *     supplier: Supplier,
+ *     unit: MedicineUnit,
+ *     sourceWarehouse: Warehouse,
+ *     targetWarehouse: Warehouse,
+ *     thirdWarehouse: Warehouse,
+ *     inactiveWarehouse: Warehouse,
+ *     medicineA: Medicine,
+ *     medicineB: Medicine,
+ *     inactiveMedicine: Medicine,
+ *     lotA1: StockLog,
+ *     lotA2: StockLog,
+ *     lotB1: StockLog,
+ * }
+ */
+function seedMutationFixtures(int $userId): array
+{
+    return Editor::actAs($userId, static function (): array {
+        $supplier = Supplier::create(['nama' => 'PT Kimia Farma', 'status' => 1]);
+        $unit = MedicineUnit::create(['nama' => 'Tablet', 'status' => '1']);
+
+        $sourceWarehouse = Warehouse::create(['kode' => 'GDG-01', 'nama' => 'Gudang Utama', 'status' => ActiveFlag::Active]);
+        $targetWarehouse = Warehouse::create(['kode' => 'GDG-02', 'nama' => 'Gudang Rawat Inap', 'status' => ActiveFlag::Active]);
+        $thirdWarehouse = Warehouse::create(['kode' => 'GDG-03', 'nama' => 'Gudang IGD', 'status' => ActiveFlag::Active]);
+        $inactiveWarehouse = Warehouse::create(['kode' => 'GDG-00', 'nama' => 'Gudang Arsip', 'status' => ActiveFlag::Inactive]);
+
+        $medicineA = Medicine::create(['kode' => 'OBT-A', 'nama' => 'Paracetamol 500mg', 'id_satuan_obat' => $unit->id, 'status' => '1']);
+        $medicineB = Medicine::create(['kode' => 'OBT-B', 'nama' => 'Amoxicillin 500mg', 'id_satuan_obat' => $unit->id, 'status' => '1']);
+        $inactiveMedicine = Medicine::create(['kode' => 'OBT-0', 'nama' => 'Obat Nonaktif', 'id_satuan_obat' => $unit->id, 'status' => '0']);
+
+        $invoice = Invoice::create([
+            'nomor' => 'FKT-MUT-SEED-01',
+            'id_supplier' => $supplier->id,
+            'tanggal' => '2026-12-01',
+            'jumlah' => 50000,
+            'diskon' => 0,
+            'ppn' => 0,
+            'total' => 50000,
+            'lunas' => 1,
+            'status' => 1,
+        ]);
+
+        $fdA1 = InvoiceDetail::create([
+            'id_lgs_faktur' => $invoice->id,
+            'id_obat' => $medicineA->id,
+            'qty' => 4,
+            'harga_beli' => 1000,
+            'diskon' => '0',
+            'ed' => '2027-01-15',
+            'batch' => 'BATCH-A1',
+            'status' => 1,
+            'qty_send' => 4,
+        ]);
+        $lotA1 = StockLog::create([
+            'id_lgs_faktur_detail' => $fdA1->id,
+            'id_gudang' => $sourceWarehouse->id,
+            'qty' => 4,
+            'tanggal_transaksi' => '2026-12-01 08:00:00',
+            'harga_jual' => 1500,
+            'status' => 1,
+        ]);
+
+        $fdA2 = InvoiceDetail::create([
+            'id_lgs_faktur' => $invoice->id,
+            'id_obat' => $medicineA->id,
+            'qty' => 10,
+            'harga_beli' => 1000,
+            'diskon' => '0',
+            'ed' => '2027-08-20',
+            'batch' => 'BATCH-A2',
+            'status' => 1,
+            'qty_send' => 10,
+        ]);
+        $lotA2 = StockLog::create([
+            'id_lgs_faktur_detail' => $fdA2->id,
+            'id_gudang' => $sourceWarehouse->id,
+            'qty' => 10,
+            'tanggal_transaksi' => '2026-12-01 08:00:00',
+            'harga_jual' => 1800,
+            'status' => 1,
+        ]);
+
+        $fdB1 = InvoiceDetail::create([
+            'id_lgs_faktur' => $invoice->id,
+            'id_obat' => $medicineB->id,
+            'qty' => 8,
+            'harga_beli' => 2000,
+            'diskon' => '0',
+            'ed' => '2028-03-10',
+            'batch' => 'BATCH-B1',
+            'status' => 1,
+            'qty_send' => 8,
+        ]);
+        $lotB1 = StockLog::create([
+            'id_lgs_faktur_detail' => $fdB1->id,
+            'id_gudang' => $sourceWarehouse->id,
+            'qty' => 8,
+            'tanggal_transaksi' => '2026-12-01 08:00:00',
+            'harga_jual' => 2500,
+            'status' => 1,
+        ]);
+
+        return compact(
+            'supplier',
+            'unit',
+            'sourceWarehouse',
+            'targetWarehouse',
+            'thirdWarehouse',
+            'inactiveWarehouse',
+            'medicineA',
+            'medicineB',
+            'inactiveMedicine',
+            'lotA1',
+            'lotA2',
+            'lotB1',
+        );
+    });
+}
+
+it('mengatur izin Mutasi, lookup stok gudang, dan lookup gudang sesuai izin menu', function (): void {
+    $this->getJson(route('v1.logistics.mutations.index'))->assertUnauthorized();
+    $this->getJson(route('v1.logistics.mutations.summary'))->assertUnauthorized();
+    $this->getJson(route('v1.logistics.mutations.export'))->assertUnauthorized();
+    $this->postJson(route('v1.logistics.mutations.store'), [])->assertUnauthorized();
+    $this->getJson(route('v1.logistics.warehouse-stocks', ['warehouse_id' => 1]))->assertUnauthorized();
+    $this->getJson(route('v1.lookups.warehouses'))->assertUnauthorized();
+
+    Auth::signIn(User::factory()->create(), menus: [District::MENU_LINK]);
+    $this->getJson(route('v1.logistics.mutations.index'))->assertForbidden();
+    $this->postJson(route('v1.logistics.mutations.store'), [])->assertForbidden();
+    $this->getJson(route('v1.logistics.warehouse-stocks', ['warehouse_id' => 1]))->assertForbidden();
+    $this->getJson(route('v1.lookups.warehouses'))->assertForbidden();
+
+    // Pemilik menu Gudang atau Faktur boleh membaca lookup gudang, tetapi ditolak pada endpoint Mutasi
+    Auth::signIn(User::factory()->create(), menus: [Warehouse::MENU_LINK]);
+    $this->getJson(route('v1.lookups.warehouses'))->assertOk();
+    $this->getJson(route('v1.logistics.mutations.index'))->assertForbidden();
+    $this->getJson(route('v1.logistics.warehouse-stocks', ['warehouse_id' => 1]))->assertForbidden();
+
+    Auth::signIn(User::factory()->create(), menus: [Invoice::MENU_LINK]);
+    $this->getJson(route('v1.lookups.warehouses'))->assertOk();
+    $this->getJson(route('v1.logistics.mutations.index'))->assertForbidden();
+    $this->getJson(route('v1.logistics.warehouse-stocks', ['warehouse_id' => 1]))->assertForbidden();
+
+    $fixtures = seedMutationFixtures($this->staff->id);
+
+    // Pemilik menu Mutasi boleh akses penuh daftar/detail/tambah/ekspor Mutasi, warehouse-stocks, dan lookups/warehouses
+    Auth::signIn($this->staff, menus: [StockMutation::MENU_LINK]);
+    $this->getJson(route('v1.lookups.warehouses'))->assertOk();
+    $this->getJson(route('v1.logistics.warehouse-stocks', ['warehouse_id' => $fixtures['sourceWarehouse']->id]))
+        ->assertOk()
+        ->assertJsonCount(3, 'data');
+    $this->getJson(route('v1.logistics.mutations.index'))->assertOk();
+    $this->getJson(route('v1.logistics.mutations.summary'))->assertOk();
+    $this->get(route('v1.logistics.mutations.export'))->assertOk();
+
+    // Tetapi tidak memberi izin CRUD Gudang atau Faktur
+    $this->getJson(route('v1.master-data.warehouses.index'))->assertForbidden();
+    $this->postJson(route('v1.master-data.warehouses.store'), ['name' => 'Test'])->assertForbidden();
+    $this->getJson(route('v1.logistics.invoices.index'))->assertForbidden();
+});
+
+it('mengambil stok gudang terpaginasi urutan FEFO dan menolak gudang kosong atau nonaktif', function (): void {
+    $fixtures = seedMutationFixtures($this->staff->id);
+    Auth::signIn($this->staff, menus: [StockMutation::MENU_LINK]);
+
+    $this->getJson(route('v1.logistics.warehouse-stocks'))->assertUnprocessable()
+        ->assertJsonValidationErrors(['warehouse_id']);
+
+    $this->getJson(route('v1.logistics.warehouse-stocks', ['warehouse_id' => $fixtures['inactiveWarehouse']->id]))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['warehouse_id']);
+
+    // Halaman 1 per_page=2 urutan FEFO: BATCH-A1 (2027-01-15), BATCH-A2 (2027-08-20)
+    $this->getJson(route('v1.logistics.warehouse-stocks', [
+        'warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'per_page' => 2,
+        'page' => 1,
+    ]))
+        ->assertOk()
+        ->assertJsonCount(2, 'data')
+        ->assertJsonPath('meta.total', 3)
+        ->assertJsonPath('meta.last_page', 2)
+        ->assertJsonPath('data.0.batch_number', 'BATCH-A1')
+        ->assertJsonPath('data.1.batch_number', 'BATCH-A2');
+
+    // Pencarian batch
+    $this->getJson(route('v1.logistics.warehouse-stocks', [
+        'warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'search' => 'BATCH-B1',
+    ]))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.medicine_name', 'Amoxicillin 500mg');
+});
+
+it('memindahkan lot spesifik dan multi-lot FEFO dengan jumlah keluar sama dengan masuk serta menambah lot tujuan yang sudah ada', function (): void {
+    $fixtures = seedMutationFixtures($this->staff->id);
+    Auth::signIn($this->staff, menus: [StockMutation::MENU_LINK]);
+
+    // 1. Multi-lot FEFO untuk medicineA (qty=9 -> ambil 4 dari lotA1 [habis=0], 5 dari lotA2 [sisa=5])
+    $first = $this->postJson(route('v1.logistics.mutations.store'), [
+        'mutation_date' => '2026-12-09',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['targetWarehouse']->id,
+        'notes' => 'Distribusi FEFO',
+        'items' => [
+            [
+                'medicine_id' => $fixtures['medicineA']->id,
+                'quantity' => 9,
+            ],
+        ],
+    ])
+        ->assertCreated()
+        ->assertJsonPath('data.total_quantity', 9)
+        ->assertJsonPath('data.item_count', 2)
+        ->assertJsonCount(2, 'data.items');
+
+    $firstId = $first->json('data.id');
+
+    $this->assertDatabaseHas('lgs_mutasi', [
+        'id' => $firstId,
+        'id_gudang_asal' => $fixtures['sourceWarehouse']->id,
+        'id_gudang_tujuan' => $fixtures['targetWarehouse']->id,
+        'note' => 'Distribusi FEFO',
+        'tanggal' => '2026-12-09',
+        'id_user' => $this->staff->id,
+        'status' => 1,
+    ]);
+
+    expect($fixtures['lotA1']->fresh()->qty)->toBe(0)
+        ->and($fixtures['lotA2']->fresh()->qty)->toBe(5);
+
+    // Lot tujuan tercipta dengan jumlah masuk sama dengan keluar (4 dan 5)
+    $this->assertDatabaseHas('lgs_log_stok', [
+        'id_lgs_faktur_detail' => $fixtures['lotA1']->id_lgs_faktur_detail,
+        'id_gudang' => $fixtures['targetWarehouse']->id,
+        'qty' => 4,
+        'harga_jual' => 1500,
+    ]);
+    $this->assertDatabaseHas('lgs_log_stok', [
+        'id_lgs_faktur_detail' => $fixtures['lotA2']->id_lgs_faktur_detail,
+        'id_gudang' => $fixtures['targetWarehouse']->id,
+        'qty' => 5,
+        'harga_jual' => 1800,
+    ]);
+
+    // 2. Mutasi lot spesifik lotA2 lagi sebesar 2 -> menambah lotA2 di targetWarehouse dari 5 menjadi 7 (tidak menduplikasi baris stok)
+    $this->postJson(route('v1.logistics.mutations.store'), [
+        'mutation_date' => '2026-12-09',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['targetWarehouse']->id,
+        'items' => [
+            [
+                'warehouse_stock_id' => $fixtures['lotA2']->id,
+                'medicine_id' => $fixtures['medicineA']->id,
+                'quantity' => 2,
+            ],
+        ],
+    ])->assertCreated();
+
+    expect($fixtures['lotA2']->fresh()->qty)->toBe(3);
+
+    $targetLotA2Rows = StockLog::query()
+        ->where('id_gudang', $fixtures['targetWarehouse']->id)
+        ->where('id_lgs_faktur_detail', $fixtures['lotA2']->id_lgs_faktur_detail)
+        ->get();
+
+    expect($targetLotA2Rows)->toHaveCount(1)
+        ->and($targetLotA2Rows->first()->qty)->toBe(7);
+
+    // Konservasi total fisik medicineA: total awal = 4 + 10 = 14 -> sisa asal (0+3) + tujuan (4+7) = 14
+    $totalSourceA = $fixtures['lotA1']->fresh()->qty + $fixtures['lotA2']->fresh()->qty;
+    $totalTargetA = (int) StockLog::query()
+        ->where('id_gudang', $fixtures['targetWarehouse']->id)
+        ->sum('qty');
+    expect($totalSourceA + $totalTargetA)->toBe(14);
+});
+
+it('menolak validasi 422, klik ganda melebihi stok, lot gudang lain, kuantitas pecahan, dan rollback atomik bila satu item gagal', function (): void {
+    $fixtures = seedMutationFixtures($this->staff->id);
+    Auth::signIn($this->staff, menus: [StockMutation::MENU_LINK]);
+
+    // Gudang asal dan tujuan sama
+    $this->postJson(route('v1.logistics.mutations.store'), [
+        'mutation_date' => '2026-12-09',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'items' => [[
+            'warehouse_stock_id' => $fixtures['lotB1']->id,
+            'medicine_id' => $fixtures['medicineB']->id,
+            'quantity' => 1,
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['target_warehouse_id']);
+
+    // Kuantitas pecahan ditolak 422 (tidak dibulatkan diam-diam)
+    $this->postJson(route('v1.logistics.mutations.store'), [
+        'mutation_date' => '2026-12-09',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['targetWarehouse']->id,
+        'items' => [[
+            'warehouse_stock_id' => $fixtures['lotB1']->id,
+            'medicine_id' => $fixtures['medicineB']->id,
+            'quantity' => 2.5,
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['items.0.quantity']);
+
+    // Gudang nonaktif / obat nonaktif
+    $this->postJson(route('v1.logistics.mutations.store'), [
+        'mutation_date' => '2026-12-09',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['inactiveWarehouse']->id,
+        'items' => [[
+            'medicine_id' => $fixtures['inactiveMedicine']->id,
+            'quantity' => 1,
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['target_warehouse_id', 'items.0.medicine_id']);
+
+    // warehouse_stock_id milik obat berbeda (spoofing lot)
+    $this->postJson(route('v1.logistics.mutations.store'), [
+        'mutation_date' => '2026-12-09',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['targetWarehouse']->id,
+        'items' => [[
+            'warehouse_stock_id' => $fixtures['lotB1']->id,
+            'medicine_id' => $fixtures['medicineA']->id,
+            'quantity' => 1,
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['items.0.warehouse_stock_id']);
+
+    // Rollback atomik: item 1 cukup (lotB1 qty 3 <= 8), item 2 melebihi saldo (lotA1 qty 99 > 4) -> semua batal
+    $this->postJson(route('v1.logistics.mutations.store'), [
+        'mutation_date' => '2026-12-09',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['targetWarehouse']->id,
+        'items' => [
+            [
+                'warehouse_stock_id' => $fixtures['lotB1']->id,
+                'medicine_id' => $fixtures['medicineB']->id,
+                'quantity' => 3,
+            ],
+            [
+                'warehouse_stock_id' => $fixtures['lotA1']->id,
+                'medicine_id' => $fixtures['medicineA']->id,
+                'quantity' => 99,
+            ],
+        ],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['items.1.quantity']);
+
+    expect(StockMutation::query()->withDeleted()->count())->toBe(0)
+        ->and(StockMutationDetail::query()->withDeleted()->count())->toBe(0)
+        ->and($fixtures['lotB1']->fresh()->qty)->toBe(8)
+        ->and($fixtures['lotA1']->fresh()->qty)->toBe(4);
+
+    // Simulasi klik ganda: request 1 ambil 6 dari lotB1 (sisa 2), request 2 dengan qty 6 ditolak 422
+    $payloadDoubleClick = [
+        'mutation_date' => '2026-12-09',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['targetWarehouse']->id,
+        'items' => [[
+            'warehouse_stock_id' => $fixtures['lotB1']->id,
+            'medicine_id' => $fixtures['medicineB']->id,
+            'quantity' => 6,
+        ]],
+    ];
+
+    $this->postJson(route('v1.logistics.mutations.store'), $payloadDoubleClick)->assertCreated();
+    $this->postJson(route('v1.logistics.mutations.store'), $payloadDoubleClick)
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['items.0.quantity']);
+
+    expect($fixtures['lotB1']->fresh()->qty)->toBe(2);
+});
+
+it('memfilter daftar, detail, summary konsisten, ekspor CSV bebas formula injection, dan bebas N+1', function (): void {
+    $fixtures = seedMutationFixtures($this->staff->id);
+    Auth::signIn($this->staff, menus: [StockMutation::MENU_LINK]);
+
+    $first = $this->postJson(route('v1.logistics.mutations.store'), [
+        'mutation_date' => '2026-12-01',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['targetWarehouse']->id,
+        'notes' => 'Distribusi rutin pagi',
+        'items' => [[
+            'warehouse_stock_id' => $fixtures['lotB1']->id,
+            'medicine_id' => $fixtures['medicineB']->id,
+            'quantity' => 3,
+        ]],
+    ])->assertCreated();
+
+    $this->postJson(route('v1.logistics.mutations.store'), [
+        'mutation_date' => '2026-12-05',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['thirdWarehouse']->id,
+        'notes' => '=CMD("calc") Berbahaya',
+        'items' => [[
+            'warehouse_stock_id' => $fixtures['lotA1']->id,
+            'medicine_id' => $fixtures['medicineA']->id,
+            'quantity' => 2,
+        ]],
+    ])->assertCreated();
+
+    // Detail endpoint
+    $this->getJson(route('v1.logistics.mutations.show', $first->json('data.id')))
+        ->assertOk()
+        ->assertJsonPath('data.source_warehouse', 'Gudang Utama')
+        ->assertJsonPath('data.target_warehouse', 'Gudang Rawat Inap')
+        ->assertJsonPath('data.items.0.medicine_name', 'Amoxicillin 500mg')
+        ->assertJsonPath('data.items.0.batch_number', 'BATCH-B1')
+        ->assertJsonPath('data.items.0.quantity', 3)
+        ->assertJsonPath('data.items.0.unit_price', 2500)
+        ->assertJsonPath('data.items.0.subtotal', 7500);
+
+    // Filter target_warehouse_id + summary sinkron
+    $this->getJson(route('v1.logistics.mutations.index', [
+        'target_warehouse_id' => $fixtures['thirdWarehouse']->id,
+    ]))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.target_warehouse', 'Gudang IGD');
+
+    $this->getJson(route('v1.logistics.mutations.summary', [
+        'target_warehouse_id' => $fixtures['thirdWarehouse']->id,
+    ]))
+        ->assertOk()
+        ->assertJsonPath('data.total_count', 1)
+        ->assertJsonPath('data.estimated_value', 3000) // 2 * harga_jual 1500
+        ->assertJsonPath('data.top_target', 'Gudang IGD')
+        ->assertJsonPath('data.integrity_ok', true);
+
+    // Ekspor CSV mengikuti filter & menetralkan formula
+    $csv = $this->get(route('v1.logistics.mutations.export', [
+        'target_warehouse_id' => $fixtures['thirdWarehouse']->id,
+    ]));
+    $csv->assertOk();
+    $content = $csv->streamedContent();
+    expect($content)
+        ->toContain('Nomor Mutasi')
+        ->toContain('"\'=CMD(""calc"") Berbahaya"')
+        ->not->toContain('Distribusi rutin pagi');
+
+    // Bebas N+1: menambah transaksi baru tidak menaikkan jumlah query index
+    DB::enableQueryLog();
+    $this->getJson(route('v1.logistics.mutations.index', ['per_page' => 15]))->assertOk();
+    $baselineQueryCount = count(DB::getQueryLog());
+    DB::flushQueryLog();
+    DB::disableQueryLog();
+
+    for ($i = 1; $i <= 3; $i++) {
+        $this->postJson(route('v1.logistics.mutations.store'), [
+            'mutation_date' => '2026-12-08',
+            'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+            'target_warehouse_id' => $fixtures['thirdWarehouse']->id,
+            'notes' => "Batch N1 {$i}",
+            'items' => [[
+                'warehouse_stock_id' => $fixtures['lotA2']->id,
+                'medicine_id' => $fixtures['medicineA']->id,
+                'quantity' => 1,
+            ]],
+        ])->assertCreated();
+    }
+
+    DB::enableQueryLog();
+    $this->getJson(route('v1.logistics.mutations.index', ['per_page' => 15]))->assertOk()->assertJsonCount(5, 'data');
+    $scaledQueryCount = count(DB::getQueryLog());
+    DB::disableQueryLog();
+
+    expect($scaledQueryCount)->toBe($baselineQueryCount);
+});

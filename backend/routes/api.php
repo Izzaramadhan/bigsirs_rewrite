@@ -5,6 +5,8 @@ use App\Http\Controllers\Api\V1\Auth\LoginController;
 use App\Http\Controllers\Api\V1\Auth\LogoutController;
 use App\Http\Controllers\Api\V1\Auth\MeController;
 use App\Http\Controllers\Api\V1\Logistics\InvoiceController;
+use App\Http\Controllers\Api\V1\Logistics\StockMutationController;
+use App\Http\Controllers\Api\V1\Logistics\WarehouseStockController;
 use App\Http\Controllers\Api\V1\MasterData\ActivityTypeController;
 use App\Http\Controllers\Api\V1\MasterData\ActivityTypeOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\BedController;
@@ -102,6 +104,7 @@ use App\Http\Controllers\Api\V1\MasterData\WardOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\WarehouseController;
 use App\Http\Controllers\Api\V1\MasterData\WarehouseOptionsController;
 use App\Models\Logistics\Invoice;
+use App\Models\Logistics\StockMutation;
 use App\Models\MasterData\ActivityType;
 use App\Models\MasterData\Bed;
 use App\Models\MasterData\Building;
@@ -545,7 +548,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('lookups/warehouses', WarehouseOptionsController::class)
             ->name('lookups.warehouses')
-            ->middleware('menu:'.implode(',', [Warehouse::MENU_LINK, Polyclinic::MENU_LINK, Invoice::MENU_LINK]));
+            ->middleware('menu:'.implode(',', [Warehouse::MENU_LINK, Polyclinic::MENU_LINK, Invoice::MENU_LINK, StockMutation::MENU_LINK]));
 
         Route::middleware('menu:'.MedicationSigna::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['medication_signa' => '[0-9]+'])->group(function () {
@@ -676,6 +679,20 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::get('invoices', [InvoiceController::class, 'index'])->name('invoices.index');
                 Route::post('invoices', [InvoiceController::class, 'store'])->name('invoices.store');
                 Route::get('invoices/{invoice}', [InvoiceController::class, 'show'])->name('invoices.show');
+            });
+        });
+
+        Route::get('logistics/warehouse-stocks', WarehouseStockController::class)
+            ->name('logistics.warehouse-stocks')
+            ->middleware('menu:'.StockMutation::MENU_LINK);
+
+        Route::middleware('menu:'.StockMutation::MENU_LINK)->group(function () {
+            Route::prefix('logistics')->name('logistics.')->where(['mutation' => '[0-9]+'])->group(function () {
+                Route::get('mutations/summary', [StockMutationController::class, 'summary'])->name('mutations.summary');
+                Route::get('mutations/export', [StockMutationController::class, 'export'])->name('mutations.export');
+                Route::get('mutations', [StockMutationController::class, 'index'])->name('mutations.index');
+                Route::post('mutations', [StockMutationController::class, 'store'])->name('mutations.store');
+                Route::get('mutations/{mutation}', [StockMutationController::class, 'show'])->name('mutations.show');
             });
         });
     });

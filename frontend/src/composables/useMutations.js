@@ -1,21 +1,118 @@
 import { ref, reactive, computed } from 'vue';
 import mutationsService from '@/services/logistics/mutations.service';
 
+export function formatIndonesianDate(dateStr) {
+  if (!dateStr) return '-';
+  const dateOnly = String(dateStr).slice(0, 10);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateOnly);
+  if (match) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    const monthIndex = Number(match[2]) - 1;
+    return `${match[3]} ${months[monthIndex] ?? match[2]} ${match[1]}`;
+  }
+  return String(dateStr);
+}
+
+export function normalizeMutationItem(item) {
+  const qty = Number(item.quantity ?? 0);
+  const unitPrice = Number(item.unit_price ?? item.unitPrice ?? 0);
+
+  return {
+    id: item.id,
+    fakturDetailId: item.faktur_detail_id ?? item.fakturDetailId ?? null,
+    medicineId: item.medicine_id ?? item.medicineId ?? null,
+    medicineCode: item.medicine_code ?? item.medicineCode ?? null,
+    medicineName: item.medicine_name ?? item.medicineName ?? '-',
+    unit: item.unit ?? 'Unit',
+    batchNumber: item.batch_number ?? item.batchNumber ?? null,
+    expiredDate: item.expired_date ?? item.expiredDate ?? null,
+    quantity: qty,
+    unitPrice,
+    subtotal: Number(item.subtotal ?? qty * unitPrice),
+  };
+}
+
+export function normalizeMutation(mut) {
+  const rawItems = Array.isArray(mut.items) ? mut.items : [];
+  const mutationDate = mut.mutation_date ?? mut.mutationDate ?? null;
+
+  return {
+    id: mut.id,
+    mutationNumber: mut.mutation_number ?? mut.mutationNumber ?? '-',
+    mutationDate,
+    dateDisplay: mut.dateDisplay ?? formatIndonesianDate(mutationDate),
+    sourceWarehouseId: mut.source_warehouse_id ?? mut.sourceWarehouseId ?? null,
+    sourceWarehouse: mut.source_warehouse ?? mut.sourceWarehouse ?? '-',
+    targetWarehouseId: mut.target_warehouse_id ?? mut.targetWarehouseId ?? null,
+    targetWarehouse: mut.target_warehouse ?? mut.targetWarehouse ?? '-',
+    notes: mut.notes ?? null,
+    itemCount: mut.item_count ?? mut.itemCount ?? rawItems.length,
+    totalQuantity: mut.total_quantity ?? mut.totalQuantity ?? rawItems.reduce((s, i) => s + Number(i.quantity || 0), 0),
+    totalValue: mut.total_value ?? mut.totalValue ?? null,
+    createdBy: mut.created_by ?? mut.createdBy ?? null,
+    status: mut.status ?? 1,
+    items: rawItems.map(normalizeMutationItem),
+  };
+}
+
+export function normalizeSummary(res) {
+  if (!res) {
+    return {
+      totalTransactions: '0 Transaksi',
+      totalCount: 0,
+      estimatedValue: 'Rp0',
+      topSource: '-',
+      topSourceCount: 0,
+      topSourceSubtitle: 'Belum ada mutasi keluar',
+      topTarget: '-',
+      topTargetCount: 0,
+      topTargetSubtitle: 'Belum ada mutasi masuk',
+      integrity: '100%',
+      integrityBadge: 'Tersinkronisasi',
+      integritySubtitle: 'Saldo lot stok valid tanpa kuantitas negatif',
+    };
+  }
+
+  const totalCount = Number(res.total_count ?? res.totalCount ?? 0);
+
+  return {
+    totalTransactions: res.total_transactions ?? res.totalTransactions ?? `${totalCount} Transaksi`,
+    totalCount,
+    estimatedValue: res.formatted_estimated_value ?? res.estimatedValue ?? 'Rp0',
+    topSource: res.top_source ?? res.topSource ?? '-',
+    topSourceCount: Number(res.top_source_count ?? res.topSourceCount ?? 0),
+    topSourceSubtitle: res.top_source_subtitle ?? res.topSourceSubtitle ?? 'Belum ada mutasi keluar',
+    topTarget: res.top_target ?? res.topTarget ?? '-',
+    topTargetCount: Number(res.top_target_count ?? res.topTargetCount ?? 0),
+    topTargetSubtitle: res.top_target_subtitle ?? res.topTargetSubtitle ?? 'Belum ada mutasi masuk',
+    integrity: res.integrity ?? '100%',
+    integrityBadge: res.integrity_badge ?? res.integrityBadge ?? 'Tersinkronisasi',
+    integritySubtitle: res.integrity_subtitle ?? res.integritySubtitle ?? 'Saldo lot stok valid tanpa kuantitas negatif',
+  };
+}
+
 export function useMutations() {
   const mutations = ref([]);
   const warehouses = ref([]);
-  const medicines = ref([]);
+  const warehousesError = ref(null);
 
   const loading = ref(false);
   const submitting = ref(false);
+  const exporting = ref(false);
   const error = ref(null);
+  const detailLoading = ref(false);
+  const detailError = ref(null);
+
+  let latestListReq = 0;
+  let latestSummaryReq = 0;
+  let latestDetailReq = 0;
 
   const defaultFilters = () => ({
     startDate: '',
     endDate: '',
     sourceWarehouseId: '',
     targetWarehouseId: '',
-    keyword: ''
+    keyword: '',
   });
 
   const filters = reactive(defaultFilters());
@@ -27,23 +124,10 @@ export function useMutations() {
     total: 0,
     last_page: 1,
     from: 0,
-    to: 0
+    to: 0,
   });
 
-  const summary = ref({
-    totalTransactions: '0 Transaksi',
-    totalCount: 0,
-    estimatedValue: 'Rp0',
-    topSource: '-',
-    topSourceCount: 0,
-    topSourceSubtitle: 'Belum ada mutasi keluar',
-    topTarget: '-',
-    topTargetCount: 0,
-    topTargetSubtitle: 'Belum ada mutasi masuk',
-    integrity: '100%',
-    integrityBadge: 'Tersinkronisasi',
-    integritySubtitle: 'Audit log sinkron tanpa selisih ledger'
-  });
+  const summary = ref(normalizeSummary(null));
 
   const paginationInfo = computed(() => ({
     current_page: pagination.current_page,
@@ -51,70 +135,67 @@ export function useMutations() {
     last_page: pagination.last_page,
     total: pagination.total,
     from: pagination.from,
-    to: pagination.to
+    to: pagination.to,
   }));
 
   const paginatedMutations = computed(() => mutations.value);
   const filteredMutations = computed(() => mutations.value);
 
-  // Fetch warehouses lookup
+  const buildFilterParams = () => ({
+    search: appliedFilters.keyword || undefined,
+    start_date: appliedFilters.startDate || undefined,
+    end_date: appliedFilters.endDate || undefined,
+    source_warehouse_id: appliedFilters.sourceWarehouseId || undefined,
+    target_warehouse_id: appliedFilters.targetWarehouseId || undefined,
+  });
+
   const fetchWarehouses = async () => {
+    warehousesError.value = null;
     try {
       const res = await mutationsService.getWarehousesLookup();
       warehouses.value = res.data || res || [];
-    } catch {
-      warehouses.value = [];
-    }
-  };
-
-  // Fetch summary
-  const fetchSummary = async (params = {}) => {
-    try {
-      const res = await mutationsService.getSummary(params);
-      summary.value = {
-        totalTransactions: res.totalTransactions || `${res.totalCount || 0} Transaksi`,
-        totalCount: res.totalCount || 0,
-        estimatedValue: res.estimatedValue || 'Rp0',
-        topSource: res.topSource || '-',
-        topSourceCount: res.topSourceCount || 0,
-        topSourceSubtitle: res.topSourceSubtitle || 'Belum ada mutasi keluar',
-        topTarget: res.topTarget || '-',
-        topTargetCount: res.topTargetCount || 0,
-        topTargetSubtitle: res.topTargetSubtitle || 'Belum ada mutasi masuk',
-        integrity: res.integrity || '100%',
-        integrityBadge: res.integrityBadge || 'Tersinkronisasi',
-        integritySubtitle: res.integritySubtitle || 'Audit log sinkron tanpa selisih ledger'
-      };
     } catch (err) {
-      error.value = err.message;
+      warehouses.value = [];
+      warehousesError.value = err?.response?.data?.message || err?.message || 'Gagal memuat daftar gudang.';
     }
   };
 
-  // Fetch mutations list
+  const fetchSummary = async () => {
+    const reqId = ++latestSummaryReq;
+    try {
+      const res = await mutationsService.getSummary(buildFilterParams());
+      if (reqId !== latestSummaryReq) return;
+      summary.value = normalizeSummary(res);
+    } catch {
+      if (reqId !== latestSummaryReq) return;
+      summary.value = normalizeSummary(null);
+    }
+  };
+
   const fetchMutations = async () => {
+    const reqId = ++latestListReq;
     loading.value = true;
     error.value = null;
     try {
       const params = {
         page: pagination.current_page,
         per_page: pagination.per_page,
-        search: appliedFilters.keyword || undefined,
-        start_date: appliedFilters.startDate || undefined,
-        end_date: appliedFilters.endDate || undefined,
-        source_warehouse_id: appliedFilters.sourceWarehouseId || undefined,
-        target_warehouse_id: appliedFilters.targetWarehouseId || undefined
+        ...buildFilterParams(),
       };
 
       const res = await mutationsService.getMutations(params);
-      mutations.value = res.data || [];
+      if (reqId !== latestListReq) return;
 
-      if (res.meta) {
-        pagination.current_page = res.meta.current_page;
-        pagination.per_page = res.meta.per_page;
-        pagination.last_page = res.meta.last_page;
-        pagination.total = res.meta.total;
-        pagination.from = res.meta.from ?? 0;
-        pagination.to = res.meta.to ?? 0;
+      const rawList = Array.isArray(res?.data) ? res.data : [];
+      mutations.value = rawList.map(normalizeMutation);
+
+      if (res?.meta) {
+        pagination.current_page = Number(res.meta.current_page ?? pagination.current_page);
+        pagination.per_page = Number(res.meta.per_page ?? pagination.per_page);
+        pagination.last_page = Number(res.meta.last_page ?? 1);
+        pagination.total = Number(res.meta.total ?? mutations.value.length);
+        pagination.from = Number(res.meta.from ?? 0);
+        pagination.to = Number(res.meta.to ?? 0);
       } else {
         pagination.total = mutations.value.length;
         pagination.from = mutations.value.length > 0 ? 1 : 0;
@@ -122,10 +203,13 @@ export function useMutations() {
         pagination.last_page = 1;
       }
     } catch (err) {
-      error.value = err.message || 'Gagal memuat data mutasi';
+      if (reqId !== latestListReq) return;
+      error.value = err?.response?.data?.message || err?.message || 'Gagal memuat data mutasi';
       mutations.value = [];
     } finally {
-      loading.value = false;
+      if (reqId === latestListReq) {
+        loading.value = false;
+      }
     }
   };
 
@@ -150,38 +234,35 @@ export function useMutations() {
       Object.assign(appliedFilters, filters);
     }
     pagination.current_page = 1;
-    fetchMutations();
-    fetchSummary();
+    return Promise.all([fetchMutations(), fetchSummary()]);
   };
 
   const resetFilters = () => {
     Object.assign(filters, defaultFilters());
     Object.assign(appliedFilters, defaultFilters());
     pagination.current_page = 1;
-    fetchMutations();
-    fetchSummary();
+    return Promise.all([fetchMutations(), fetchSummary()]);
   };
 
   const addMutation = async (payload) => {
     submitting.value = true;
     try {
       const formattedPayload = {
-        mutationDate: payload.date || payload.mutationDate,
-        sourceWarehouseId: payload.sourceWarehouseId,
-        targetWarehouseId: payload.targetWarehouseId,
-        notes: payload.notes || null,
+        mutation_date: String(payload.date || payload.mutationDate || '').slice(0, 10),
+        source_warehouse_id: Number(payload.sourceWarehouseId),
+        target_warehouse_id: Number(payload.targetWarehouseId),
+        notes: payload.notes ? String(payload.notes).trim() : null,
         items: (payload.items || []).map((it) => ({
-          medicineId: it.medicineId,
-          quantity: Number(it.quantity)
-        }))
+          warehouse_stock_id: it.warehouseStockId ? Number(it.warehouseStockId) : null,
+          medicine_id: Number(it.medicineId),
+          quantity: Number(it.quantity),
+        })),
       };
 
       const res = await mutationsService.createMutation(formattedPayload);
-
-      // Refresh data
       await Promise.all([fetchMutations(), fetchSummary()]);
 
-      return { success: true, data: res.data || res };
+      return { success: true, data: normalizeMutation(res?.data ?? res) };
     } catch (err) {
       const validationErrors = err.response?.data?.errors || null;
       const message = err.response?.data?.message || err.message || 'Gagal menyimpan mutasi barang.';
@@ -192,29 +273,41 @@ export function useMutations() {
   };
 
   const getMutationDetail = async (id) => {
-    const res = await mutationsService.getMutation(id);
-    return res.data || res;
+    const reqId = ++latestDetailReq;
+    detailLoading.value = true;
+    detailError.value = null;
+    try {
+      const res = await mutationsService.getMutation(id);
+      if (reqId !== latestDetailReq) return null;
+      return normalizeMutation(res?.data ?? res);
+    } catch (err) {
+      if (reqId === latestDetailReq) {
+        detailError.value = err?.response?.data?.message || err?.message || 'Gagal memuat detail mutasi.';
+      }
+      throw err;
+    } finally {
+      if (reqId === latestDetailReq) {
+        detailLoading.value = false;
+      }
+    }
   };
 
   const exportMutationsCsv = async () => {
-    const params = {
-      search: appliedFilters.keyword || undefined,
-      start_date: appliedFilters.startDate || undefined,
-      end_date: appliedFilters.endDate || undefined,
-      source_warehouse_id: appliedFilters.sourceWarehouseId || undefined,
-      target_warehouse_id: appliedFilters.targetWarehouseId || undefined
-    };
-
-    const blob = await mutationsService.exportCsv(params);
-    const url = window.URL.createObjectURL(new Blob([blob], { type: 'text/csv' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `Daftar_Mutasi_Barang_${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.URL.revokeObjectURL(url);
-    return true;
+    exporting.value = true;
+    try {
+      const blob = await mutationsService.exportCsv(buildFilterParams());
+      const url = window.URL.createObjectURL(new Blob([blob], { type: 'text/csv' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `Daftar_Mutasi_Barang_${new Date().toISOString().split('T')[0]}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+      return true;
+    } finally {
+      exporting.value = false;
+    }
   };
 
   const fetchInitialData = async () => {
@@ -223,7 +316,7 @@ export function useMutations() {
       await Promise.all([
         fetchWarehouses(),
         fetchSummary(),
-        fetchMutations()
+        fetchMutations(),
       ]);
     } finally {
       loading.value = false;
@@ -233,14 +326,17 @@ export function useMutations() {
   return {
     mutations,
     warehouses,
-    medicines,
+    warehousesError,
     filters,
     appliedFilters,
     pagination,
     paginationInfo,
     loading,
     submitting,
+    exporting,
     error,
+    detailLoading,
+    detailError,
     summary,
     filteredMutations,
     paginatedMutations,
@@ -254,7 +350,7 @@ export function useMutations() {
     resetFilters,
     addMutation,
     getMutationDetail,
-    exportMutationsCsv
+    exportMutationsCsv,
   };
 }
 

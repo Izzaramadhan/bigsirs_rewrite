@@ -1,5 +1,7 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { mount, flushPromises } from '@vue/test-utils';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils';
+
+enableAutoUnmount(afterEach);
 import MutationView from '../MutationView.vue';
 import MutationSummaryCards from '../components/MutationSummaryCards.vue';
 import MutationFilters from '../components/MutationFilters.vue';
@@ -175,11 +177,11 @@ describe('Mutation Module Integration & Component Tests', () => {
 
       expect(res.success).toBe(true);
       expect(mutationsService.createMutation).toHaveBeenCalledWith({
-        mutationDate: '2026-10-29 10:00',
-        sourceWarehouseId: 1,
-        targetWarehouseId: 2,
+        mutation_date: '2026-10-29',
+        source_warehouse_id: 1,
+        target_warehouse_id: 2,
         notes: 'Buffer darurat',
-        items: [{ medicineId: 10, quantity: 20 }]
+        items: [{ warehouse_stock_id: null, medicine_id: 10, quantity: 20 }]
       });
       // Verification that mutations and summary are refreshed
       expect(mutationsService.getMutations).toHaveBeenCalled();
@@ -528,7 +530,11 @@ describe('Mutation Module Integration & Component Tests', () => {
       await wrapper.find('#form-source-wh').trigger('change');
       await flushPromises();
 
-      expect(mutationsService.getWarehouseStocks).toHaveBeenCalledWith({ warehouse_id: 1, all: 1 });
+      expect(mutationsService.getWarehouseStocks).toHaveBeenCalledWith({
+        warehouse_id: 1,
+        page: 1,
+        per_page: 15
+      });
 
       const searchInput = wrapper.find('#search-sediaan');
       expect(searchInput.attributes('disabled')).toBeUndefined();
@@ -585,7 +591,7 @@ describe('Mutation Module Integration & Component Tests', () => {
       await wrapper.find('.dropdown-result-item').trigger('click');
 
       expect(alertSpy).not.toHaveBeenCalled();
-      expect(wrapper.text()).toContain('Sediaan tersebut sudah ditambahkan.');
+      expect(wrapper.text()).toContain('Lot sediaan tersebut sudah ditambahkan.');
       expect(wrapper.findAll('.sediaan-table tbody tr').length).toBe(1);
 
       alertSpy.mockRestore();
@@ -729,6 +735,183 @@ describe('Mutation Module Integration & Component Tests', () => {
           }
         ]
       });
+    });
+
+    it('loads paginated stock options with "Muat lebih banyak" and allows multiple batches of same medicine', async () => {
+      mutationsService.getWarehouseStocks
+        .mockResolvedValueOnce({
+          data: [
+            {
+              id: 101,
+              medicine_id: 10,
+              medicine_code: 'DRG001',
+              medicine_name: 'Paracetamol 500 mg',
+              unit: 'Tablet',
+              batch_number: 'BATCH-A',
+              expired_date: '2027-01-01',
+              available_stock: 20,
+              unit_price: 800
+            }
+          ],
+          meta: { current_page: 1, last_page: 2, per_page: 15, total: 2 }
+        })
+        .mockResolvedValueOnce({
+          data: [
+            {
+              id: 102,
+              medicine_id: 10,
+              medicine_code: 'DRG001',
+              medicine_name: 'Paracetamol 500 mg',
+              unit: 'Tablet',
+              batch_number: 'BATCH-B',
+              expired_date: '2027-06-01',
+              available_stock: 30,
+              unit_price: 850
+            }
+          ],
+          meta: { current_page: 2, last_page: 2, per_page: 15, total: 2 }
+        });
+
+      const wrapper = mount(MutationFormModal, {
+        props: {
+          isOpen: true,
+          warehouses: mockWarehouseList,
+          isSubmitting: false
+        },
+        global: { stubs: { teleport: true } }
+      });
+
+      await wrapper.find('#form-source-wh').setValue(1);
+      await wrapper.find('#form-source-wh').trigger('change');
+      await flushPromises();
+
+      const searchInput = wrapper.find('#search-sediaan');
+      await searchInput.trigger('focus');
+
+      expect(wrapper.text()).toContain('BATCH-A');
+      const loadMoreBtn = wrapper.find('.btn-load-more');
+      expect(loadMoreBtn.exists()).toBe(true);
+
+      await loadMoreBtn.trigger('click');
+      await flushPromises();
+
+      expect(mutationsService.getWarehouseStocks).toHaveBeenNthCalledWith(2, {
+        warehouse_id: 1,
+        page: 2,
+        per_page: 15
+      });
+
+      const results = wrapper.findAll('.dropdown-result-item');
+      expect(results.length).toBe(2);
+      expect(results[1].text()).toContain('BATCH-B');
+
+      // Select both batches of the same medicine
+      await results[0].trigger('click');
+      await searchInput.trigger('focus');
+      await wrapper.findAll('.dropdown-result-item')[1].trigger('click');
+
+      expect(wrapper.findAll('.sediaan-table tbody tr').length).toBe(2);
+    });
+
+    it('ignores late stock response after switching source warehouse and rejects fractional quantity', async () => {
+      let resolveFirst;
+      const firstPromise = new Promise((resolve) => {
+        resolveFirst = resolve;
+      });
+      mutationsService.getWarehouseStocks
+        .mockReturnValueOnce(firstPromise)
+        .mockResolvedValueOnce({
+          data: [
+            {
+              id: 201,
+              medicine_id: 20,
+              medicine_name: 'Amoxicillin Gudang B',
+              unit: 'Kapsul',
+              batch_number: 'B-NEW',
+              available_stock: 15,
+              unit_price: 1200
+            }
+          ],
+          meta: { current_page: 1, last_page: 1 }
+        });
+
+      const wrapper = mount(MutationFormModal, {
+        props: {
+          isOpen: true,
+          warehouses: mockWarehouseList,
+          isSubmitting: false
+        },
+        global: { stubs: { teleport: true } }
+      });
+
+      await wrapper.find('#form-source-wh').setValue(1);
+      await wrapper.find('#form-source-wh').trigger('change');
+
+      // Switch rapidly to warehouse 2 before warehouse 1 finishes
+      await wrapper.find('#form-source-wh').setValue(2);
+      await wrapper.find('#form-source-wh').trigger('change');
+      await flushPromises();
+
+      // Now resolve the stale first request
+      resolveFirst({
+        data: [
+          {
+            id: 101,
+            medicine_id: 10,
+            medicine_name: 'Stale Medicine Gudang A',
+            unit: 'Tablet',
+            available_stock: 50,
+            unit_price: 500
+          }
+        ],
+        meta: { current_page: 1, last_page: 1 }
+      });
+      await flushPromises();
+
+      await wrapper.find('#search-sediaan').trigger('focus');
+      expect(wrapper.text()).toContain('Amoxicillin Gudang B');
+      expect(wrapper.text()).not.toContain('Stale Medicine Gudang A');
+
+      await wrapper.find('.dropdown-result-item').trigger('click');
+      await wrapper.find('.qty-input').setValue(1.5);
+      await wrapper.find('#form-target-wh').setValue(3);
+      await wrapper.find('form').trigger('submit.prevent');
+
+      expect(wrapper.emitted('submit')).toBeFalsy();
+      expect(wrapper.text()).toContain('bilangan bulat');
+    });
+  });
+
+  describe('MutationTable & MutationDetailModal Error/Retry States', () => {
+    it('renders retry banner in MutationTable when error prop is passed', async () => {
+      const wrapper = mount(MutationTable, {
+        props: {
+          items: [],
+          paginationInfo: { current_page: 1, last_page: 1, per_page: 10, total: 0, from: 0, to: 0 },
+          loading: false,
+          error: 'Gagal terhubung ke server'
+        }
+      });
+
+      expect(wrapper.find('.table-error-banner').text()).toContain('Gagal terhubung ke server');
+      await wrapper.find('.btn-retry-table').trigger('click');
+      expect(wrapper.emitted('retry')).toBeTruthy();
+    });
+
+    it('renders retry action in MutationDetailModal when error occurs', async () => {
+      const wrapper = mount(MutationDetailModal, {
+        props: {
+          isOpen: true,
+          mutation: null,
+          loading: false,
+          error: 'Gagal memuat detail mutasi'
+        },
+        global: { stubs: { teleport: true } }
+      });
+
+      expect(wrapper.find('.detail-error').text()).toContain('Gagal memuat detail mutasi');
+      await wrapper.find('.detail-error button').trigger('click');
+      expect(wrapper.emitted('retry')).toBeTruthy();
     });
   });
 

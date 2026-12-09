@@ -55,14 +55,19 @@ describe('MutationsService', () => {
     expect(result.id).toBe(10);
   });
 
-  it('calls getWarehouseStocks with correct parameters', async () => {
-    const mockStocks = { data: [{ medicineId: 1, availableStock: 100 }] };
+  it('calls getWarehouseStocks with paginated parameters', async () => {
+    const mockStocks = {
+      data: [{ id: 10, medicine_id: 1, available_stock: 100 }],
+      meta: { current_page: 1, last_page: 2, per_page: 15, total: 20 }
+    };
     axios.get.mockResolvedValueOnce({ data: mockStocks });
 
-    const params = { warehouse_id: 1, all: 1 };
+    const params = { warehouse_id: 1, search: 'Para', page: 1 };
     const result = await mutationsService.getWarehouseStocks(params);
 
-    expect(axios.get).toHaveBeenCalledWith('/logistics/warehouse-stocks', { params });
+    expect(axios.get).toHaveBeenCalledWith('/logistics/warehouse-stocks', {
+      params: { per_page: 15, warehouse_id: 1, search: 'Para', page: 1 }
+    });
     expect(result).toEqual(mockStocks);
   });
 

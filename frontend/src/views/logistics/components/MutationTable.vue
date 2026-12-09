@@ -16,6 +16,10 @@ const props = defineProps({
   loading: {
     type: Boolean,
     default: false
+  },
+  error: {
+    type: String,
+    default: null
   }
 });
 
@@ -25,7 +29,8 @@ const emit = defineEmits([
   'per-page-change',
   'print',
   'export',
-  'reset-filter'
+  'reset-filter',
+  'retry'
 ]);
 
 const handlePerPageChange = (event) => {
@@ -41,6 +46,12 @@ const getRowNumber = (index) => {
 const formatMutationDate = (mut) => {
   if (mut.dateDisplay) return mut.dateDisplay;
   if (!mut.mutationDate) return '-';
+  const dateOnly = String(mut.mutationDate).slice(0, 10);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateOnly);
+  if (match && !String(mut.mutationDate).includes('T') && !String(mut.mutationDate).includes(' ')) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    return `${match[3]} ${months[Number(match[2]) - 1] ?? match[2]} ${match[1]}`;
+  }
   try {
     const d = new Date(mut.mutationDate);
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
@@ -112,6 +123,14 @@ const formatMutationDate = (mut) => {
           <span>Ekspor Excel</span>
         </button>
       </div>
+    </div>
+
+    <!-- Error Banner -->
+    <div v-if="error" class="table-error-banner" role="alert">
+      <span>{{ error }}</span>
+      <button type="button" class="btn-retry-table" @click="emit('retry')">
+        Coba Lagi
+      </button>
     </div>
 
     <!-- Table Container -->
@@ -410,6 +429,36 @@ const formatMutationDate = (mut) => {
 .empty-cell {
   padding: 2.5rem !important;
   background: #ffffff;
+}
+
+.table-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0.75rem 1.25rem 0;
+  padding: 0.65rem 1rem;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  color: #b91c1c;
+  font-size: 0.84rem;
+}
+
+.btn-retry-table {
+  padding: 0.3rem 0.75rem;
+  border-radius: 6px;
+  border: 1px solid #fca5a5;
+  background: #ffffff;
+  color: #b91c1c;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-retry-table:hover {
+  background: #fee2e2;
 }
 
 .table-pagination-wrapper {

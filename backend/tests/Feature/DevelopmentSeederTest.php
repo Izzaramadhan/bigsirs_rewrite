@@ -2,6 +2,7 @@
 
 use App\Models\Access\GroupMenu;
 use App\Models\Logistics\Invoice;
+use App\Models\Logistics\StockMutation;
 use App\Models\MasterData\ActivityType;
 use App\Models\MasterData\Bed;
 use App\Models\MasterData\Building;
@@ -71,7 +72,7 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
     $this->seed(DevelopmentSeeder::class);
 
     expect(User::query()->count())->toBe(1)
-        ->and(GroupMenu::query()->count())->toBe(47)
+        ->and(GroupMenu::query()->count())->toBe(48)
         ->and(Polyclinic::query()->count())->toBe(4)
         ->and(Province::query()->count())->toBe(1)
         ->and(Regency::query()->count())->toBe(2)
@@ -176,6 +177,7 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->assertJsonFragment(['link' => MedicationSigna::MENU_LINK])
         ->assertJsonFragment(['link' => MedicinePackage::MENU_LINK])
         ->assertJsonFragment(['link' => Invoice::MENU_LINK])
+        ->assertJsonFragment(['link' => StockMutation::MENU_LINK])
         ->assertJsonFragment(['link' => Building::MENU_LINK])
         ->assertJsonFragment(['link' => Floor::MENU_LINK])
         ->assertJsonFragment(['link' => Ward::MENU_LINK])

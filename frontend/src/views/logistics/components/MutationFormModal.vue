@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, watch } from 'vue';
+import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue';
 import mutationsService from '@/services/logistics/mutations.service';
 
 const props = defineProps({
@@ -8,10 +8,6 @@ const props = defineProps({
     required: true
   },
   warehouses: {
-    type: Array,
-    default: () => []
-  },
-  medicines: {
     type: Array,
     default: () => []
   },
@@ -46,13 +42,18 @@ const formData = reactive({
 const errors = ref({});
 const warehouseStocks = ref([]);
 const loadingStocks = ref(false);
+const loadingMoreStocks = ref(false);
 const stockLoadError = ref(null);
+const stockPage = ref(1);
+const stockLastPage = ref(1);
 
 // Search State
 const searchQuery = ref('');
 const isSearchFocused = ref(false);
 const itemWarningMessage = ref('');
 let warningTimeout = null;
+let searchDebounceTimer = null;
+let latestStockReq = 0;
 
 // Confirmation Dialog for Source Warehouse Change
 const showWarehouseChangeConfirm = ref(false);
@@ -72,45 +73,25 @@ const normalizedWarehouses = computed(() => {
   });
 });
 
-// Normalized Stocks available from selected source warehouse
+// Normalized Stocks available from selected source warehouse (API-only)
 const availableStocks = computed(() => {
-  if (warehouseStocks.value.length > 0) {
-    return warehouseStocks.value
-      .filter((s) => Number(s.availableStock) > 0)
-      .map((s) => ({
-        id: s.id,
-        medicineId: Number(s.medicineId || s.id),
-        medicineCode: s.medicineCode || s.code || '',
-        medicineName: s.medicineName || s.name || '',
-        unit: s.unit || 'Unit',
-        availableStock: Number(s.availableStock),
-        unitPrice: Number(s.unitPrice ?? s.price ?? 0),
-        batchNumber: s.batchNumber || null,
-        expiredDate: s.expiredDate || null
-      }));
-  }
-
-  // Fallback to props.medicines (e.g. for testing / preloaded datasets)
-  if (props.medicines && props.medicines.length > 0) {
-    return props.medicines
-      .filter((m) => Number(m.availableStock ?? 1) > 0)
-      .map((m) => ({
-        id: m.id,
-        medicineId: Number(m.id),
-        medicineCode: m.code || '',
-        medicineName: m.name || '',
-        unit: m.unit?.name || m.unit || 'Unit',
-        availableStock: Number(m.availableStock ?? 100),
-        unitPrice: Number(m.selling_price_per_unit ?? m.unitPrice ?? m.price ?? 0),
-        batchNumber: null,
-        expiredDate: null
-      }));
-  }
-
-  return [];
+  return warehouseStocks.value
+    .filter((s) => Number(s.available_stock ?? s.availableStock ?? 0) > 0)
+    .map((s) => ({
+      id: s.id,
+      fakturDetailId: s.faktur_detail_id ?? s.fakturDetailId ?? null,
+      medicineId: Number(s.medicine_id ?? s.medicineId ?? s.id),
+      medicineCode: s.medicine_code ?? s.medicineCode ?? s.code ?? '',
+      medicineName: s.medicine_name ?? s.medicineName ?? s.name ?? '',
+      unit: s.unit || 'Unit',
+      availableStock: Number(s.available_stock ?? s.availableStock ?? 0),
+      unitPrice: Number(s.unit_price ?? s.unitPrice ?? s.price ?? 0),
+      batchNumber: s.batch_number ?? s.batchNumber ?? null,
+      expiredDate: s.expired_date ?? s.expiredDate ?? null
+    }));
 });
 
-// Filtered options based on search query
+// Filtered options based on search query (matches server query + instant client narrowing)
 const searchResults = computed(() => {
   const query = searchQuery.value.trim().toLowerCase();
   if (!query) return availableStocks.value;
@@ -118,31 +99,81 @@ const searchResults = computed(() => {
   return availableStocks.value.filter((s) => {
     const nameMatch = s.medicineName.toLowerCase().includes(query);
     const codeMatch = s.medicineCode.toLowerCase().includes(query);
-    return nameMatch || codeMatch;
+    const batchMatch = String(s.batchNumber || '').toLowerCase().includes(query);
+    return nameMatch || codeMatch || batchMatch;
   });
 });
 
-// Load stocks for warehouse
-const loadWarehouseStocks = async (warehouseId) => {
+// Load paginated stocks for warehouse with stale-response race guard
+const loadWarehouseStocks = async (
+  warehouseId,
+  { search = searchQuery.value, page = 1, append = false } = {}
+) => {
+  const reqId = ++latestStockReq;
+
   if (!warehouseId) {
     warehouseStocks.value = [];
+    stockPage.value = 1;
+    stockLastPage.value = 1;
+    loadingStocks.value = false;
+    loadingMoreStocks.value = false;
     return;
   }
 
-  loadingStocks.value = true;
+  loadingMoreStocks.value = append;
+  loadingStocks.value = !append;
   stockLoadError.value = null;
+
   try {
-    const res = await mutationsService.getWarehouseStocks({
+    const params = {
       warehouse_id: Number(warehouseId),
-      all: 1
-    });
-    warehouseStocks.value = res.data || [];
+      page,
+      per_page: 15
+    };
+    const trimmedSearch = String(search || '').trim();
+    if (trimmedSearch) {
+      params.search = trimmedSearch;
+    }
+
+    const res = await mutationsService.getWarehouseStocks(params);
+    if (reqId !== latestStockReq || Number(formData.sourceWarehouseId) !== Number(warehouseId)) {
+      return;
+    }
+
+    const incoming = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+    warehouseStocks.value = append ? [...warehouseStocks.value, ...incoming] : incoming;
+
+    const meta = res?.meta || {};
+    stockPage.value = Number(meta.current_page ?? page);
+    stockLastPage.value = Number(meta.last_page ?? page);
   } catch (err) {
-    warehouseStocks.value = [];
+    if (reqId !== latestStockReq) return;
+    if (!append) {
+      warehouseStocks.value = [];
+    }
     stockLoadError.value = err.message || 'Gagal memuat stok sediaan dari gudang asal.';
   } finally {
-    loadingStocks.value = false;
+    if (reqId === latestStockReq) {
+      loadingStocks.value = false;
+      loadingMoreStocks.value = false;
+    }
   }
+};
+
+const loadMoreStocks = async () => {
+  if (
+    !formData.sourceWarehouseId ||
+    loadingStocks.value ||
+    loadingMoreStocks.value ||
+    stockPage.value >= stockLastPage.value
+  ) {
+    return;
+  }
+  await loadWarehouseStocks(formData.sourceWarehouseId, {
+    search: searchQuery.value,
+    page: stockPage.value + 1,
+    append: true
+  });
 };
 
 // Handle Source Warehouse Change
@@ -165,10 +196,20 @@ const handleSourceWarehouseChange = (event) => {
 };
 
 const applySourceWarehouseChange = async (newId) => {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+
   formData.sourceWarehouseId = newId;
   formData.items = [];
   searchQuery.value = '';
+  isSearchFocused.value = false;
   itemWarningMessage.value = '';
+  stockLoadError.value = null;
+  warehouseStocks.value = [];
+  stockPage.value = 1;
+  stockLastPage.value = 1;
   delete errors.value.sourceWarehouse;
   delete errors.value.sourceWarehouseId;
 
@@ -177,9 +218,11 @@ const applySourceWarehouseChange = async (newId) => {
   }
 
   if (newId) {
-    await loadWarehouseStocks(newId);
+    await loadWarehouseStocks(newId, { search: '', page: 1, append: false });
   } else {
-    warehouseStocks.value = [];
+    latestStockReq++;
+    loadingStocks.value = false;
+    loadingMoreStocks.value = false;
   }
 };
 
@@ -194,15 +237,14 @@ const cancelWarehouseChange = () => {
   pendingWarehouseId.value = null;
 };
 
-// Add medicine item from search
+// Add medicine lot from search (deduplicated per lot ID)
 const selectStockItem = (item) => {
-  // Check if medicine already exists in List Sediaan
-  const alreadyExists = formData.items.some(
-    (it) => it.medicineId === item.medicineId
+  const alreadyExists = formData.items.some((it) =>
+    item.id ? it.warehouseStockId === item.id : it.medicineId === item.medicineId
   );
 
   if (alreadyExists) {
-    itemWarningMessage.value = 'Sediaan tersebut sudah ditambahkan.';
+    itemWarningMessage.value = 'Lot sediaan tersebut sudah ditambahkan.';
     if (warningTimeout) clearTimeout(warningTimeout);
     warningTimeout = setTimeout(() => {
       itemWarningMessage.value = '';
@@ -213,9 +255,12 @@ const selectStockItem = (item) => {
   formData.items.push({
     id: Date.now() + Math.random(),
     warehouseStockId: item.id,
+    fakturDetailId: item.fakturDetailId || null,
     medicineId: item.medicineId,
     medicineCode: item.medicineCode,
     medicineName: item.medicineName,
+    batchNumber: item.batchNumber || null,
+    expiredDate: item.expiredDate || null,
     unit: item.unit,
     availableStock: item.availableStock,
     quantity: 1,
@@ -251,9 +296,19 @@ const isItemQtyExceeded = (item) => {
   return Number(item.quantity) > Number(item.availableStock);
 };
 
+const isItemQtyNonInteger = (item) => {
+  const qty = Number(item.quantity);
+  return !Number.isFinite(qty) || !Number.isInteger(qty);
+};
+
 const isItemQtyInvalid = (item) => {
   const qty = Number(item.quantity);
-  return isNaN(qty) || qty <= 0 || qty > Number(item.availableStock);
+  return (
+    !Number.isFinite(qty) ||
+    !Number.isInteger(qty) ||
+    qty <= 0 ||
+    qty > Number(item.availableStock)
+  );
 };
 
 const hasItemErrors = computed(() => {
@@ -266,6 +321,10 @@ const validateForm = () => {
 
   if (!formData.date) {
     errs.date = 'Tanggal mutasi wajib diisi.';
+  }
+
+  if (formData.notes && formData.notes.trim().length > 255) {
+    errs.notes = 'Catatan maksimal 255 karakter.';
   }
 
   if (!formData.sourceWarehouseId) {
@@ -291,6 +350,10 @@ const validateForm = () => {
     errs.items = 'Minimal satu sediaan harus ditambahkan ke List Sediaan.';
   } else {
     for (const it of formData.items) {
+      if (isItemQtyNonInteger(it)) {
+        errs.items = `Jumlah untuk "${it.medicineName}" harus berupa bilangan bulat.`;
+        break;
+      }
       if (isItemQtyExceeded(it)) {
         errs.items = `Jumlah untuk "${it.medicineName}" melebihi stok yang tersedia (${it.availableStock} ${it.unit}).`;
         break;
@@ -325,11 +388,31 @@ const handleSubmit = () => {
   emit('submit', payload);
 };
 
+const firstError = (val) => (Array.isArray(val) ? val[0] : val);
+
+// Debounced server-side search triggered strictly by user input
+const handleSearchInput = () => {
+  if (!props.isOpen || !formData.sourceWarehouseId) return;
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+  searchDebounceTimer = setTimeout(() => {
+    loadWarehouseStocks(formData.sourceWarehouseId, {
+      search: searchQuery.value,
+      page: 1,
+      append: false
+    });
+  }, 250);
+};
+
 // Reset on open/close
 watch(
   () => props.isOpen,
   (open) => {
+    if (searchDebounceTimer) {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
     if (open) {
+      latestStockReq++;
       errors.value = {};
       formData.date = getNowLocalDateTime();
       formData.sourceWarehouseId = '';
@@ -337,7 +420,13 @@ watch(
       formData.notes = '';
       formData.items = [];
       warehouseStocks.value = [];
+      stockPage.value = 1;
+      stockLastPage.value = 1;
+      stockLoadError.value = null;
+      loadingStocks.value = false;
+      loadingMoreStocks.value = false;
       searchQuery.value = '';
+      isSearchFocused.value = false;
       itemWarningMessage.value = '';
       showWarehouseChangeConfirm.value = false;
     }
@@ -348,11 +437,32 @@ watch(
   () => props.apiErrors,
   (newErrors) => {
     if (newErrors && Object.keys(newErrors).length > 0) {
-      errors.value = { ...errors.value, ...newErrors };
+      const normalized = {};
+      for (const [key, val] of Object.entries(newErrors)) {
+        normalized[key] = firstError(val);
+      }
+      if (normalized.mutation_date) {
+        normalized.date = normalized.mutation_date;
+        normalized.mutationDate = normalized.mutation_date;
+      }
+      if (normalized.source_warehouse_id) {
+        normalized.sourceWarehouse = normalized.source_warehouse_id;
+        normalized.sourceWarehouseId = normalized.source_warehouse_id;
+      }
+      if (normalized.target_warehouse_id) {
+        normalized.targetWarehouse = normalized.target_warehouse_id;
+        normalized.targetWarehouseId = normalized.target_warehouse_id;
+      }
+      errors.value = { ...errors.value, ...normalized };
     }
   },
   { deep: true }
 );
+
+onBeforeUnmount(() => {
+  if (warningTimeout) clearTimeout(warningTimeout);
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+});
 </script>
 
 <template>
@@ -442,9 +552,14 @@ watch(
                         id="form-notes"
                         v-model="formData.notes"
                         rows="3"
+                        maxlength="255"
                         class="form-control notes-textarea"
+                        :class="{ 'is-invalid': errors.notes }"
                         placeholder="Masukkan catatan keperluan mutasi"
                       ></textarea>
+                      <span v-if="errors.notes" class="invalid-feedback">
+                        {{ errors.notes }}
+                      </span>
                     </div>
                   </div>
 
@@ -538,8 +653,9 @@ watch(
                       type="text"
                       class="form-control search-input"
                       placeholder="Masukkan Data Sediaan"
-                      :disabled="!formData.sourceWarehouseId || loadingStocks"
+                      :disabled="!formData.sourceWarehouseId"
                       @focus="isSearchFocused = true"
+                      @input="handleSearchInput"
                     />
                     <span v-if="loadingStocks" class="spinner-inline"></span>
                   </div>
@@ -550,7 +666,7 @@ watch(
                     <button
                       type="button"
                       class="btn-retry"
-                      @click="loadWarehouseStocks(formData.sourceWarehouseId)"
+                      @click="loadWarehouseStocks(formData.sourceWarehouseId, { search: searchQuery, page: 1, append: false })"
                     >
                       Coba Lagi
                     </button>
@@ -568,37 +684,55 @@ watch(
 
                   <!-- Dropdown Search Results -->
                   <div
-                    v-if="formData.sourceWarehouseId && (isSearchFocused || searchQuery) && searchQuery.trim()"
+                    v-if="formData.sourceWarehouseId && (isSearchFocused || searchQuery.trim())"
                     class="search-results-dropdown"
                   >
                     <div v-if="loadingStocks" class="dropdown-state-text">
                       Memuat data stok sediaan...
                     </div>
                     <div v-else-if="searchResults.length === 0" class="dropdown-state-text">
-                      Sediaan "{{ searchQuery }}" tidak ditemukan atau stok kosong di gudang ini.
+                      <template v-if="searchQuery.trim()">
+                        Sediaan "{{ searchQuery }}" tidak ditemukan atau stok kosong di gudang ini.
+                      </template>
+                      <template v-else>
+                        Tidak ada stok sediaan tersedia di gudang ini.
+                      </template>
                     </div>
-                    <div
-                      v-else
-                      v-for="stk in searchResults"
-                      :key="stk.id || stk.medicineId"
-                      class="dropdown-result-item"
-                      @click="selectStockItem(stk)"
-                    >
-                      <div class="result-item-main">
-                        <strong class="item-name text-navy">{{ stk.medicineName }}</strong>
-                        <span class="item-code text-muted">
-                          {{ stk.medicineCode || '-' }} • Satuan: {{ stk.unit }}
-                        </span>
+                    <template v-else>
+                      <div
+                        v-for="stk in searchResults"
+                        :key="stk.id || stk.medicineId"
+                        class="dropdown-result-item"
+                        @click="selectStockItem(stk)"
+                      >
+                        <div class="result-item-main">
+                          <strong class="item-name text-navy">{{ stk.medicineName }}</strong>
+                          <span class="item-code text-muted">
+                            {{ stk.medicineCode || '-' }} • Satuan: {{ stk.unit }}
+                            <template v-if="stk.batchNumber"> • Batch: {{ stk.batchNumber }}</template>
+                            <template v-if="stk.expiredDate"> • ED: {{ stk.expiredDate }}</template>
+                          </span>
+                        </div>
+                        <div class="result-item-meta">
+                          <span class="item-price font-bold text-navy">
+                            {{ formatRupiah(stk.unitPrice) }}
+                          </span>
+                          <span class="wh-badge source-badge">
+                            Stok: {{ stk.availableStock }} {{ stk.unit }}
+                          </span>
+                        </div>
                       </div>
-                      <div class="result-item-meta">
-                        <span class="item-price font-bold text-navy">
-                          {{ formatRupiah(stk.unitPrice) }}
-                        </span>
-                        <span class="wh-badge source-badge">
-                          Stok: {{ stk.availableStock }} {{ stk.unit }}
-                        </span>
+                      <div v-if="stockPage < stockLastPage" class="dropdown-load-more">
+                        <button
+                          type="button"
+                          class="btn-load-more"
+                          :disabled="loadingMoreStocks"
+                          @click.stop="loadMoreStocks"
+                        >
+                          {{ loadingMoreStocks ? 'Memuat...' : 'Muat lebih banyak' }}
+                        </button>
                       </div>
-                    </div>
+                    </template>
                   </div>
                 </div>
 
@@ -642,6 +776,8 @@ watch(
                           <strong class="text-navy d-block">{{ it.medicineName }}</strong>
                           <span class="item-code-helper text-muted">
                             {{ it.medicineCode ? it.medicineCode + ' • ' : '' }}Stok: {{ it.availableStock }} {{ it.unit }}
+                            <template v-if="it.batchNumber"> • Batch: {{ it.batchNumber }}</template>
+                            <template v-if="it.expiredDate"> • ED: {{ it.expiredDate }}</template>
                           </span>
                         </td>
 
@@ -657,19 +793,26 @@ watch(
                               v-model.number="it.quantity"
                               type="number"
                               min="1"
+                              step="1"
                               :max="it.availableStock"
                               class="form-control qty-input"
-                              :class="{ 'is-invalid': isItemQtyInvalid(it) || errors[`items.${idx}.quantity`] }"
+                              :class="{ 'is-invalid': isItemQtyInvalid(it) || errors[`items.${idx}.quantity`] || errors[`items.${idx}.warehouse_stock_id`] }"
                               required
                             />
-                            <span v-if="isItemQtyExceeded(it)" class="qty-error-text">
+                            <span v-if="isItemQtyNonInteger(it)" class="qty-error-text">
+                              Jumlah harus berupa bilangan bulat.
+                            </span>
+                            <span v-else-if="isItemQtyExceeded(it)" class="qty-error-text">
                               Jumlah melebihi stok yang tersedia. Stok saat ini: {{ it.availableStock }} {{ it.unit }}.
                             </span>
                             <span v-else-if="Number(it.quantity) <= 0" class="qty-error-text">
                               Jumlah harus lebih besar dari 0.
                             </span>
                             <span v-else-if="errors[`items.${idx}.quantity`]" class="qty-error-text">
-                              {{ errors[`items.${idx}.quantity`][0] || errors[`items.${idx}.quantity`] }}
+                              {{ firstError(errors[`items.${idx}.quantity`]) }}
+                            </span>
+                            <span v-else-if="errors[`items.${idx}.warehouse_stock_id`]" class="qty-error-text">
+                              {{ firstError(errors[`items.${idx}.warehouse_stock_id`]) }}
                             </span>
                           </div>
                         </td>
@@ -1029,6 +1172,35 @@ watch(
 
 .item-price {
   font-size: 0.82rem;
+}
+
+.dropdown-load-more {
+  padding: 0.65rem 1rem;
+  border-top: 1px solid #f1f5f9;
+  text-align: center;
+  background: #f8fafc;
+}
+
+.btn-load-more {
+  width: 100%;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--color-primary, #087f78);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-load-more:hover:not(:disabled) {
+  background: #f0fdfa;
+  border-color: var(--color-primary, #087f78);
+}
+
+.btn-load-more:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 /* Alerts */

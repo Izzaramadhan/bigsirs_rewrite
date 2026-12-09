@@ -1,0 +1,115 @@
+<?php
+
+namespace App\Actions\Logistics\Mutation;
+
+use App\Http\Requests\Logistics\Mutation\ListStockMutationsRequest;
+use App\Models\Logistics\StockLog;
+use App\Models\Logistics\StockMutation;
+use App\Models\Logistics\StockMutationDetail;
+use App\Models\MasterData\Warehouse;
+use Illuminate\Support\Facades\DB;
+
+final class GetStockMutationSummary
+{
+    /**
+     * @return array{
+     *     total_count: int,
+     *     total_transactions: string,
+     *     estimated_value: float,
+     *     formatted_estimated_value: string,
+     *     top_source: string,
+     *     top_source_count: int,
+     *     top_source_subtitle: string,
+     *     top_target: string,
+     *     top_target_count: int,
+     *     top_target_subtitle: string,
+     *     integrity: string,
+     *     integrity_badge: string,
+     *     integrity_subtitle: string,
+     *     integrity_ok: bool,
+     * }
+     */
+    public function handle(ListStockMutationsRequest $request): array
+    {
+        $filteredQuery = $request->apply(StockMutation::query())->reorder();
+        $filteredIdsQuery = (clone $filteredQuery)->select('lgs_mutasi.id');
+
+        $totalCount = (int) (clone $filteredQuery)->count();
+
+        $stockPriceSub = DB::table('lgs_log_stok')
+            ->selectRaw('id_lgs_faktur_detail, MAX(harga_jual) as harga_jual')
+            ->whereNull('deleted_at')
+            ->where('status', 1)
+            ->groupBy('id_lgs_faktur_detail');
+
+        $estimatedValue = (float) StockMutationDetail::query()
+            ->join('lgs_faktur_detail as fd', 'fd.id', '=', 'lgs_mutasi_detail.id_lgs_faktur_detail')
+            ->leftJoin('ref_obat as o', 'o.id', '=', 'fd.id_obat')
+            ->leftJoinSub($stockPriceSub, 'ls', static function ($join): void {
+                $join->on('ls.id_lgs_faktur_detail', '=', 'lgs_mutasi_detail.id_lgs_faktur_detail');
+            })
+            ->whereIn('lgs_mutasi_detail.id_mutasi', $filteredIdsQuery)
+            ->selectRaw('COALESCE(SUM(lgs_mutasi_detail.qty * COALESCE(NULLIF(ls.harga_jual, 0), NULLIF(o.harga_jual, 0), fd.harga_beli, 0)), 0) as total_val')
+            ->value('total_val');
+
+        /** @var object{id_gudang_asal: int|string, total: int|string}|null $topSourceRow */
+        $topSourceRow = (clone $filteredQuery)
+            ->selectRaw('id_gudang_asal, COUNT(*) as total')
+            ->groupBy('id_gudang_asal')
+            ->orderByDesc('total')
+            ->orderBy('id_gudang_asal')
+            ->first();
+
+        $topSourceName = '-';
+        $topSourceCount = 0;
+        $topSourceSubtitle = 'Belum ada mutasi keluar';
+        if ($topSourceRow !== null) {
+            /** @var Warehouse|null $sourceWarehouse */
+            $sourceWarehouse = Warehouse::query()->withDeleted()->find((int) $topSourceRow->id_gudang_asal);
+            $topSourceName = $sourceWarehouse !== null ? $sourceWarehouse->nama : ('Gudang #'.$topSourceRow->id_gudang_asal);
+            $topSourceCount = (int) $topSourceRow->total;
+            $topSourceSubtitle = 'Gudang pengirim paling aktif';
+        }
+
+        /** @var object{id_gudang_tujuan: int|string, total: int|string}|null $topTargetRow */
+        $topTargetRow = (clone $filteredQuery)
+            ->selectRaw('id_gudang_tujuan, COUNT(*) as total')
+            ->groupBy('id_gudang_tujuan')
+            ->orderByDesc('total')
+            ->orderBy('id_gudang_tujuan')
+            ->first();
+
+        $topTargetName = '-';
+        $topTargetCount = 0;
+        $topTargetSubtitle = 'Belum ada mutasi masuk';
+        if ($topTargetRow !== null) {
+            /** @var Warehouse|null $targetWarehouse */
+            $targetWarehouse = Warehouse::query()->withDeleted()->find((int) $topTargetRow->id_gudang_tujuan);
+            $topTargetName = $targetWarehouse !== null ? $targetWarehouse->nama : ('Gudang #'.$topTargetRow->id_gudang_tujuan);
+            $topTargetCount = (int) $topTargetRow->total;
+            $topTargetSubtitle = 'Gudang penerima paling aktif';
+        }
+
+        $hasNegativeStock = StockLog::query()->where('qty', '<', 0)->exists();
+        $integrityOk = ! $hasNegativeStock;
+
+        return [
+            'total_count' => $totalCount,
+            'total_transactions' => "{$totalCount} Transaksi",
+            'estimated_value' => round($estimatedValue, 2),
+            'formatted_estimated_value' => 'Rp'.number_format($estimatedValue, 0, ',', '.'),
+            'top_source' => $topSourceName,
+            'top_source_count' => $topSourceCount,
+            'top_source_subtitle' => $topSourceSubtitle,
+            'top_target' => $topTargetName,
+            'top_target_count' => $topTargetCount,
+            'top_target_subtitle' => $topTargetSubtitle,
+            'integrity' => $integrityOk ? '100%' : 'Perlu Audit',
+            'integrity_badge' => $integrityOk ? 'Tersinkronisasi' : 'Perlu Audit',
+            'integrity_subtitle' => $integrityOk
+                ? 'Saldo lot stok valid tanpa kuantitas negatif'
+                : 'Ditemukan saldo stok negatif di log stok',
+            'integrity_ok' => $integrityOk,
+        ];
+    }
+}

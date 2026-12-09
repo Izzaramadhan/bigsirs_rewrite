@@ -10,11 +10,11 @@ class MutationService {
   }
 
   /**
-   * Get mutations statistical summary metrics
+   * Get mutations statistical summary metrics matching active filters
    */
   async getSummary(params = {}) {
     const response = await axios.get('/logistics/mutations/summary', { params });
-    return response.data;
+    return response.data?.data ?? response.data;
   }
 
   /**
@@ -22,7 +22,7 @@ class MutationService {
    */
   async getMutation(id) {
     const response = await axios.get(`/logistics/mutations/${id}`);
-    return response.data;
+    return response.data?.data ?? response.data;
   }
 
   /**
@@ -30,14 +30,16 @@ class MutationService {
    */
   async createMutation(payload) {
     const response = await axios.post('/logistics/mutations', payload);
-    return response.data;
+    return response.data?.data ?? response.data;
   }
 
   /**
-   * Fetch available stocks for a specific warehouse
+   * Fetch paginated available stock lots for a specific warehouse
    */
   async getWarehouseStocks(params = {}) {
-    const response = await axios.get('/logistics/warehouse-stocks', { params });
+    const response = await axios.get('/logistics/warehouse-stocks', {
+      params: { per_page: 15, ...params },
+    });
     return response.data;
   }
 
@@ -55,7 +57,7 @@ class MutationService {
   async exportCsv(params = {}) {
     const response = await axios.get('/logistics/mutations/export', {
       params,
-      responseType: 'blob'
+      responseType: 'blob',
     });
     return response.data;
   }
@@ -63,4 +65,3 @@ class MutationService {
 
 export const mutationsService = new MutationService();
 export default mutationsService;
-

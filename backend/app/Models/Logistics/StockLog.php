@@ -26,7 +26,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $deleted_at
  * @property int $id_user
  * @property int $status
- * @property-read InvoiceDetail $invoiceDetail
+ * @property-read InvoiceDetail|null $invoiceDetail
+ * @property-read InvoiceDetail|null $fakturDetail
  * @property-read Warehouse|null $warehouse
  */
 #[Table('lgs_log_stok', timestamps: false)]
@@ -91,7 +92,13 @@ final class StockLog extends Model implements MarksDeletedRows
     /** @return BelongsTo<InvoiceDetail, $this> */
     public function invoiceDetail(): BelongsTo
     {
-        return $this->belongsTo(InvoiceDetail::class, 'id_lgs_faktur_detail');
+        return $this->belongsTo(InvoiceDetail::class, 'id_lgs_faktur_detail')->withDeleted();
+    }
+
+    /** @return BelongsTo<InvoiceDetail, $this> */
+    public function fakturDetail(): BelongsTo
+    {
+        return $this->invoiceDetail();
     }
 
     /** @return BelongsTo<Warehouse, $this> */

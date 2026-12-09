@@ -12,14 +12,17 @@ import MutationDetailModal from './components/MutationDetailModal.vue';
 
 const {
   warehouses,
-  medicines,
   filters,
   paginationInfo,
   loading,
   submitting,
+  error,
+  detailLoading,
+  detailError,
   summary,
   paginatedMutations,
   fetchInitialData,
+  fetchMutations,
   setPage,
   setPerPage,
   applyFilters,
@@ -37,6 +40,7 @@ onMounted(async () => {
 const isFormModalOpen = ref(false);
 const isDetailModalOpen = ref(false);
 const selectedMutation = ref(null);
+const selectedMutationId = ref(null);
 const formErrors = ref({});
 
 // Toast
@@ -62,15 +66,28 @@ const openAddModal = () => {
 };
 
 const handleOpenDetail = async (mutation) => {
-  selectedMutation.value = mutation;
+  selectedMutationId.value = mutation.id;
+  selectedMutation.value = null;
   isDetailModalOpen.value = true;
   try {
     const detail = await getMutationDetail(mutation.id);
     if (detail) {
       selectedMutation.value = detail;
     }
-  } catch (err) {
-    // Keep local table item data if detail API fails
+  } catch {
+    // Handled via detailError in MutationDetailModal with Coba Lagi
+  }
+};
+
+const handleRetryDetail = async () => {
+  if (!selectedMutationId.value) return;
+  try {
+    const detail = await getMutationDetail(selectedMutationId.value);
+    if (detail) {
+      selectedMutation.value = detail;
+    }
+  } catch {
+    // Keep error alert visible with Coba Lagi button
   }
 };
 
@@ -115,7 +132,7 @@ const handleExport = async () => {
       title: 'Ekspor Berhasil',
       message: 'Data mutasi barang berhasil diekspor ke file CSV.'
     });
-  } catch (err) {
+  } catch {
     showToast({
       type: 'error',
       title: 'Ekspor Gagal',
@@ -178,12 +195,14 @@ const handleExport = async () => {
         :items="paginatedMutations"
         :pagination-info="paginationInfo"
         :loading="loading"
+        :error="error"
         @view="handleOpenDetail"
         @page-change="setPage"
         @per-page-change="setPerPage"
         @print="handlePrint"
         @export="handleExport"
         @reset-filter="resetFilters"
+        @retry="fetchMutations"
       />
     </div>
 
@@ -191,7 +210,6 @@ const handleExport = async () => {
     <MutationFormModal
       :is-open="isFormModalOpen"
       :warehouses="warehouses"
-      :medicines="medicines"
       :api-errors="formErrors"
       :is-submitting="submitting"
       @close="isFormModalOpen = false"
@@ -202,7 +220,10 @@ const handleExport = async () => {
     <MutationDetailModal
       :is-open="isDetailModalOpen"
       :mutation="selectedMutation"
+      :loading="detailLoading"
+      :error="detailError"
       @close="isDetailModalOpen = false"
+      @retry="handleRetryDetail"
     />
   </div>
 </template>
