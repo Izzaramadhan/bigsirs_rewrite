@@ -3,7 +3,6 @@ import { mount } from '@vue/test-utils';
 import PosSaleView from '../PosSaleView.vue';
 import PosSaleTable from '../components/PosSaleTable.vue';
 import PosSaleFormModal from '../components/PosSaleFormModal.vue';
-import PosSaleDeleteDialog from '../components/PosSaleDeleteDialog.vue';
 import PosSaleSummaryCards from '../components/PosSaleSummaryCards.vue';
 import PosSaleStatusBadge from '../components/PosSaleStatusBadge.vue';
 import PosSaleFilters from '../components/PosSaleFilters.vue';
@@ -12,7 +11,25 @@ import PosSaleStockSelect from '../components/PosSaleStockSelect.vue';
 import posSalesService from '@/services/logistics/posSales.service';
 import { usePosSales } from '@/composables/usePosSales';
 
-// Mock vue-router preserving original exports
+vi.mock('@/services/logistics/posSales.service', () => ({
+  default: {
+    getPosSales: vi.fn(),
+    getPosSale: vi.fn(),
+    getSummary: vi.fn(),
+    getWarehousesLookup: vi.fn(),
+    getEmployeesLookup: vi.fn(),
+    getWarehouseStocks: vi.fn(),
+    createPosSale: vi.fn(),
+    updatePosSale: vi.fn(),
+    cancelPosSale: vi.fn(),
+    deletePosSale: vi.fn(),
+    addItem: vi.fn(),
+    updateItem: vi.fn(),
+    deleteItem: vi.fn(),
+    exportCsv: vi.fn()
+  }
+}));
+
 const mockPush = vi.fn();
 vi.mock('vue-router', async (importOriginal) => {
   const actual = await importOriginal();
@@ -31,6 +48,115 @@ vi.mock('vue-router', async (importOriginal) => {
 });
 
 describe('Penjualan Bebas (OTC) Module Tests', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+
+    posSalesService.getPosSales.mockResolvedValue({
+      data: [
+        {
+          id: 1,
+          transaction_number: 'POS-20260902-0001',
+          sale_date: '2026-09-02',
+          formatted_date: '02-09-2026',
+          buyer_name: 'Person 45655962',
+          pembeli: 'Person 45655962',
+          item_count: 1,
+          total_amount: 1000
+        },
+        {
+          id: 2,
+          transaction_number: 'POS-20260915-0002',
+          sale_date: '2026-09-15',
+          formatted_date: '15-09-2026',
+          buyer_name: 'Bpk. Rahmat Hidayat',
+          pembeli: 'Bpk. Rahmat Hidayat',
+          item_count: 2,
+          total_amount: 25000
+        }
+      ],
+      meta: {
+        current_page: 1,
+        per_page: 10,
+        last_page: 1,
+        total: 2,
+        from: 1,
+        to: 2
+      }
+    });
+
+    posSalesService.getSummary.mockResolvedValue({
+      data: {
+        total_transactions: 2,
+        today_transactions: 1,
+        total_items_sold: 3,
+        total_sales: 26000,
+        formatted_total_sales: 'Rp 26.000',
+        average_transaction_value: 13000
+      }
+    });
+
+    posSalesService.getWarehousesLookup.mockResolvedValue({
+      data: [
+        { id: 1, name: 'Gudang Utama' },
+        { id: 2, name: 'Apotek Rawat Jalan' }
+      ]
+    });
+
+    posSalesService.getEmployeesLookup.mockResolvedValue({
+      data: [
+        { id: 70, name: 'Person 45655962', code: 'EMP070' },
+        { id: 12, name: 'Bpk. Rahmat Hidayat', code: 'EMP012' }
+      ]
+    });
+
+    posSalesService.getWarehouseStocks.mockResolvedValue({
+      data: [
+        {
+          id: 87,
+          stock_id: 87,
+          item_id: 134,
+          item_name: 'Amoxicilin syr kering 250 mg / 5ml',
+          item_code: 'DRG000001984',
+          batch_number: 'FFFF',
+          expiry_date: '2026-11-11',
+          available_stock: 500,
+          selling_price: 1000,
+          unit_name: 'Botol 60 ml'
+        }
+      ],
+      meta: {
+        current_page: 1,
+        last_page: 1,
+        per_page: 15,
+        total: 1
+      }
+    });
+
+    posSalesService.getPosSale.mockResolvedValue({
+      data: {
+        id: 1,
+        transaction_number: 'POS-20261031-0001',
+        sale_date: '2026-10-31',
+        formatted_date: '31-10-2026',
+        buyer_name: 'Person Test',
+        pembeli: 'Person Test',
+        items: [
+          {
+            id: 101,
+            medicine_name: 'Amoxan Drop',
+            unit: 'Botol 15 ml',
+            unit_price: 2252,
+            formatted_price: 'Rp 2.252',
+            quantity: 1,
+            subtotal: 2252,
+            formatted_subtotal: 'Rp 2.252',
+            warehouse_name: 'Gudang Utama'
+          }
+        ]
+      }
+    });
+  });
+
   describe('usePosSales Composable', () => {
     let composable;
 
@@ -38,77 +164,49 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       composable = usePosSales();
     });
 
-    it('initializes with default mock sales and summary metrics', () => {
-      expect(composable.sales.value.length).toBeGreaterThanOrEqual(10);
-      expect(composable.summary.value.todayTransactions).toBe('42');
-      expect(composable.summary.value.todayUnit).toBe('Nota');
-      expect(composable.summary.value.productsSold).toBe('158');
-      expect(composable.summary.value.totalSalesValue).toBe('4.875.000');
-      expect(composable.summary.value.cancelledTransactions).toBe('2');
+    it('initializes with empty non-mock state and fetches real sales/summary from API', async () => {
+      expect(composable.sales.value).toEqual([]);
+
+      await Promise.all([composable.fetchSales(), composable.fetchSummary()]);
+
+      expect(posSalesService.getPosSales).toHaveBeenCalled();
+      expect(composable.sales.value.length).toBe(2);
+      expect(composable.sales.value[0].buyer_name).toBe('Person 45655962');
+      expect(composable.summary.value.totalTransactions).toBe(2);
     });
 
-    it('filters sales by transaction number, customer name, location, payment, and status', () => {
-      composable.filters.transactionNumber = '0042';
-      composable.applyFilters();
-      expect(composable.filteredSales.value.length).toBe(1);
-      expect(composable.filteredSales.value[0].transactionNumber).toBe('TR-OTC-20260915-0042');
+    it('sets error state when fetchSales fails instead of falling back to mock rows', async () => {
+      posSalesService.getPosSales.mockRejectedValueOnce({
+        response: { data: { message: 'Koneksi API gagal' } }
+      });
 
-      composable.resetFilters();
-      composable.filters.customerName = 'Rahmat Hidayat';
-      composable.applyFilters();
-      expect(composable.filteredSales.value.length).toBe(1);
-      expect(composable.filteredSales.value[0].customerName).toBe('Bpk. Rahmat Hidayat');
+      await composable.fetchSales();
 
-      composable.resetFilters();
-      composable.filters.location = 'Apotek Rawat Jalan';
-      composable.applyFilters();
-      expect(
-        composable.filteredSales.value.every((s) => s.location.includes('Apotek Rawat Jalan'))
-      ).toBe(true);
-
-      composable.resetFilters();
-      expect(composable.filteredSales.value.length).toBe(composable.sales.value.length);
+      expect(composable.sales.value).toEqual([]);
+      expect(composable.tableState.value).toBe('error');
+      expect(composable.errorMessage.value).toBe('Koneksi API gagal');
     });
 
-    it('supports table state switcher simulation', () => {
-      composable.setTableState('skeleton');
-      expect(composable.tableState.value).toBe('skeleton');
+    it('returns error without faking local success when write routes are withheld (405/404)', async () => {
+      await composable.fetchSales();
+      const countBefore = composable.sales.value.length;
 
-      composable.setTableState('empty');
-      expect(composable.tableState.value).toBe('empty');
-      expect(composable.paginatedSales.value.length).toBe(0);
+      posSalesService.createPosSale.mockRejectedValueOnce({ response: { status: 405 } });
+      const resCreate = await composable.createSale({ pembeli: 'Pasien Baru' }, false);
+      expect(resCreate.success).toBe(false);
+      expect(resCreate.message).toContain('ditahan');
+      expect(composable.sales.value.length).toBe(countBefore);
 
-      composable.setTableState('normal');
-      expect(composable.tableState.value).toBe('normal');
-      expect(composable.paginatedSales.value.length).toBeGreaterThan(0);
+      posSalesService.cancelPosSale.mockRejectedValueOnce({ response: { status: 404 } });
+      const resVoid = await composable.voidSale(1, 'Salah input');
+      expect(resVoid.success).toBe(false);
     });
 
-    it('creates, voids, and deletes sales correctly', async () => {
-      const initialCount = composable.sales.value.length;
+    it('returns failure when CSV export fails without falling back to client-side CSV', async () => {
+      posSalesService.exportCsv.mockRejectedValueOnce(new Error('Network error'));
 
-      const resCreate = await composable.createSale({
-        customerName: 'Test Pembeli Baru',
-        customerType: 'Umum',
-        location: 'Farmasi Pusat (Kasir 1)',
-        paymentMethod: 'Tunai',
-        items: [
-          { name: 'Paracetamol 500 mg Tablet', price: 15000, qty: 2, subtotal: 30000 }
-        ]
-      }, false);
-
-      expect(resCreate.success).toBe(true);
-      expect(composable.sales.value.length).toBe(initialCount + 1);
-      expect(composable.sales.value[0].status).toBe('Lunas');
-      expect(composable.sales.value[0].customerName).toBe('Test Pembeli Baru');
-
-      const createdId = composable.sales.value[0].id;
-      const resVoid = await composable.voidSale(createdId, 'Permintaan pembatalan');
-      expect(resVoid.success).toBe(true);
-      expect(composable.sales.value[0].status).toBe('Dibatalkan');
-
-      const resDel = await composable.deleteSale(createdId);
-      expect(resDel.success).toBe(true);
-      expect(composable.sales.value.length).toBe(initialCount);
+      const res = await composable.exportSalesCsv();
+      expect(res.success).toBe(false);
     });
   });
 
@@ -185,15 +283,15 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       const items = [
         {
           id: 1,
-          date: '2026-09-02',
-          formattedDate: '02-09-2026',
-          pembeli: 'Person 45655962'
+          sale_date: '2026-09-02',
+          formatted_date: '02-09-2026',
+          buyer_name: 'Person 45655962'
         },
         {
           id: 2,
-          date: '2026-09-15',
-          formattedDate: '15-09-2026',
-          pembeli: 'Bpk. Rahmat Hidayat'
+          sale_date: '2026-09-15',
+          formatted_date: '15-09-2026',
+          buyer_name: 'Bpk. Rahmat Hidayat'
         }
       ];
 
@@ -212,6 +310,8 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
         }
       });
 
+      const ths = wrapper.findAll('thead th');
+      expect(ths.length).toBe(4);
       expect(wrapper.text()).toContain('No.');
       expect(wrapper.text()).toContain('Tanggal');
       expect(wrapper.text()).toContain('Pembeli');
@@ -222,12 +322,30 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(wrapper.text()).toContain('Bpk. Rahmat Hidayat');
     });
 
+    it('emits export event on Ekspor CSV click and retry event on error banner', async () => {
+      const wrapper = mount(PosSaleTable, {
+        props: {
+          items: [],
+          paginationInfo: { current_page: 1, per_page: 10, total: 0, last_page: 1 },
+          loading: false,
+          error: 'Gagal memuat data penjualan bebas'
+        }
+      });
+
+      await wrapper.find('button.btn-export-csv').trigger('click');
+      expect(wrapper.emitted('export')).toBeTruthy();
+
+      expect(wrapper.text()).toContain('Gagal memuat data penjualan bebas');
+      await wrapper.find('button.btn-retry-table').trigger('click');
+      expect(wrapper.emitted('retry')).toBeTruthy();
+    });
+
     it('emits view, edit, and delete events when action buttons are clicked', async () => {
       const items = [
         {
           id: 1,
-          formattedDate: '02-09-2026',
-          pembeli: 'Person 45655962'
+          formatted_date: '02-09-2026',
+          buyer_name: 'Person 45655962'
         }
       ];
 
@@ -239,19 +357,13 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
         }
       });
 
-      const editBtn = wrapper.find('.btn-edit');
-      expect(editBtn.exists()).toBe(true);
-      await editBtn.trigger('click');
+      await wrapper.find('.btn-edit').trigger('click');
       expect(wrapper.emitted('edit')).toBeTruthy();
 
-      const detailBtn = wrapper.find('.btn-detail');
-      expect(detailBtn.exists()).toBe(true);
-      await detailBtn.trigger('click');
+      await wrapper.find('.btn-detail').trigger('click');
       expect(wrapper.emitted('view')).toBeTruthy();
 
-      const deleteBtn = wrapper.find('.btn-delete');
-      expect(deleteBtn.exists()).toBe(true);
-      await deleteBtn.trigger('click');
+      await wrapper.find('.btn-delete').trigger('click');
       expect(wrapper.emitted('delete')).toBeTruthy();
     });
   });
@@ -281,34 +393,26 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(wrapper.text()).toContain('Tanggal');
       expect(wrapper.text()).toContain('Pembeli');
 
-      const dateInput = wrapper.find('#input-pos-sale-date');
-      expect(dateInput.exists()).toBe(true);
-
       const customerInput = wrapper.find('#input-pos-sale-customer');
-      expect(customerInput.exists()).toBe(true);
-
       await customerInput.setValue('Person 45655962');
-      const form = wrapper.find('form');
-      await form.trigger('submit.prevent');
+      await wrapper.find('form').trigger('submit.prevent');
 
       expect(wrapper.emitted('submit')).toBeTruthy();
-      const emittedPayload = wrapper.emitted('submit')[0][0];
-      expect(emittedPayload.pembeli).toBe('Person 45655962');
+      expect(wrapper.emitted('submit')[0][0].pembeli).toBe('Person 45655962');
     });
   });
 
   describe('PosSaleView Full Integration', () => {
     it('mounts full view with standard BigSIRS header and opens modal on click', async () => {
       const wrapper = mount(PosSaleView);
+      await new Promise((r) => setTimeout(r, 20));
 
-      // Breadcrumb & Page title
       expect(wrapper.text()).toContain('Logistik');
       expect(wrapper.text()).toContain('Penjualan Bebas');
       expect(wrapper.text()).toContain('SIMRS-LOG');
       expect(wrapper.text()).toContain('Kelola data penjualan sediaan secara langsung kepada pembeli.');
       expect(wrapper.text()).toContain('Tambah Penjualan Bebas');
 
-      // Click Tambah Penjualan Bebas opens modal
       const addBtn = wrapper.findAll('button').find((b) => b.text().includes('Tambah Penjualan Bebas'));
       await addBtn.trigger('click');
       expect(wrapper.findComponent(PosSaleFormModal).props('isOpen')).toBe(true);
@@ -316,37 +420,14 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
   });
 
   describe('PosSaleStockSelect Component', () => {
-    it('renders input box with placeholder and chevron indicator', () => {
+    it('requires at least 2 characters before searching', async () => {
       const wrapper = mount(PosSaleStockSelect, {
         props: {
           warehouseId: 1,
           warehouseName: 'Gudang Utama',
           modelValue: ''
         },
-        global: {
-          stubs: {
-            teleport: true
-          }
-        }
-      });
-
-      expect(wrapper.find('input.stock-select-input').exists()).toBe(true);
-      expect(wrapper.find('.chevron-indicator').exists()).toBe(true);
-      expect(wrapper.find('.search-icon-left').exists()).toBe(true);
-    });
-
-    it('requires at least 2 characters before searching and opens dropdown', async () => {
-      const wrapper = mount(PosSaleStockSelect, {
-        props: {
-          warehouseId: 1,
-          warehouseName: 'Gudang Utama',
-          modelValue: ''
-        },
-        global: {
-          stubs: {
-            teleport: true
-          }
-        }
+        global: { stubs: { teleport: true } }
       });
 
       const input = wrapper.find('input.stock-select-input');
@@ -354,6 +435,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       await input.trigger('input');
       expect(wrapper.vm.isOpen).toBe(true);
       expect(wrapper.vm.options.length).toBe(0);
+      expect(posSalesService.getWarehouseStocks).not.toHaveBeenCalled();
     });
 
     it('emits clear and update:modelValue when clear button is clicked', async () => {
@@ -363,45 +445,54 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
           warehouseName: 'Gudang Utama',
           modelValue: '123'
         },
-        global: {
-          stubs: {
-            teleport: true
-          }
-        }
+        global: { stubs: { teleport: true } }
       });
 
-      wrapper.vm.selectedStockItem = {
-        stock_id: 123,
-        item_name: 'Amoxan Drop'
-      };
+      wrapper.vm.selectedStockItem = { stock_id: 123, item_name: 'Amoxan Drop' };
       await wrapper.vm.$nextTick();
 
-      const clearBtn = wrapper.find('.clear-btn');
-      expect(clearBtn.exists()).toBe(true);
-      await clearBtn.trigger('click');
+      await wrapper.find('.clear-btn').trigger('click');
 
       expect(wrapper.emitted('clear')).toBeTruthy();
-      expect(wrapper.emitted('update:modelValue')).toBeTruthy();
       expect(wrapper.emitted('update:modelValue')[0][0]).toBe('');
     });
 
-    it('searches available stocks when at least 2 characters are typed and populates options', async () => {
-      vi.spyOn(posSalesService, 'getAvailableStocks').mockResolvedValue({
-        data: [
-          {
-            id: 87,
-            stock_id: 87,
-            item_id: 134,
-            item_name: 'Amoxicilin syr kering 250 mg / 5ml',
-            item_code: 'DRG000001984',
-            batch_number: 'FFFF',
-            expiry_date: '2026-11-11',
-            available_stock: 500,
-            selling_price: 1000,
-            unit_name: 'Botol 60 ml'
-          }
-        ]
-      });
+    it('queries paginated warehouse stocks when >= 2 characters typed and loads next page via Muat lebih banyak', async () => {
+      posSalesService.getWarehouseStocks
+        .mockResolvedValueOnce({
+          data: [
+            {
+              id: 87,
+              stock_id: 87,
+              item_id: 134,
+              item_name: 'Amoxicilin syr kering 250 mg / 5ml',
+              item_code: 'DRG000001984',
+              batch_number: 'FFFF',
+              expiry_date: '2026-11-11',
+              available_stock: 500,
+              selling_price: 1000,
+              unit_name: 'Botol 60 ml'
+            }
+          ],
+          meta: { current_page: 1, last_page: 2, per_page: 15, total: 2 }
+        })
+        .mockResolvedValueOnce({
+          data: [
+            {
+              id: 88,
+              stock_id: 88,
+              item_id: 135,
+              item_name: 'Amoxicilin Kaplet 500 mg',
+              item_code: 'DRG000001985',
+              batch_number: 'GGGG',
+              expiry_date: '2027-01-01',
+              available_stock: 100,
+              selling_price: 2000,
+              unit_name: 'Kaplet'
+            }
+          ],
+          meta: { current_page: 2, last_page: 2, per_page: 15, total: 2 }
+        });
 
       const wrapper = mount(PosSaleStockSelect, {
         props: {
@@ -410,84 +501,47 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
           saleDate: '2026-09-02',
           modelValue: ''
         },
-        global: {
-          stubs: {
-            teleport: true
-          }
-        }
+        global: { stubs: { teleport: true } }
       });
 
       const input = wrapper.find('input.stock-select-input');
       await input.setValue('amo');
       await input.trigger('input');
 
-      // Wait for debounce 300ms and promise resolution
-      await new Promise((r) => setTimeout(r, 450));
-      await wrapper.vm.$nextTick();
-      await wrapper.vm.$nextTick();
-
-      expect(posSalesService.getAvailableStocks).toHaveBeenCalledWith(
-        1,
-        expect.objectContaining({ search: 'amo', issue_date: '2026-09-02' }),
-        expect.anything()
-      );
-
-      expect(wrapper.vm.options.length).toBe(1);
-      expect(wrapper.vm.options[0].item_name).toBe('Amoxicilin syr kering 250 mg / 5ml');
-      expect(wrapper.vm.errorMessage).toBe('');
-    });
-
-    it('falls back to getWarehouseStocks if getAvailableStocks throws non-abort error', async () => {
-      vi.spyOn(posSalesService, 'getAvailableStocks').mockRejectedValue(new Error('Endpoint not found'));
-      vi.spyOn(posSalesService, 'getWarehouseStocks').mockResolvedValue({
-        data: [
-          {
-            id: 87,
-            medicine_id: 134,
-            medicine_name: 'Amoxicilin syr kering 250 mg / 5ml',
-            code: 'DRG000001984',
-            batch_number: 'FFFF',
-            expired_date: '2026-11-11',
-            quantity: 500,
-            price: 1000,
-            unit: 'Botol 60 ml'
-          }
-        ]
-      });
-
-      const wrapper = mount(PosSaleStockSelect, {
-        props: {
-          warehouseId: 1,
-          warehouseName: 'Gudang Utama',
-          modelValue: ''
-        },
-        global: {
-          stubs: {
-            teleport: true
-          }
-        }
-      });
-
-      const input = wrapper.find('input.stock-select-input');
-      await input.setValue('amo');
-      await input.trigger('input');
-
-      await new Promise((r) => setTimeout(r, 450));
-      await wrapper.vm.$nextTick();
+      await new Promise((r) => setTimeout(r, 350));
       await wrapper.vm.$nextTick();
 
       expect(posSalesService.getWarehouseStocks).toHaveBeenCalledWith(
-        expect.objectContaining({ warehouse_id: 1, search: 'amo' }),
+        expect.objectContaining({
+          warehouse_id: 1,
+          search: 'amo',
+          issue_date: '2026-09-02',
+          page: 1,
+          per_page: 15
+        }),
         expect.anything()
       );
-
       expect(wrapper.vm.options.length).toBe(1);
-      expect(wrapper.vm.options[0].item_name).toBe('Amoxicilin syr kering 250 mg / 5ml');
+      expect(wrapper.text()).toContain('Muat lebih banyak');
+
+      await wrapper.find('.btn-load-more').trigger('click');
+      await wrapper.vm.$nextTick();
+
+      expect(posSalesService.getWarehouseStocks).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          warehouse_id: 1,
+          search: 'amo',
+          page: 2,
+          per_page: 15
+        }),
+        expect.anything()
+      );
+      expect(wrapper.vm.options.length).toBe(2);
+      expect(wrapper.text()).toContain('Amoxicilin Kaplet 500 mg');
     });
 
-    it('shows error state and retry button if both endpoints fail, and allows retry', async () => {
-      vi.spyOn(posSalesService, 'getAvailableStocks').mockRejectedValue(new Error('Network error'));
-      vi.spyOn(posSalesService, 'getWarehouseStocks').mockRejectedValue(new Error('Network error'));
+    it('shows error state and retry button if getWarehouseStocks fails', async () => {
+      posSalesService.getWarehouseStocks.mockRejectedValue(new Error('Network error'));
 
       const wrapper = mount(PosSaleStockSelect, {
         props: {
@@ -495,19 +549,14 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
           warehouseName: 'Gudang Utama',
           modelValue: ''
         },
-        global: {
-          stubs: {
-            teleport: true
-          }
-        }
+        global: { stubs: { teleport: true } }
       });
 
       const input = wrapper.find('input.stock-select-input');
       await input.setValue('amo');
       await input.trigger('input');
 
-      await new Promise((r) => setTimeout(r, 450));
-      await wrapper.vm.$nextTick();
+      await new Promise((r) => setTimeout(r, 350));
       await wrapper.vm.$nextTick();
 
       expect(wrapper.vm.errorMessage).toBe('Gagal memuat sediaan. Silakan coba lagi.');
@@ -516,54 +565,50 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
   });
 
   describe('PosSaleDetailView Component', () => {
-    it('renders 3 cards: INFO, FORM DETAIL, and DETAIL LIST DATA with Total and Print Nota', async () => {
+    it('renders 3 cards: INFO, FORM DETAIL, and DETAIL LIST DATA with warehouses from API', async () => {
       const wrapper = mount(PosSaleDetailView, {
         global: {
           stubs: {
             teleport: true,
-            RouterLink: {
-              template: '<a><slot /></a>'
-            }
+            RouterLink: { template: '<a><slot /></a>' }
           }
         }
       });
 
-      expect(wrapper.exists()).toBe(true);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(wrapper.text()).toContain('INFO');
+      expect(wrapper.text()).toContain('Person Test');
+      expect(wrapper.text()).toContain('Amoxan Drop');
+      expect(wrapper.text()).toContain('Print Nota');
     });
 
-    it('toggles collapse on clicking btn-collapse in FORM DETAIL header', async () => {
+    it('shows error banner and retries loading sale detail when Coba Lagi is clicked', async () => {
+      posSalesService.getPosSale
+        .mockRejectedValueOnce(new Error('Network error'))
+        .mockResolvedValueOnce({
+          data: {
+            id: 1,
+            formatted_date: '31-10-2026',
+            buyer_name: 'Person Test',
+            items: []
+          }
+        });
+
       const wrapper = mount(PosSaleDetailView, {
         global: {
           stubs: {
             teleport: true,
-            RouterLink: {
-              template: '<a><slot /></a>'
-            }
+            RouterLink: { template: '<a><slot /></a>' }
           }
         }
       });
 
-      // Provide loaded sale
-      wrapper.vm.sale = {
-        id: 1,
-        date: '2026-10-31',
-        pembeli: 'Person Test',
-        items: []
-      };
-      wrapper.vm.loading = false;
-      await wrapper.vm.$nextTick();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(wrapper.text()).toContain('Coba Lagi');
 
-      const collapseBtn = wrapper.find('.form-card-header .btn-collapse');
-      expect(collapseBtn.exists()).toBe(true);
-      expect(wrapper.vm.isFormCollapsed).toBe(false);
-
-      // Click to collapse
-      await collapseBtn.trigger('click');
-      expect(wrapper.vm.isFormCollapsed).toBe(true);
-
-      // Click to expand again
-      await collapseBtn.trigger('click');
-      expect(wrapper.vm.isFormCollapsed).toBe(false);
+      await wrapper.find('.detail-error-card button.btn-outline').trigger('click');
+      await new Promise((r) => setTimeout(r, 20));
+      expect(posSalesService.getPosSale).toHaveBeenCalledTimes(2);
     });
   });
 });

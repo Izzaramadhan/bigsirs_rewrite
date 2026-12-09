@@ -11,7 +11,6 @@ const router = useRouter();
 const {
   warehouses,
   fetchFormOptions,
-  fetchAvailableStocks,
   getPosSale,
   addItem,
   updateItem,
@@ -22,13 +21,14 @@ const {
 
 const sale = ref(null);
 const loading = ref(true);
+const loadError = ref('');
 const submitting = ref(false);
 const isFormCollapsed = ref(false);
 
 // Form Detail state
 const formDetail = reactive({
-  warehouseId: 1,
-  warehouseName: 'Gudang Utama',
+  warehouseId: '',
+  warehouseName: '',
   stockId: '',
   medicineId: '',
   quantity: 1,
@@ -69,34 +69,33 @@ const closeToast = () => {
   toast.value.show = false;
 };
 
-// Normalized warehouses
+// Normalized warehouses from API lookup (no hardcoded fallback)
 const normalizedWarehouses = computed(() => {
   if (!warehouses.value || warehouses.value.length === 0) {
-    return [
-      { id: 1, name: 'Gudang Utama' },
-      { id: 2, name: 'Apotek Rawat Jalan' },
-      { id: 3, name: 'Apotek IGD' }
-    ];
+    return [];
   }
-  return warehouses.value.map((w, index) => {
-    if (typeof w === 'object' && w !== null) {
-      return { id: w.id || index + 1, name: w.name };
-    }
-    return { id: index + 1, name: String(w) };
-  });
+  return warehouses.value
+    .filter((w) => typeof w === 'object' && w !== null && w.id)
+    .map((w) => ({
+      id: w.id,
+      name: w.name || w.nama || w.warehouseName || w.warehouse_name || `Gudang ${w.id}`
+    }));
 });
 
 // Load Sale Detail
 const loadSaleDetail = async () => {
   loading.value = true;
+  loadError.value = '';
   const res = await getPosSale(route.params.id);
   if (res.success) {
     sale.value = res.data;
   } else {
+    sale.value = null;
+    loadError.value = res.message || 'Dokumen penjualan bebas tidak ditemukan.';
     showToast({
       type: 'error',
       title: 'Gagal Memuat Data',
-      message: res.message || 'Dokumen penjualan bebas tidak ditemukan.'
+      message: loadError.value
     });
   }
   loading.value = false;
@@ -108,15 +107,12 @@ onMounted(async () => {
     formDetail.warehouseId = normalizedWarehouses.value[0].id;
     formDetail.warehouseName = normalizedWarehouses.value[0].name;
   }
-  if (formDetail.warehouseId) {
-    await fetchAvailableStocks(formDetail.warehouseId);
-  }
 });
 
 // Watch warehouse selection in form
 watch(
   () => formDetail.warehouseId,
-  async (newId) => {
+  (newId) => {
     const match = normalizedWarehouses.value.find((w) => String(w.id) === String(newId));
     if (match) {
       formDetail.warehouseName = match.name;
@@ -126,9 +122,6 @@ watch(
     formDetail.stockId = '';
     formDetail.medicineId = '';
     formDetail.quantity = 1;
-    if (newId) {
-      await fetchAvailableStocks(newId);
-    }
   }
 );
 
@@ -242,7 +235,7 @@ const handleAddItem = async () => {
       message: 'Detail sediaan berhasil ditambahkan ke transaksi penjualan bebas.'
     });
     resetDetailForm();
-    await Promise.all([loadSaleDetail(), fetchAvailableStocks(formDetail.warehouseId)]);
+    await loadSaleDetail();
   } else {
     showToast({
       type: 'error',
@@ -280,7 +273,7 @@ const handleSaveEditItem = async () => {
       title: 'Perubahan Disimpan',
       message: 'Jumlah sediaan berhasil diperbarui.'
     });
-    await Promise.all([loadSaleDetail(), fetchAvailableStocks(formDetail.warehouseId)]);
+    await loadSaleDetail();
   } else {
     editErrors.value = res.message || 'Gagal memperbarui jumlah sediaan.';
   }
@@ -308,7 +301,7 @@ const handleConfirmDeleteItem = async () => {
       message: 'Sediaan berhasil dihapus dan stok telah dikembalikan ke gudang.'
     });
     itemToDelete.value = null;
-    await Promise.all([loadSaleDetail(), fetchAvailableStocks(formDetail.warehouseId)]);
+    await loadSaleDetail();
   } else {
     showToast({
       type: 'error',
@@ -409,6 +402,13 @@ const handlePrintNota = () => {
       <div class="skeleton-card"></div>
     </div>
 
+    <div v-else-if="loadError" class="detail-error-card card no-print" role="alert">
+      <p>{{ loadError }}</p>
+      <button type="button" class="btn-outline" @click="loadSaleDetail">
+        Coba Lagi
+      </button>
+    </div>
+
     <div v-else-if="sale" class="page-content">
       <!-- 1. Card INFO (Header Data) -->
       <div class="card info-card">
@@ -431,14 +431,14 @@ const handlePrintNota = () => {
               <span class="info-label">Tanggal</span>
               <span class="info-separator">:</span>
               <span class="info-value font-semibold text-navy">
-                {{ sale.formattedDate || formatDateIndo(sale.date || sale.transaction_date) }}
+                {{ sale.formatted_date || sale.formattedDate || formatDateIndo(sale.sale_date || sale.date || sale.transaction_date) }}
               </span>
             </div>
             <div class="info-item">
               <span class="info-label">Pembeli</span>
               <span class="info-separator">:</span>
               <span class="info-value font-semibold text-navy">
-                {{ sale.pembeli || sale.customerName || sale.customer_name || '-' }}
+                {{ sale.buyer_name || sale.pembeli || sale.customerName || sale.customer_name || '-' }}
               </span>
             </div>
           </div>
@@ -489,7 +489,7 @@ const handlePrintNota = () => {
                   v-model="formDetail.stockId"
                   :warehouse-id="formDetail.warehouseId"
                   :warehouse-name="formDetail.warehouseName"
-                  :sale-date="sale?.date || sale?.transaction_date"
+                  :sale-date="sale?.sale_date || sale?.date || sale?.transaction_date"
                   :error="formErrors.medicineId"
                   @select="handleStockSelected"
                   @clear="handleStockCleared"
@@ -694,7 +694,7 @@ const handlePrintNota = () => {
 
                 <!-- 3. Harga Jual -->
                 <td class="col-price text-right font-medium text-navy">
-                  {{ item.formattedPrice || formatRupiah(item.unitPrice || item.price || item.unit_price) }}
+                  {{ item.formatted_price || item.formattedPrice || formatRupiah(item.unit_price || item.unitPrice || item.price) }}
                 </td>
 
                 <!-- 4. Jumlah -->
@@ -704,12 +704,12 @@ const handlePrintNota = () => {
 
                 <!-- 5. Sub Total -->
                 <td class="col-subtotal text-right font-bold text-navy">
-                  {{ item.formattedSubtotal || formatRupiah(item.subtotal) }}
+                  {{ item.formatted_subtotal || item.formattedSubtotal || formatRupiah(item.subtotal) }}
                 </td>
 
                 <!-- 6. Gudang -->
                 <td class="col-wh text-navy">
-                  {{ item.warehouseName || item.warehouse_name || 'Gudang Utama' }}
+                  {{ item.warehouse_name || item.warehouseName || '-' }}
                 </td>
 
                 <!-- 7. Aksi (Edit, Hapus) -->
@@ -1744,6 +1744,17 @@ const handlePrintNota = () => {
 @keyframes shimmer {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
+}
+
+.detail-error-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
 }
 
 /* Print styling */

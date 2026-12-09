@@ -1,10 +1,13 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mount, flushPromises } from '@vue/test-utils';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils';
 import StockOpnameView from '../StockOpnameView.vue';
 import StockOpnameFilters from '../components/StockOpnameFilters.vue';
 import StockOpnameTable from '../components/StockOpnameTable.vue';
 import StockOpnameEditModal from '../components/StockOpnameEditModal.vue';
+import StockOpnameRowDetailModal from '../components/StockOpnameRowDetailModal.vue';
 import stockOpnamesService from '@/services/logistics/stockOpnames.service';
+
+enableAutoUnmount(afterEach);
 
 vi.mock('@/services/logistics/stockOpnames.service', () => ({
   default: {
@@ -60,6 +63,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     stockOpnamesService.getWarehousesLookup.mockResolvedValue({ data: mockWarehouses });
+    stockOpnamesService.getStockOpname.mockResolvedValue(mockStocksList[0]);
     stockOpnamesService.getStockOpnames.mockResolvedValue({
       data: mockStocksList,
       meta: {
@@ -355,5 +359,90 @@ describe('Stock Opname Direct Logistics Tests', () => {
     // Modal closed and success toast shown
     expect(wrapper.findComponent(StockOpnameEditModal).props('isOpen')).toBe(false);
     expect(wrapper.text()).toContain('Stok opname berhasil diperbarui.');
+  });
+
+  it('fetches fresh server detail on Detail & Edit, exports CSV with active filters, and handles error/retry', async () => {
+    const serverFreshRow = {
+      ...mockStocksList[0],
+      stock: 480,
+      purchase_price: 750,
+      editor_name: 'Admin Pengembangan',
+      transaction_date: '2026-12-01'
+    };
+    stockOpnamesService.getStockOpname.mockResolvedValue(serverFreshRow);
+    stockOpnamesService.exportCsv.mockResolvedValueOnce(new Blob(['csv'], { type: 'text/csv' }));
+    window.URL.createObjectURL = vi.fn().mockReturnValue('blob:opname');
+    window.URL.revokeObjectURL = vi.fn();
+
+    const wrapper = mount(StockOpnameView);
+    await flushPromises();
+
+    // Detail action loads from backend GET /logistics/stock-opnames/1
+    await wrapper.find('.btn-view-action').trigger('click');
+    await flushPromises();
+    expect(stockOpnamesService.getStockOpname).toHaveBeenCalledWith(1);
+    const detailModal = wrapper.findComponent(StockOpnameRowDetailModal);
+    expect(detailModal.props('isOpen')).toBe(true);
+    expect(detailModal.props('item').purchase_price).toBe(750);
+
+    detailModal.vm.$emit('close');
+    await flushPromises();
+
+    // Edit action refreshes server detail before submitting
+    await wrapper.find('.btn-edit-action').trigger('click');
+    await flushPromises();
+    expect(wrapper.findComponent(StockOpnameEditModal).props('item').stock).toBe(480);
+
+    // Server withholding 405/422 keeps modal open and surfaces submitError
+    stockOpnamesService.updateStockOpname.mockRejectedValueOnce({
+      response: { status: 405, data: { message: 'Jalur tulis Stok Opname masih ditahan.' } }
+    });
+    wrapper.findComponent(StockOpnameEditModal).vm.$emit('submit', {
+      expiration_date: '2022-10-20',
+      selling_price: 1000,
+      stock: 480
+    });
+    await flushPromises();
+    expect(wrapper.findComponent(StockOpnameEditModal).props('isOpen')).toBe(true);
+    expect(wrapper.findComponent(StockOpnameEditModal).props('submitError')).toContain('masih ditahan');
+
+    // Close edit modal, apply filter, and export CSV with same filters
+    wrapper.findComponent(StockOpnameEditModal).vm.$emit('close');
+    await wrapper.findComponent(StockOpnameFilters).find('#filter-warehouse').setValue('1');
+    await flushPromises();
+    await wrapper.find('.btn-export').trigger('click');
+    await flushPromises();
+    expect(stockOpnamesService.exportCsv).toHaveBeenCalledWith({
+      hide_zero_stock: 1,
+      warehouse_id: 1
+    });
+  });
+
+  it('rejects fractional stock in edit modal and renders error retry banner in table', async () => {
+    const modal = mount(StockOpnameEditModal, {
+      props: {
+        isOpen: true,
+        item: mockStocksList[0],
+        isSubmitting: false
+      },
+      global: { stubs: { Teleport: true } }
+    });
+
+    await modal.find('#edit-stock').setValue(12.5);
+    await modal.find('form').trigger('submit.prevent');
+    expect(modal.text()).toContain('bilangan bulat');
+    expect(modal.emitted('submit')).toBeFalsy();
+
+    const table = mount(StockOpnameTable, {
+      props: {
+        items: [],
+        paginationInfo: { current_page: 1, per_page: 10, last_page: 1, total: 0 },
+        loading: false,
+        error: 'Gagal memuat saldo stok'
+      }
+    });
+    expect(table.find('.table-error-banner').text()).toContain('Gagal memuat saldo stok');
+    await table.find('.btn-retry-table').trigger('click');
+    expect(table.emitted('retry')).toBeTruthy();
   });
 });

@@ -7,6 +7,7 @@ use App\Models\Concerns\HasDeletedMarker;
 use App\Models\Concerns\TracksEditor;
 use App\Models\Contracts\MarksDeletedRows;
 use App\Models\MasterData\Warehouse;
+use App\Models\User;
 use App\Support\Editor;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -29,6 +30,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read InvoiceDetail|null $invoiceDetail
  * @property-read InvoiceDetail|null $fakturDetail
  * @property-read Warehouse|null $warehouse
+ * @property-read User|null $editor
  */
 #[Table('lgs_log_stok', timestamps: false)]
 #[Fillable([
@@ -42,6 +44,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 final class StockLog extends Model implements MarksDeletedRows
 {
     use HasDeletedMarker, TracksEditor;
+
+    public const OPNAME_MENU_LINK = 'logistik/stok_opname/';
 
     public function deletedMarker(): DeletedMarker
     {
@@ -105,5 +109,11 @@ final class StockLog extends Model implements MarksDeletedRows
     public function warehouse(): BelongsTo
     {
         return $this->belongsTo(Warehouse::class, 'id_gudang')->withDeleted();
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function editor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'id_user')->withDeleted();
     }
 }

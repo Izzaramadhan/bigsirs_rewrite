@@ -26,10 +26,29 @@ class GoodsIssueService {
   }
 
   /**
-   * Fetch available stocks for a specific warehouse
+   * Fetch active warehouses lookup
+   */
+  async getWarehousesLookup(params = {}) {
+    const response = await axios.get('/lookups/warehouses', { params });
+    return response.data;
+  }
+
+  /**
+   * Fetch active employees lookup
+   */
+  async getEmployeesLookup(params = {}) {
+    const response = await axios.get('/lookups/employees', { params });
+    return response.data;
+  }
+
+  /**
+   * Fetch available stocks for a specific warehouse (paginated)
    */
   async getWarehouseStocks(params = {}, config = {}) {
-    const response = await axios.get('/logistics/warehouse-stocks', { params, ...config });
+    const response = await axios.get('/logistics/warehouse-stocks', {
+      params: { per_page: 15, ...params },
+      ...config
+    });
     return response.data;
   }
 

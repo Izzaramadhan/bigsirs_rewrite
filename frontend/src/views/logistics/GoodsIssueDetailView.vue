@@ -22,13 +22,14 @@ const {
 
 const issue = ref(null);
 const loading = ref(true);
+const loadError = ref(null);
 const submitting = ref(false);
 const isFormCollapsed = ref(false);
 
 // Form Detail state
 const formDetail = reactive({
-  warehouseId: 1,
-  warehouseName: 'Gudang Utama',
+  warehouseId: '',
+  warehouseName: '',
   stockId: '',
   medicineId: '',
   quantity: 1,
@@ -69,37 +70,33 @@ const closeToast = () => {
   toast.value.show = false;
 };
 
-// Normalized warehouses
+// Normalized warehouses from API lookup (no hardcoded fallback)
 const normalizedWarehouses = computed(() => {
   if (!warehouses.value || warehouses.value.length === 0) {
-    return [
-      { id: 1, name: 'Gudang Utama' },
-      { id: 2, name: 'Apotek Rawat Jalan' },
-      { id: 3, name: 'Apotek IGD' }
-    ];
+    return [];
   }
-  return warehouses.value.map((w, index) => {
-    if (typeof w === 'object' && w !== null) {
-      return {
-        id: w.id || index + 1,
-        name: w.name || w.nama || w.warehouseName || w.warehouse_name || `Gudang ${w.id || index + 1}`
-      };
-    }
-    return { id: index + 1, name: String(w) };
-  });
+  return warehouses.value
+    .filter((w) => typeof w === 'object' && w !== null && w.id)
+    .map((w) => ({
+      id: w.id,
+      name: w.name || w.nama || w.warehouseName || w.warehouse_name || `Gudang ${w.id}`
+    }));
 });
 
 // Load Issue Detail
 const loadIssueDetail = async () => {
   loading.value = true;
+  loadError.value = null;
   const res = await getGoodsIssue(route.params.id);
   if (res.success) {
     issue.value = res.data;
   } else {
+    issue.value = null;
+    loadError.value = res.message || 'Dokumen pengeluaran barang tidak ditemukan.';
     showToast({
       type: 'error',
       title: 'Gagal Memuat Data',
-      message: res.message || 'Dokumen pengeluaran barang tidak ditemukan.'
+      message: loadError.value
     });
   }
   loading.value = false;
@@ -115,9 +112,6 @@ onMounted(async () => {
       formDetail.warehouseId = normalizedWarehouses.value[0].id;
       formDetail.warehouseName = normalizedWarehouses.value[0].name;
     }
-  }
-  if (formDetail.warehouseId) {
-    await fetchAvailableStocks(formDetail.warehouseId);
   }
 });
 
@@ -415,6 +409,13 @@ const handlePrintBukti = () => {
     <div v-if="loading" class="detail-loading-box no-print">
       <div class="skeleton-card"></div>
       <div class="skeleton-card"></div>
+    </div>
+
+    <div v-else-if="loadError" class="detail-error-card card no-print" role="alert">
+      <p>{{ loadError }}</p>
+      <button type="button" class="btn-outline" @click="loadIssueDetail">
+        Coba Lagi
+      </button>
     </div>
 
     <div v-else-if="issue" class="page-content">

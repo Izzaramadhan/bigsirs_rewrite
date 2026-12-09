@@ -1,5 +1,4 @@
 <script setup>
-import { computed } from 'vue';
 import MasterDataPagination from '@/components/master-data/shared/MasterDataPagination.vue';
 
 const props = defineProps({
@@ -15,6 +14,14 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  exporting: {
+    type: Boolean,
+    default: false
+  },
+  error: {
+    type: String,
+    default: null
+  },
   hasActiveFilters: {
     type: Boolean,
     default: false
@@ -22,8 +29,11 @@ const props = defineProps({
 });
 
 const emit = defineEmits([
+  'view',
   'edit',
   'refresh',
+  'export',
+  'retry',
   'page-change',
   'per-page-change',
   'reset-filter'
@@ -113,7 +123,30 @@ const getExpirationClass = (item) => {
           </svg>
           <span>Refresh</span>
         </button>
+
+        <button
+          type="button"
+          class="btn-export"
+          :disabled="loading || exporting"
+          title="Ekspor data stok ke CSV"
+          @click="emit('export')"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>{{ exporting ? 'Mengekspor...' : 'Ekspor Excel' }}</span>
+        </button>
       </div>
+    </div>
+
+    <!-- Error Banner -->
+    <div v-if="error" class="table-error-banner" role="alert">
+      <span>{{ error }}</span>
+      <button type="button" class="btn-retry-table" @click="emit('retry')">
+        Coba Lagi
+      </button>
     </div>
 
     <!-- Table Responsive Wrapper -->
@@ -245,20 +278,34 @@ const getExpirationClass = (item) => {
               </span>
             </td>
 
-            <!-- 9. Aksi: Edit Stok Opname -->
+            <!-- 9. Aksi: Detail & Edit Stok Opname -->
             <td class="col-action text-center">
-              <button
-                type="button"
-                class="btn-edit-action"
-                title="Edit Stok Opname"
-                aria-label="Edit Stok Opname"
-                @click="emit('edit', item)"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-                  <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-                </svg>
-              </button>
+              <div class="action-buttons-group">
+                <button
+                  type="button"
+                  class="btn-view-action"
+                  title="Detail Stok"
+                  aria-label="Detail Stok"
+                  @click="emit('view', item)"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  class="btn-edit-action"
+                  title="Edit Stok Opname"
+                  aria-label="Edit Stok Opname"
+                  @click="emit('edit', item)"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+                  </svg>
+                </button>
+              </div>
             </td>
           </tr>
         </tbody>
@@ -523,8 +570,99 @@ const getExpirationClass = (item) => {
 }
 
 .col-action {
-  width: 70px;
+  width: 96px;
   text-align: center;
+}
+
+.action-buttons-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.btn-view-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #475569;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btn-view-action:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.btn-view-action svg {
+  width: 15px;
+  height: 15px;
+}
+
+.btn-export {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 36px;
+  padding: 0 0.85rem;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btn-export:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: #94a3b8;
+}
+
+.btn-export:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn-export svg {
+  width: 15px;
+  height: 15px;
+}
+
+.table-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0.75rem 1.5rem 0;
+  padding: 0.7rem 1rem;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  color: #b91c1c;
+  font-size: 0.84rem;
+}
+
+.btn-retry-table {
+  padding: 0.3rem 0.75rem;
+  border-radius: 6px;
+  border: 1px solid #fca5a5;
+  background: #ffffff;
+  color: #b91c1c;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-retry-table:hover {
+  background: #fee2e2;
 }
 
 .btn-edit-action {

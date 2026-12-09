@@ -3,7 +3,9 @@
 namespace Database\Seeders;
 
 use App\Enums\ActiveFlag;
+use App\Models\Logistics\GoodsIssue;
 use App\Models\Logistics\Invoice;
+use App\Models\Logistics\StockLog;
 use App\Models\Logistics\StockMutation;
 use App\Models\MasterData\GenericMedicine;
 use App\Models\MasterData\MedicationSigna;
@@ -30,6 +32,9 @@ final class LogisticsDevelopmentSeeder extends DevelopmentModuleSeeder
         MedicinePackage::MENU_LINK => 'Master Paket Obat',
         Invoice::MENU_LINK => 'Faktur',
         StockMutation::MENU_LINK => 'Mutasi',
+        StockLog::OPNAME_MENU_LINK => 'Stok Opname',
+        GoodsIssue::MENU_LINK => 'Pengeluaran',
+        GoodsIssue::POS_SALE_MENU_LINK => 'Penjualan Bebas',
     ];
 
     protected function seed(): void

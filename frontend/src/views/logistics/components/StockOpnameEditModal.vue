@@ -14,13 +14,25 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  loadingDetail: {
+    type: Boolean,
+    default: false
+  },
+  detailError: {
+    type: String,
+    default: null
+  },
+  submitError: {
+    type: String,
+    default: null
+  },
   apiErrors: {
     type: Object,
     default: () => ({})
   }
 });
 
-const emit = defineEmits(['close', 'submit']);
+const emit = defineEmits(['close', 'submit', 'retry-detail']);
 
 const formData = reactive({
   warehouseName: '',
@@ -42,26 +54,26 @@ const itemUnit = computed(() => {
 });
 
 watch(
-  () => props.isOpen,
-  (open) => {
-    if (open && props.item) {
+  () => [props.isOpen, props.item],
+  ([open, item]) => {
+    if (open && item) {
       clientErrors.value = {};
       formData.warehouseName =
-        props.item.warehouse?.name ||
-        props.item.warehouse_name ||
+        item.warehouse?.name ||
+        item.warehouse_name ||
         'Gudang Utama';
 
       formData.expiration_date =
-        props.item.expiration_date ||
-        props.item.expirationDate ||
+        item.expiration_date ||
+        item.expirationDate ||
         '';
 
       formData.selling_price = Number(
-        props.item.selling_price ?? props.item.sellingPrice ?? 0
+        item.selling_price ?? item.sellingPrice ?? 0
       );
 
       formData.stock = Number(
-        props.item.stock ?? props.item.quantity ?? 0
+        item.stock ?? item.quantity ?? 0
       );
     }
   },
@@ -81,6 +93,8 @@ const validate = () => {
     errs.stock = 'Stok sediaan wajib diisi berupa angka.';
   } else if (Number(formData.stock) < 0) {
     errs.stock = 'Stok sediaan tidak boleh bernilai negatif.';
+  } else if (!Number.isInteger(Number(formData.stock))) {
+    errs.stock = 'Stok sediaan harus berupa bilangan bulat.';
   }
 
   clientErrors.value = errs;
@@ -135,8 +149,23 @@ const handleSubmit = () => {
           </button>
         </div>
 
+        <!-- Loading / Error Detail States before Form -->
+        <div v-if="loadingDetail" class="modal-state-box">
+          <span>Memuat detail stok terkini dari server...</span>
+        </div>
+
+        <div v-else-if="detailError" class="modal-state-box detail-error-box" role="alert">
+          <span>{{ detailError }}</span>
+          <button type="button" class="btn btn-secondary" @click="emit('retry-detail')">
+            Coba Lagi
+          </button>
+        </div>
+
         <!-- Form Body -->
-        <form autocomplete="off" class="modal-body" @submit.prevent="handleSubmit">
+        <form v-else autocomplete="off" class="modal-body" @submit.prevent="handleSubmit">
+          <div v-if="submitError" class="submit-error-banner" role="alert">
+            {{ submitError }}
+          </div>
           <!-- 1. Gudang (Read-Only) -->
           <div class="form-group">
             <label class="form-label" for="edit-warehouse">Gudang</label>
@@ -201,7 +230,7 @@ const handleSubmit = () => {
               v-model.number="formData.stock"
               type="number"
               min="0"
-              step="any"
+              step="1"
               class="form-control"
               :class="{ 'is-invalid': clientErrors.stock || apiErrors.stock }"
               required
@@ -426,6 +455,27 @@ const handleSubmit = () => {
   font-size: 0.75rem;
   color: #ef4444;
   margin-top: 0.125rem;
+}
+
+.modal-state-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 2rem 1.5rem;
+  text-align: center;
+  color: #475569;
+  font-size: 0.875rem;
+}
+
+.detail-error-box,
+.submit-error-banner {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  color: #b91c1c;
+  padding: 0.75rem 1rem;
+  font-size: 0.825rem;
 }
 
 .modal-footer {

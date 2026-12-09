@@ -10,7 +10,11 @@ export function useGoodsIssues() {
 
   const loading = ref(false);
   const submitting = ref(false);
+  const exporting = ref(false);
   const error = ref(null);
+  const formOptionsError = ref(null);
+
+  let latestFetchSeq = 0;
 
   const defaultFilters = () => ({
     search: '',
@@ -89,28 +93,23 @@ export function useGoodsIssues() {
     }
   };
 
-  // Fetch form reference options
+  // Fetch form reference options from real Rewrite lookups
   const fetchFormOptions = async () => {
+    formOptionsError.value = null;
     try {
-      const res = await goodsIssuesService.getFormOptions();
-      const data = res.data || res;
-      if (data.warehouses && data.warehouses.length > 0) {
-        warehouses.value = data.warehouses;
-      }
-      if (data.officers && data.officers.length > 0) {
-        officers.value = data.officers;
-      }
-      if (data.purposes && data.purposes.length > 0) {
-        purposes.value = data.purposes;
-      }
-    } catch {
-      // Sensible defaults
-      if (warehouses.value.length === 0) {
-        warehouses.value = ['Gudang Utama Farmasi', 'Apotek Rawat Jalan', 'Apotek Rawat Inap'];
-      }
-      if (officers.value.length === 0) {
-        officers.value = ['Apt. Budi Santoso, S.Farm', 'Siti Rahmawati, A.Md.Farm'];
-      }
+      const [whRes, empRes] = await Promise.all([
+        goodsIssuesService.getWarehousesLookup({ per_page: 100 }),
+        goodsIssuesService.getEmployeesLookup({ per_page: 100, is_active: 1 })
+      ]);
+
+      warehouses.value = Array.isArray(whRes?.data)
+        ? whRes.data
+        : (Array.isArray(whRes) ? whRes : []);
+
+      officers.value = Array.isArray(empRes?.data)
+        ? empRes.data
+        : (Array.isArray(empRes) ? empRes : []);
+
       if (purposes.value.length === 0) {
         purposes.value = [
           'Kebutuhan Internal',
@@ -122,6 +121,8 @@ export function useGoodsIssues() {
           'Lainnya'
         ];
       }
+    } catch (err) {
+      formOptionsError.value = err.response?.data?.message || err.message || 'Gagal memuat daftar gudang atau petugas.';
     }
   };
 
@@ -138,20 +139,16 @@ export function useGoodsIssues() {
         }
       }
 
-      let res;
-      if (resolvedWarehouseId) {
-        try {
-          res = await goodsIssuesService.getAvailableStocks(resolvedWarehouseId, customParams);
-        } catch {
-          res = await goodsIssuesService.getWarehouseStocks({ warehouse_id: resolvedWarehouseId, ...customParams });
-        }
-      } else {
-        const params = {};
-        if (warehouseNameOrId && warehouseNameOrId !== 'Semua Gudang Asal') {
-          params.warehouse = warehouseNameOrId;
-        }
-        res = await goodsIssuesService.getWarehouseStocks({ ...params, ...customParams });
+      if (!resolvedWarehouseId) {
+        catalogMedicines.value = [];
+        return;
       }
+
+      const res = await goodsIssuesService.getWarehouseStocks({
+        warehouse_id: resolvedWarehouseId,
+        per_page: 15,
+        ...customParams
+      });
 
       const rawItems = Array.isArray(res?.data)
         ? res.data
@@ -201,6 +198,7 @@ export function useGoodsIssues() {
 
   // Fetch goods issues list
   const fetchIssues = async (customParams = {}) => {
+    const seq = ++latestFetchSeq;
     loading.value = true;
     error.value = null;
     try {
@@ -212,16 +210,16 @@ export function useGoodsIssues() {
         page: pagination.current_page,
         per_page: pagination.per_page,
         search: searchVal || undefined,
-        startDate: appliedFilters.startDate || undefined,
-        endDate: appliedFilters.endDate || undefined,
-        warehouse: appliedFilters.warehouse !== 'Semua Gudang Asal' ? appliedFilters.warehouse : undefined,
-        officer: appliedFilters.officer !== 'Semua Petugas' ? appliedFilters.officer : undefined,
+        start_date: appliedFilters.startDate || undefined,
+        end_date: appliedFilters.endDate || undefined,
+        warehouse_id: appliedFilters.warehouse && appliedFilters.warehouse !== 'Semua Gudang Asal' && !isNaN(Number(appliedFilters.warehouse)) ? Number(appliedFilters.warehouse) : undefined,
         purpose: appliedFilters.purpose !== 'Semua Keperluan' ? appliedFilters.purpose : undefined,
-        notes: appliedFilters.notes || undefined,
         ...customParams
       };
 
       const res = await goodsIssuesService.getGoodsIssues(params);
+      if (seq !== latestFetchSeq) return;
+
       issues.value = res.data || [];
 
       if (res.meta) {
@@ -238,10 +236,13 @@ export function useGoodsIssues() {
         pagination.last_page = 1;
       }
     } catch (err) {
+      if (seq !== latestFetchSeq) return;
       error.value = err.response?.data?.message || err.message || 'Gagal memuat daftar pengeluaran barang';
       issues.value = [];
     } finally {
-      loading.value = false;
+      if (seq === latestFetchSeq) {
+        loading.value = false;
+      }
     }
   };
 
@@ -423,19 +424,15 @@ export function useGoodsIssues() {
     }
   };
 
-  // Format Date to DD-MM-YYYY
+  // Format Date to DD-MM-YYYY without UTC shift
   const formatDateIndo = (dateStr) => {
     if (!dateStr) return '-';
-    try {
-      const d = new Date(dateStr);
-      if (isNaN(d.getTime())) return dateStr;
-      const day = String(d.getDate()).padStart(2, '0');
-      const month = String(d.getMonth() + 1).padStart(2, '0');
-      const year = d.getFullYear();
-      return `${day}-${month}-${year}`;
-    } catch {
-      return dateStr;
+    const dateOnly = String(dateStr).slice(0, 10);
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateOnly);
+    if (match) {
+      return `${match[3]}-${match[2]}-${match[1]}`;
     }
+    return String(dateStr);
   };
 
   // Format Currency to Rupiah
@@ -461,15 +458,15 @@ export function useGoodsIssues() {
     }
   };
 
-  // Export CSV
+  // Export CSV with consistent active filters
   const exportIssuesCsv = async () => {
+    exporting.value = true;
     try {
       const params = {
-        search: appliedFilters.issueNumber || undefined,
+        search: appliedFilters.search || appliedFilters.issueNumber || undefined,
         start_date: appliedFilters.startDate || undefined,
         end_date: appliedFilters.endDate || undefined,
-        warehouse: appliedFilters.warehouse !== 'Semua Gudang Asal' ? appliedFilters.warehouse : undefined,
-        officer: appliedFilters.officer !== 'Semua Petugas' ? appliedFilters.officer : undefined,
+        warehouse_id: appliedFilters.warehouse && appliedFilters.warehouse !== 'Semua Gudang Asal' && !isNaN(Number(appliedFilters.warehouse)) ? Number(appliedFilters.warehouse) : undefined,
         purpose: appliedFilters.purpose !== 'Semua Keperluan' ? appliedFilters.purpose : undefined
       };
 
@@ -483,8 +480,13 @@ export function useGoodsIssues() {
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
       return { success: true };
-    } catch {
-      return { success: false, message: 'Gagal mengekspor data ke file CSV' };
+    } catch (err) {
+      return {
+        success: false,
+        message: err.response?.data?.message || err.message || 'Gagal mengekspor data ke file CSV'
+      };
+    } finally {
+      exporting.value = false;
     }
   };
 
@@ -496,8 +498,8 @@ export function useGoodsIssues() {
         fetchSummary(),
         fetchIssues()
       ]);
-      if (warehouses.value.length > 0) {
-        fetchAvailableStocks(warehouses.value[0]);
+      if (warehouses.value.length > 0 && warehouses.value[0]?.id) {
+        fetchAvailableStocks(warehouses.value[0].id);
       }
     });
   }
@@ -510,7 +512,9 @@ export function useGoodsIssues() {
     catalogMedicines,
     loading,
     submitting,
+    exporting,
     error,
+    formOptionsError,
     filters,
     appliedFilters,
     pagination,

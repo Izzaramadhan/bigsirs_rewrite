@@ -7,7 +7,13 @@ export function useStockOpnames() {
 
   const loading = ref(false);
   const submitting = ref(false);
+  const exporting = ref(false);
+  const detailLoading = ref(false);
   const error = ref(null);
+  const detailError = ref(null);
+  const warehousesError = ref(null);
+
+  let latestFetchSeq = 0;
 
   const defaultFilters = () => ({
     warehouse_id: '',
@@ -37,23 +43,41 @@ export function useStockOpnames() {
     );
   });
 
-  // Alias for backward compatibility if components reference `opnames` or `paginatedOpnames`
   const opnames = computed(() => stocks.value);
   const paginatedOpnames = computed(() => stocks.value);
+
+  const buildFilterParams = () => {
+    const params = {
+      hide_zero_stock: filters.hide_zero_stock ? 1 : 0
+    };
+
+    if (filters.warehouse_id && filters.warehouse_id !== 'all') {
+      params.warehouse_id = filters.warehouse_id;
+    }
+
+    if (filters.search && filters.search.trim() !== '') {
+      params.search = filters.search.trim();
+    }
+
+    return params;
+  };
 
   /**
    * Fetch active warehouses for dropdown filters
    */
   const fetchWarehouses = async () => {
+    warehousesError.value = null;
     try {
-      const res = await stockOpnamesService.getWarehousesLookup();
+      const res = await stockOpnamesService.getWarehousesLookup({ per_page: 100 });
       if (Array.isArray(res)) {
         warehouses.value = res;
       } else if (res && res.data) {
         warehouses.value = res.data;
+      } else {
+        warehouses.value = [];
       }
-    } catch {
-      // Keep existing warehouses if request fails
+    } catch (err) {
+      warehousesError.value = err.response?.data?.message || err.message || 'Gagal memuat daftar gudang.';
     }
   };
 
@@ -61,6 +85,7 @@ export function useStockOpnames() {
    * Fetch direct stock opname records from backend API
    */
   const fetchStockOpnames = async () => {
+    const seq = ++latestFetchSeq;
     loading.value = true;
     error.value = null;
 
@@ -68,18 +93,11 @@ export function useStockOpnames() {
       const params = {
         page: filters.page,
         per_page: filters.per_page,
-        hide_zero_stock: filters.hide_zero_stock ? 1 : 0
+        ...buildFilterParams()
       };
 
-      if (filters.warehouse_id && filters.warehouse_id !== 'all') {
-        params.warehouse_id = filters.warehouse_id;
-      }
-
-      if (filters.search && filters.search.trim() !== '') {
-        params.search = filters.search.trim();
-      }
-
       const res = await stockOpnamesService.getStockOpnames(params);
+      if (seq !== latestFetchSeq) return;
 
       if (res && res.data) {
         stocks.value = res.data;
@@ -117,7 +135,6 @@ export function useStockOpnames() {
         stocks.value = [];
       }
 
-      // Sync applied filters
       Object.assign(appliedFilters, {
         warehouse_id: filters.warehouse_id,
         hide_zero_stock: filters.hide_zero_stock,
@@ -126,10 +143,30 @@ export function useStockOpnames() {
         per_page: filters.per_page
       });
     } catch (err) {
+      if (seq !== latestFetchSeq) return;
       error.value = err.response?.data?.message || err.message || 'Gagal memuat saldo stok.';
       stocks.value = [];
     } finally {
-      loading.value = false;
+      if (seq === latestFetchSeq) {
+        loading.value = false;
+      }
+    }
+  };
+
+  /**
+   * Fetch single stock row detail from backend API
+   */
+  const getStockOpnameDetail = async (id) => {
+    detailLoading.value = true;
+    detailError.value = null;
+
+    try {
+      return await stockOpnamesService.getStockOpname(id);
+    } catch (err) {
+      detailError.value = err.response?.data?.message || err.message || 'Gagal memuat detail stok sediaan.';
+      return null;
+    } finally {
+      detailLoading.value = false;
     }
   };
 
@@ -198,22 +235,13 @@ export function useStockOpnames() {
   };
 
   /**
-   * Export stock opnames to CSV
+   * Export stock opnames to CSV using active filters
    */
   const exportStocksCsv = async () => {
+    exporting.value = true;
     try {
-      const params = {
-        hide_zero_stock: filters.hide_zero_stock ? 1 : 0
-      };
-      if (filters.warehouse_id && filters.warehouse_id !== 'all') {
-        params.warehouse_id = filters.warehouse_id;
-      }
-      if (filters.search && filters.search.trim() !== '') {
-        params.search = filters.search.trim();
-      }
-
-      const blob = await stockOpnamesService.exportCsv(params);
-      const url = window.URL.createObjectURL(new Blob([blob], { type: 'text/csv' }));
+      const blob = await stockOpnamesService.exportCsv(buildFilterParams());
+      const url = window.URL.createObjectURL(new Blob([blob], { type: 'text/csv;charset=utf-8;' }));
       const link = document.createElement('a');
       link.href = url;
       link.setAttribute('download', `data-stok-opname-${new Date().toISOString().slice(0, 10)}.csv`);
@@ -225,8 +253,10 @@ export function useStockOpnames() {
     } catch (err) {
       return {
         success: false,
-        message: err.message || 'Gagal mengekspor data stok.'
+        message: err.response?.data?.message || err.message || 'Gagal mengekspor data stok.'
       };
+    } finally {
+      exporting.value = false;
     }
   };
 
@@ -237,13 +267,18 @@ export function useStockOpnames() {
     warehouses,
     loading,
     submitting,
+    exporting,
+    detailLoading,
     error,
+    detailError,
+    warehousesError,
     filters,
     appliedFilters,
     hasActiveFilters,
     paginationInfo,
     fetchWarehouses,
     fetchStockOpnames,
+    getStockOpnameDetail,
     applyFilters,
     resetFilters,
     setPage,

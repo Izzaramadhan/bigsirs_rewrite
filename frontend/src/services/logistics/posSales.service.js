@@ -74,6 +74,22 @@ class PosSalesService {
   }
 
   /**
+   * Fetch active warehouses lookup
+   */
+  async getWarehousesLookup(params = {}) {
+    const response = await axios.get('/lookups/warehouses', { params });
+    return response.data;
+  }
+
+  /**
+   * Fetch active employees lookup
+   */
+  async getEmployeesLookup(params = {}) {
+    const response = await axios.get('/lookups/employees', { params });
+    return response.data;
+  }
+
+  /**
    * Get available stocks for a specific warehouse
    */
   async getAvailableStocks(warehouseId, params = {}, config = {}) {
@@ -85,11 +101,11 @@ class PosSalesService {
   }
 
   /**
-   * Get warehouse stocks fallback
+   * Get paginated warehouse stocks
    */
   async getWarehouseStocks(params = {}, config = {}) {
     const response = await axios.get('/logistics/warehouse-stocks', {
-      params,
+      params: { per_page: 15, ...params },
       ...config
     });
     return response.data;

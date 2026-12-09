@@ -95,6 +95,38 @@ describe('GoodsIssuesService', () => {
     expect(result.status).toBe('Dibatalkan');
   });
 
+  it('calls getWarehousesLookup endpoint', async () => {
+    const mockWarehouses = { data: [{ id: 1, name: 'Gudang Utama' }] };
+    axios.get.mockResolvedValueOnce({ data: mockWarehouses });
+
+    const result = await goodsIssuesService.getWarehousesLookup({ search: 'Gudang' });
+
+    expect(axios.get).toHaveBeenCalledWith('/lookups/warehouses', { params: { search: 'Gudang' } });
+    expect(result).toEqual(mockWarehouses);
+  });
+
+  it('calls getEmployeesLookup endpoint', async () => {
+    const mockEmployees = { data: [{ id: 2, name: 'Apt. Budi' }] };
+    axios.get.mockResolvedValueOnce({ data: mockEmployees });
+
+    const result = await goodsIssuesService.getEmployeesLookup({ search: 'Budi' });
+
+    expect(axios.get).toHaveBeenCalledWith('/lookups/employees', { params: { search: 'Budi' } });
+    expect(result).toEqual(mockEmployees);
+  });
+
+  it('calls getWarehouseStocks endpoint with default per_page 15', async () => {
+    const mockStocks = { data: [{ id: 81, item_name: 'Vitamin C' }] };
+    axios.get.mockResolvedValueOnce({ data: mockStocks });
+
+    const result = await goodsIssuesService.getWarehouseStocks({ warehouse_id: 3, search: 'Vita' });
+
+    expect(axios.get).toHaveBeenCalledWith('/logistics/warehouse-stocks', {
+      params: { per_page: 15, warehouse_id: 3, search: 'Vita' }
+    });
+    expect(result).toEqual(mockStocks);
+  });
+
   it('calls deleteGoodsIssue with ID', async () => {
     axios.delete.mockResolvedValueOnce({ data: { success: true } });
 

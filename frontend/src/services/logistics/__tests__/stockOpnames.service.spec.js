@@ -27,9 +27,9 @@ describe('StockOpnamesService', () => {
     expect(result).toEqual(mockData);
   });
 
-  it('calls getStockOpname by ID', async () => {
+  it('calls getStockOpname by ID and unwraps nested data envelope', async () => {
     const mockDetail = { id: 5, medicine: { name: 'Meloxicam' }, stock: 55 };
-    axios.get.mockResolvedValueOnce({ data: mockDetail });
+    axios.get.mockResolvedValueOnce({ data: { data: mockDetail } });
 
     const result = await stockOpnamesService.getStockOpname(5);
 

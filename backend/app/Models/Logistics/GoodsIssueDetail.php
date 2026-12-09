@@ -1,0 +1,77 @@
+<?php
+
+namespace App\Models\Logistics;
+
+use App\Enums\DeletedMarker;
+use App\Models\Concerns\HasDeletedMarker;
+use App\Models\Concerns\TracksEditor;
+use App\Models\Contracts\MarksDeletedRows;
+use App\Models\User;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Table;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/**
+ * @property int $id
+ * @property int $id_lgs_pengeluaran
+ * @property int $id_lgs_log_stok
+ * @property CarbonInterface|null $created_at
+ * @property CarbonInterface|null $updated_at
+ * @property CarbonInterface|null $deleted_at
+ * @property int $id_user
+ * @property int $status
+ * @property float|null $jumlah
+ * @property-read GoodsIssue|null $goodsIssue
+ * @property-read StockLog|null $stockLog
+ * @property-read User|null $editor
+ */
+#[Table('lgs_pengeluaran_detail', timestamps: false)]
+#[Fillable([
+    'id_lgs_pengeluaran',
+    'id_lgs_log_stok',
+    'status',
+    'jumlah',
+])]
+final class GoodsIssueDetail extends Model implements MarksDeletedRows
+{
+    use HasDeletedMarker, TracksEditor;
+
+    public function deletedMarker(): DeletedMarker
+    {
+        return DeletedMarker::Null;
+    }
+
+    /** @return array<string, string> */
+    protected function casts(): array
+    {
+        return [
+            'id_lgs_pengeluaran' => 'integer',
+            'id_lgs_log_stok' => 'integer',
+            'id_user' => 'integer',
+            'status' => 'integer',
+            'jumlah' => 'float',
+            'created_at' => 'datetime',
+            'updated_at' => 'datetime',
+        ];
+    }
+
+    /** @return BelongsTo<GoodsIssue, $this> */
+    public function goodsIssue(): BelongsTo
+    {
+        return $this->belongsTo(GoodsIssue::class, 'id_lgs_pengeluaran');
+    }
+
+    /** @return BelongsTo<StockLog, $this> */
+    public function stockLog(): BelongsTo
+    {
+        return $this->belongsTo(StockLog::class, 'id_lgs_log_stok')->withDeleted();
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function editor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'id_user')->withDeleted();
+    }
+}

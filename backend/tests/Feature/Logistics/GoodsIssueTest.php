@@ -1,0 +1,315 @@
+<?php
+
+use App\Enums\ActiveFlag;
+use App\Models\Logistics\GoodsIssue;
+use App\Models\Logistics\GoodsIssueDetail;
+use App\Models\Logistics\Invoice;
+use App\Models\Logistics\InvoiceDetail;
+use App\Models\Logistics\StockLog;
+use App\Models\Logistics\StockMutation;
+use App\Models\MasterData\Employee;
+use App\Models\MasterData\MasterPersonIndex;
+use App\Models\MasterData\Medicine;
+use App\Models\MasterData\MedicineCategory;
+use App\Models\MasterData\MedicineUnit;
+use App\Models\MasterData\Supplier;
+use App\Models\MasterData\Warehouse;
+use App\Models\User;
+use App\Support\Editor;
+use Illuminate\Support\Facades\DB;
+use Tests\Support\Auth;
+
+function seedGoodsIssueFixtures(User $user): array
+{
+    return Editor::actAs($user->id, function (): array {
+        $unit = MedicineUnit::create([
+            'nama' => 'Tablet',
+            'status' => '1',
+        ]);
+
+        $category = MedicineCategory::create([
+            'nama' => 'Analgesik',
+            'status' => '1',
+        ]);
+
+        $supplier = Supplier::create([
+            'nama' => 'PBF Pengeluaran Test',
+            'status' => 1,
+        ]);
+
+        $mainWarehouse = Warehouse::create([
+            'kode' => 'GDG-01',
+            'nama' => 'Gudang Utama',
+            'status' => ActiveFlag::Active,
+        ]);
+
+        $rajalWarehouse = Warehouse::create([
+            'kode' => 'GDG-02',
+            'nama' => 'Apotek Rajal',
+            'status' => ActiveFlag::Active,
+        ]);
+
+        $mpi = MasterPersonIndex::create([
+            'nama' => '=Apt. Petugas Pengeluaran',
+            'no_hp' => '08123456789',
+            'status' => ActiveFlag::Active,
+        ]);
+
+        $employee = Employee::create([
+            'id_mpi' => $mpi->id,
+            'nip' => '19900101',
+            'status' => ActiveFlag::Active,
+        ]);
+
+        $med = Medicine::create([
+            'kode' => 'OBT-GI-01',
+            'nama' => 'Paracetamol 500mg',
+            'id_kategori_obat' => $category->id,
+            'id_satuan_obat' => $unit->id,
+            'status' => '1',
+        ]);
+
+        $invoice = Invoice::create([
+            'nomor' => 'FKT-GI-001',
+            'id_supplier' => $supplier->id,
+            'tanggal' => '2026-12-01',
+            'jumlah' => 50000,
+            'diskon' => 0,
+            'ppn' => 0,
+            'total' => 50000,
+            'lunas' => 1,
+            'status' => 1,
+        ]);
+
+        $validFakturDetail = InvoiceDetail::create([
+            'id_lgs_faktur' => $invoice->id,
+            'id_obat' => $med->id,
+            'qty' => 50,
+            'harga_beli' => 800,
+            'ed' => '2028-12-31',
+            'batch' => 'BATCH-VALID',
+            'status' => 1,
+        ]);
+
+        $expiredFakturDetail = InvoiceDetail::create([
+            'id_lgs_faktur' => $invoice->id,
+            'id_obat' => $med->id,
+            'qty' => 20,
+            'harga_beli' => 800,
+            'ed' => '2025-01-01',
+            'batch' => 'BATCH-EXPIRED',
+            'status' => 1,
+        ]);
+
+        $validStock = StockLog::create([
+            'id_lgs_faktur_detail' => $validFakturDetail->id,
+            'id_gudang' => $mainWarehouse->id,
+            'qty' => 40,
+            'tanggal_transaksi' => '2026-12-01 09:00:00',
+            'harga_jual' => 1200,
+            'status' => 1,
+        ]);
+
+        $expiredStock = StockLog::create([
+            'id_lgs_faktur_detail' => $expiredFakturDetail->id,
+            'id_gudang' => $mainWarehouse->id,
+            'qty' => 20,
+            'tanggal_transaksi' => '2026-12-01 09:05:00',
+            'harga_jual' => 1200,
+            'status' => 1,
+        ]);
+
+        $otherWarehouseStock = StockLog::create([
+            'id_lgs_faktur_detail' => $validFakturDetail->id,
+            'id_gudang' => $rajalWarehouse->id,
+            'qty' => 15,
+            'tanggal_transaksi' => '2026-12-01 09:10:00',
+            'harga_jual' => 1250,
+            'status' => 1,
+        ]);
+
+        // 1. Pengeluaran eksplisit (`flag = 'pengeluaran'`)
+        $explicitIssue = GoodsIssue::create([
+            'tanggal' => '2026-12-05',
+            'id_pegawai' => $employee->id,
+            'keperluan' => '+Barang Rusak Kemasan',
+            'status' => 1,
+            'flag' => GoodsIssue::FLAG_PENGELUARAN,
+        ]);
+        GoodsIssueDetail::create([
+            'id_lgs_pengeluaran' => $explicitIssue->id,
+            'id_lgs_log_stok' => $validStock->id,
+            'jumlah' => 5,
+            'status' => 1,
+        ]);
+
+        // 2. Pengeluaran historis (`flag = NULL`, `pembeli = NULL`)
+        $legacyNullFlagIssue = GoodsIssue::create([
+            'tanggal' => '2021-07-02',
+            'id_pegawai' => $employee->id,
+            'keperluan' => 'Baksos historis',
+            'status' => 1,
+            'pembeli' => null,
+            'flag' => null,
+        ]);
+        GoodsIssueDetail::create([
+            'id_lgs_pengeluaran' => $legacyNullFlagIssue->id,
+            'id_lgs_log_stok' => $otherWarehouseStock->id,
+            'jumlah' => 2.5,
+            'status' => 1,
+        ]);
+
+        // 3. Penjualan Bebas (`flag = 'apotek_bebas'`) -> HARUS terisolasi!
+        $posSale = GoodsIssue::create([
+            'tanggal' => '2026-12-05',
+            'id_pegawai' => $employee->id,
+            'keperluan' => null,
+            'status' => 1,
+            'pembeli' => 'Pasien Bebas',
+            'flag' => GoodsIssue::FLAG_POS_SALE,
+        ]);
+        GoodsIssueDetail::create([
+            'id_lgs_pengeluaran' => $posSale->id,
+            'id_lgs_log_stok' => $validStock->id,
+            'jumlah' => 3,
+            'status' => 1,
+        ]);
+
+        return compact(
+            'mainWarehouse',
+            'rajalWarehouse',
+            'employee',
+            'validStock',
+            'expiredStock',
+            'otherWarehouseStock',
+            'explicitIssue',
+            'legacyNullFlagIssue',
+            'posSale',
+        );
+    });
+}
+
+it('mengatur izin daftar, detail, ekspor Pengeluaran Barang dan lookup pendukung tanpa memperluas CRUD Master Data', function () {
+    $user = User::factory()->create();
+    $fixtures = seedGoodsIssueFixtures($user);
+    $issueId = $fixtures['explicitIssue']->id;
+
+    // Tamu -> 401
+    $this->getJson(route('v1.logistics.goods-issues.index'))->assertUnauthorized();
+    $this->getJson(route('v1.logistics.goods-issues.summary'))->assertUnauthorized();
+    $this->getJson(route('v1.logistics.goods-issues.show', $issueId))->assertUnauthorized();
+    $this->getJson(route('v1.logistics.goods-issues.export'))->assertUnauthorized();
+
+    // Grup lain tanpa izin Pengeluaran Barang -> 403
+    Auth::signIn(User::factory()->create(), menus: [StockMutation::MENU_LINK]);
+    $this->getJson(route('v1.logistics.goods-issues.index'))->assertForbidden();
+    $this->getJson(route('v1.logistics.goods-issues.summary'))->assertForbidden();
+    $this->getJson(route('v1.logistics.goods-issues.show', $issueId))->assertForbidden();
+    $this->getJson(route('v1.logistics.goods-issues.export'))->assertForbidden();
+
+    // Pemilik menu Pengeluaran Barang bisa membaca list, summary, detail, export, dan lookup pegawai/gudang/stok
+    Auth::signIn($user, menus: [GoodsIssue::MENU_LINK]);
+    $this->getJson(route('v1.logistics.goods-issues.index'))->assertOk();
+    $this->getJson(route('v1.logistics.goods-issues.summary'))->assertOk();
+    $this->getJson(route('v1.logistics.goods-issues.show', $issueId))->assertOk();
+    $this->getJson(route('v1.logistics.goods-issues.export'))->assertOk();
+    $this->getJson(route('v1.lookups.warehouses'))->assertOk()->assertJsonCount(2, 'data');
+    $this->getJson(route('v1.lookups.employees'))->assertOk()->assertJsonCount(1, 'data');
+    $this->getJson(route('v1.logistics.warehouse-stocks', [
+        'warehouse_id' => $fixtures['mainWarehouse']->id,
+        'issue_date' => '2026-12-09',
+    ]))->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $fixtures['validStock']->id);
+
+    // Akses lookup tidak memberi izin CRUD Master Data Gudang/Pegawai maupun Mutasi
+    $this->getJson(route('v1.master-data.warehouses.index'))->assertForbidden();
+    $this->getJson(route('v1.master-data.employees.index'))->assertForbidden();
+    $this->getJson(route('v1.logistics.mutations.index'))->assertForbidden();
+});
+
+it('mengisolasi apotek_bebas, menyertakan flag NULL pengeluaran historis, memverifikasi kepemilikan item, ringkasan, dan bebas N+1', function () {
+    $user = User::factory()->create();
+    $fixtures = seedGoodsIssueFixtures($user);
+    Auth::signIn($user, menus: [GoodsIssue::MENU_LINK]);
+
+    // Hanya explicitIssue (pengeluaran) & legacyNullFlagIssue (flag=NULL, pembeli=NULL) yang muncul; apotek_bebas terisolasi
+    $listRes = $this->getJson(route('v1.logistics.goods-issues.index'));
+    $listRes->assertOk()
+        ->assertJsonPath('meta.total', 2)
+        ->assertJsonPath('data.0.id', $fixtures['explicitIssue']->id)
+        ->assertJsonPath('data.1.id', $fixtures['legacyNullFlagIssue']->id);
+
+    // Filter warehouse_id & issue_date konsisten antara list dan summary
+    $filteredSummary = $this->getJson(route('v1.logistics.goods-issues.summary', [
+        'warehouse_id' => $fixtures['mainWarehouse']->id,
+    ]));
+    $filteredSummary->assertOk()
+        ->assertJsonPath('data.total_documents', 1)
+        ->assertJsonPath('data.total_item_out', 5)
+        ->assertJsonPath('data.estimated_value', 6000)
+        ->assertJsonPath('data.damaged_goods_count', 1);
+
+    // Detail hanya memuat item milik header tersebut
+    $detailRes = $this->getJson(route('v1.logistics.goods-issues.show', $fixtures['explicitIssue']->id));
+    $detailRes->assertOk()
+        ->assertJsonCount(1, 'data.items')
+        ->assertJsonPath('data.items.0.goods_issue_id', $fixtures['explicitIssue']->id)
+        ->assertJsonPath('data.items.0.warehouse_stock_id', $fixtures['validStock']->id);
+
+    // Akses silang ke record apotek_bebas melalui endpoint pengeluaran barang ditolak 404
+    $this->getJson(route('v1.logistics.goods-issues.show', $fixtures['posSale']->id))->assertNotFound();
+
+    // Validasi parameter filter invalid -> 422
+    $this->getJson(route('v1.logistics.goods-issues.index', ['per_page' => 500]))->assertUnprocessable();
+    $this->getJson(route('v1.logistics.goods-issues.index', ['warehouse_id' => 999999]))->assertUnprocessable();
+    $this->getJson(route('v1.logistics.warehouse-stocks', [
+        'warehouse_id' => $fixtures['mainWarehouse']->id,
+        'issue_date' => 'bukan-tanggal',
+    ]))->assertUnprocessable();
+
+    // Uji bebas N+1
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $this->getJson(route('v1.logistics.goods-issues.index'))->assertOk();
+    $queries = count(DB::getQueryLog());
+    DB::disableQueryLog();
+    expect($queries)->toBeLessThanOrEqual(15);
+});
+
+it('mengekspor CSV Pengeluaran Barang dengan cakupan filter konsisten dan sanitasi formula spreadsheet', function () {
+    $user = User::factory()->create();
+    $fixtures = seedGoodsIssueFixtures($user);
+    Auth::signIn($user, menus: [GoodsIssue::MENU_LINK]);
+
+    $response = $this->get(route('v1.logistics.goods-issues.export', [
+        'warehouse_id' => $fixtures['mainWarehouse']->id,
+    ]));
+
+    $response->assertOk();
+    $content = $response->streamedContent();
+    expect($content)->toContain('No,Tanggal,Petugas,Keperluan')
+        ->and($content)->toContain("'=Apt. Petugas Pengeluaran")
+        ->and($content)->toContain("'+Barang Rusak Kemasan")
+        ->and($content)->not->toContain('Baksos historis')
+        ->and($content)->not->toContain('Pasien Bebas');
+});
+
+it('menahan jalur tulis tambah/ubah/finalisasi/batal Pengeluaran Barang (405) tanpa mengubah saldo stok', function () {
+    $user = User::factory()->create();
+    $fixtures = seedGoodsIssueFixtures($user);
+    Auth::signIn($user, menus: [GoodsIssue::MENU_LINK]);
+
+    $this->postJson('/api/v1/logistics/goods-issues', [
+        'tanggal' => '2026-12-09',
+        'officer_id' => $fixtures['employee']->id,
+        'notes' => 'Test',
+    ])->assertStatus(405);
+
+    $this->postJson("/api/v1/logistics/goods-issues/{$fixtures['explicitIssue']->id}/items", [
+        'warehouse_stock_id' => $fixtures['validStock']->id,
+        'quantity' => 5,
+    ])->assertNotFound();
+
+    expect($fixtures['validStock']->fresh()->qty)->toBe(40);
+});

@@ -7,6 +7,7 @@ use App\Http\Requests\ListRequest;
 use App\Models\MasterData\Warehouse;
 use App\Rules\SimrsRule;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 
 final class ListWarehouseStocksRequest extends ListRequest
 {
@@ -28,6 +29,15 @@ final class ListWarehouseStocksRequest extends ListRequest
     {
         return [
             'warehouse_id' => 'id_gudang',
+            'issue_date' => static function (Builder $query, mixed $date): void {
+                $query->whereHas('fakturDetail', static function (Builder $detail) use ($date): void {
+                    $detail->where(static function (Builder $exp) use ($date): void {
+                        $exp->whereNull('ed')
+                            ->orWhere('ed', '0000-00-00')
+                            ->orWhere('ed', '>=', (string) $date);
+                    });
+                });
+            },
         ];
     }
 
@@ -35,6 +45,7 @@ final class ListWarehouseStocksRequest extends ListRequest
     {
         return [
             'warehouse_id' => ['required', 'integer', SimrsRule::exists(Warehouse::class)->where('status', ActiveFlag::Active->value)],
+            'issue_date' => ['date_format:Y-m-d'],
         ];
     }
 
@@ -44,6 +55,7 @@ final class ListWarehouseStocksRequest extends ListRequest
         $rules = parent::rules();
         $rules['warehouse_id'] = ['required', 'integer', SimrsRule::exists(Warehouse::class)->where('status', ActiveFlag::Active->value)];
         $rules['search'] = ['sometimes', 'nullable', 'string', 'max:100'];
+        $rules['issue_date'] = ['sometimes', 'nullable', 'date_format:Y-m-d'];
 
         return $rules;
     }
@@ -68,7 +80,7 @@ final class ListWarehouseStocksRequest extends ListRequest
     /**
      * Terapkan filter pencarian dan seleksi lot aktif sebelum urutan FEFO diterapkan oleh controller.
      *
-     * @template TModel of \Illuminate\Database\Eloquent\Model
+     * @template TModel of Model
      *
      * @param  Builder<TModel>  $query
      * @return Builder<TModel>

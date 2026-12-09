@@ -16,7 +16,7 @@ class StockOpnameService {
    */
   async getStockOpname(id) {
     const response = await axios.get(`/logistics/stock-opnames/${id}`);
-    return response.data;
+    return response.data?.data ?? response.data;
   }
 
   /**

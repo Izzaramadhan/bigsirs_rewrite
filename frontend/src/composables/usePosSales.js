@@ -1,27 +1,18 @@
 import { ref, reactive, computed } from 'vue';
 import posSalesService from '@/services/logistics/posSales.service';
-import {
-  initialPosSales,
-  mockPosLocations,
-  mockPaymentMethods,
-  mockTransactionStatuses,
-  mockOtcMedicines
-} from '@/mocks/posSales';
 
 export function usePosSales() {
-  const sales = ref(JSON.parse(JSON.stringify(initialPosSales)));
-  const locations = ref([...mockPosLocations]);
+  const sales = ref([]);
   const warehouses = ref([]);
   const customers = ref([]);
-  const paymentMethods = ref([...mockPaymentMethods]);
-  const transactionStatuses = ref([...mockTransactionStatuses]);
-  const otcMedicines = ref([...mockOtcMedicines]);
 
   const loading = ref(false);
   const submitting = ref(false);
+  const exporting = ref(false);
   const tableState = ref('normal'); // 'normal' | 'skeleton' | 'empty' | 'error'
   const errorMessage = ref('');
-  const isServerConnected = ref(false);
+  const formOptionsError = ref(null);
+  let latestFetchSeq = 0;
 
   const defaultFilters = () => ({
     search: '',
@@ -29,9 +20,7 @@ export function usePosSales() {
     customerName: '',
     startDate: '',
     endDate: '',
-    location: 'Semua Lokasi',
-    paymentMethod: 'Semua Metode',
-    status: 'Semua Status'
+    warehouseId: ''
   });
 
   const filters = reactive(defaultFilters());
@@ -40,244 +29,175 @@ export function usePosSales() {
   const pagination = reactive({
     current_page: 1,
     per_page: 10,
-    total: initialPosSales.length,
-    last_page: Math.ceil(initialPosSales.length / 10),
-    from: 1,
-    to: Math.min(10, initialPosSales.length)
+    total: 0,
+    last_page: 1,
+    from: 0,
+    to: 0
   });
 
-  // Summary Metrics State (initialized with realistic defaults, updated via API)
   const summaryData = ref({
-    todayTransactions: '42',
-    todayUnit: 'Nota',
-    todayChange: '+12% vs kemarin',
-    todayCashier: 'Shift 1 & 2 Aktif',
-    productsSold: '158',
-    productsUnit: 'Unit Sediaan',
-    productsSubtitle: 'Obat OTC, Vitamin, BMHP',
-    totalSalesCurrency: 'Rp',
-    totalSalesValue: '4.875.000',
-    totalSalesNet: '100% Kas Masuk Bersih',
-    totalSalesAverage: 'Rp 116.071/nota',
-    cancelledTransactions: '2',
-    cancelledUnit: 'Void Kasir',
-    cancelledTotal: 'Rp 142.000',
-    cancelledNote: 'Stok dikembalikan'
+    totalTransactions: 0,
+    todayTransactions: 0,
+    totalItemsSold: 0,
+    totalSales: 0,
+    formattedTotalSales: 'Rp 0',
+    averageTransactionValue: 0
   });
 
   const summary = computed(() => summaryData.value);
+  const filteredSales = computed(() => sales.value);
+  const paginatedSales = computed(() => (tableState.value === 'empty' ? [] : sales.value));
 
-  // Filtered sales
-  const filteredSales = computed(() => {
-    let result = [...sales.value];
+  const paginationInfo = computed(() => ({
+    current_page: pagination.current_page,
+    per_page: pagination.per_page,
+    last_page: pagination.last_page,
+    total: pagination.total,
+    from: pagination.from,
+    to: pagination.to
+  }));
 
-    // Filter by Transaction Number
-    if (appliedFilters.transactionNumber && appliedFilters.transactionNumber.trim() !== '') {
-      const q = appliedFilters.transactionNumber.toLowerCase().trim();
-      result = result.filter((s) => s.transactionNumber && s.transactionNumber.toLowerCase().includes(q));
-    }
+  const buildQueryParams = (customParams = {}) => {
+    const searchVal =
+      customParams.search !== undefined
+        ? customParams.search
+        : appliedFilters.search || appliedFilters.transactionNumber || undefined;
 
-    // Filter by Customer Name
-    if (appliedFilters.customerName && appliedFilters.customerName.trim() !== '') {
-      const q = appliedFilters.customerName.toLowerCase().trim();
-      result = result.filter(
-        (s) =>
-          (s.customerName && s.customerName.toLowerCase().includes(q)) ||
-          (s.customerType && s.customerType.toLowerCase().includes(q))
-      );
-    }
-
-    // Filter by Start Date
-    if (appliedFilters.startDate) {
-      result = result.filter((s) => {
-        const saleDate = s.dateTime ? s.dateTime.split(' ')[0] : '';
-        return saleDate >= appliedFilters.startDate;
-      });
-    }
-
-    // Filter by End Date
-    if (appliedFilters.endDate) {
-      result = result.filter((s) => {
-        const saleDate = s.dateTime ? s.dateTime.split(' ')[0] : '';
-        return saleDate <= appliedFilters.endDate;
-      });
-    }
-
-    // Filter by Location
-    if (appliedFilters.location && appliedFilters.location !== 'Semua Lokasi') {
-      result = result.filter((s) => s.location && s.location.includes(appliedFilters.location));
-    }
-
-    // Filter by Payment Method
-    if (appliedFilters.paymentMethod && appliedFilters.paymentMethod !== 'Semua Metode') {
-      result = result.filter((s) => s.paymentMethod && s.paymentMethod.toLowerCase() === appliedFilters.paymentMethod.toLowerCase());
-    }
-
-    // Filter by Status
-    if (appliedFilters.status && appliedFilters.status !== 'Semua Status') {
-      result = result.filter((s) => s.status === appliedFilters.status);
-    }
-
-    return result;
-  });
-
-  // Paginated sales
-  const paginatedSales = computed(() => {
-    if (tableState.value === 'empty') return [];
-    if (isServerConnected.value) {
-      // In server-side pagination, sales array already holds current page slice
-      return filteredSales.value;
-    }
-    const start = (pagination.current_page - 1) * pagination.per_page;
-    return filteredSales.value.slice(start, start + pagination.per_page);
-  });
-
-  // Pagination info
-  const paginationInfo = computed(() => {
-    if (isServerConnected.value) {
-      return {
-        current_page: pagination.current_page,
-        per_page: pagination.per_page,
-        last_page: pagination.last_page,
-        total: pagination.total,
-        from: pagination.from,
-        to: pagination.to
-      };
-    }
-    const total = tableState.value === 'empty' ? 0 : filteredSales.value.length;
-    const lastPage = Math.max(1, Math.ceil(total / pagination.per_page));
-    const from = total === 0 ? 0 : (pagination.current_page - 1) * pagination.per_page + 1;
-    const to = Math.min(pagination.current_page * pagination.per_page, total);
-
-    return {
-      current_page: pagination.current_page,
-      per_page: pagination.per_page,
-      last_page: lastPage,
-      total,
-      from,
-      to
+    const params = {
+      search: searchVal || undefined
     };
-  });
+
+    const startDate = customParams.start_date ?? customParams.startDate ?? appliedFilters.startDate;
+    if (startDate) {
+      params.start_date = startDate;
+    }
+
+    const endDate = customParams.end_date ?? customParams.endDate ?? appliedFilters.endDate;
+    if (endDate) {
+      params.end_date = endDate;
+    }
+
+    const buyerName = customParams.buyer_name ?? customParams.customerName ?? appliedFilters.customerName;
+    if (buyerName && String(buyerName).trim() !== '') {
+      params.buyer_name = String(buyerName).trim();
+    }
+
+    const warehouseId = customParams.warehouse_id ?? customParams.warehouseId ?? appliedFilters.warehouseId;
+    if (warehouseId) {
+      params.warehouse_id = warehouseId;
+    }
+
+    return params;
+  };
 
   // Fetch sales from Backend API
   const fetchSales = async (customParams = {}) => {
+    const reqSeq = ++latestFetchSeq;
     loading.value = true;
     errorMessage.value = '';
-    try {
-      const searchVal = customParams.search !== undefined
-        ? customParams.search
-        : (appliedFilters.search || appliedFilters.transactionNumber || appliedFilters.customerName || undefined);
+    tableState.value = 'normal';
 
+    try {
       const params = {
-        page: pagination.current_page,
-        per_page: pagination.per_page,
-        search: searchVal || undefined,
-        ...customParams
+        ...buildQueryParams(customParams),
+        page: customParams.page ?? pagination.current_page,
+        per_page: customParams.per_page ?? pagination.per_page
       };
 
-      if (appliedFilters.startDate) {
-        params.startDate = appliedFilters.startDate;
-      }
-      if (appliedFilters.endDate) {
-        params.endDate = appliedFilters.endDate;
-      }
-      if (appliedFilters.location && appliedFilters.location !== 'Semua Lokasi') {
-        params.location = appliedFilters.location;
-      }
-      if (appliedFilters.paymentMethod && appliedFilters.paymentMethod !== 'Semua Metode') {
-        params.paymentMethod = appliedFilters.paymentMethod;
-      }
-      if (appliedFilters.status && appliedFilters.status !== 'Semua Status') {
-        params.status = appliedFilters.status;
-      }
-
       const res = await posSalesService.getPosSales(params);
-      const items = res.data || [];
-      sales.value = items;
-      isServerConnected.value = true;
+      if (reqSeq !== latestFetchSeq) return;
 
-      if (res.meta) {
-        pagination.current_page = res.meta.current_page || 1;
-        pagination.per_page = res.meta.per_page || 10;
-        pagination.total = res.meta.total || items.length;
-        pagination.last_page = res.meta.last_page || 1;
-        pagination.from = res.meta.from || (items.length > 0 ? 1 : 0);
-        pagination.to = res.meta.to || items.length;
+      const items = Array.isArray(res?.data) ? res.data : [];
+      sales.value = items;
+
+      if (res?.meta) {
+        pagination.current_page = Number(res.meta.current_page ?? 1);
+        pagination.per_page = Number(res.meta.per_page ?? pagination.per_page);
+        pagination.total = Number(res.meta.total ?? items.length);
+        pagination.last_page = Number(res.meta.last_page ?? 1);
+        pagination.from = Number(res.meta.from ?? (items.length > 0 ? 1 : 0));
+        pagination.to = Number(res.meta.to ?? items.length);
       } else {
         pagination.total = items.length;
+        pagination.last_page = 1;
+        pagination.from = items.length > 0 ? 1 : 0;
+        pagination.to = items.length;
       }
 
       tableState.value = items.length === 0 ? 'empty' : 'normal';
     } catch (err) {
-      // In case of error (e.g. offline/mock testing), keep existing local state
-      if (tableState.value === 'error') {
-        errorMessage.value = err?.response?.data?.message || 'Gagal memuat data transaksi kasir OTC.';
-      }
+      if (reqSeq !== latestFetchSeq) return;
+
+      sales.value = [];
+      tableState.value = 'error';
+      errorMessage.value =
+        err?.response?.data?.message || err?.message || 'Gagal memuat data penjualan bebas.';
     } finally {
-      loading.value = false;
+      if (reqSeq === latestFetchSeq) {
+        loading.value = false;
+      }
     }
   };
 
   // Fetch Summary metrics from API
-  const fetchSummary = async () => {
+  const fetchSummary = async (customParams = {}) => {
     try {
-      const res = await posSalesService.getSummary();
-      if (res?.data) {
-        summaryData.value = { ...summaryData.value, ...res.data };
+      const res = await posSalesService.getSummary(buildQueryParams(customParams));
+      const data = res?.data;
+      if (data) {
+        summaryData.value = {
+          totalTransactions: data.total_transactions ?? 0,
+          todayTransactions: data.today_transactions ?? 0,
+          totalItemsSold: data.total_items_sold ?? 0,
+          totalSales: data.total_sales ?? 0,
+          formattedTotalSales: data.formatted_total_sales ?? 'Rp 0',
+          averageTransactionValue: data.average_transaction_value ?? 0
+        };
       }
     } catch {
-      // Keep existing summary if endpoint fails
+      // Leave current summary unchanged
     }
   };
 
-  // Fetch Form Options from API
+  // Fetch warehouse lookup for detail form
   const fetchFormOptions = async () => {
+    formOptionsError.value = null;
     try {
-      const res = await posSalesService.getFormOptions();
-      if (res?.data) {
-        if (res.data.locations && res.data.locations.length > 0) {
-          locations.value = res.data.locations;
-        }
-        if (res.data.warehouses && res.data.warehouses.length > 0) {
-          warehouses.value = res.data.warehouses;
-        }
-        if (res.data.customers && res.data.customers.length > 0) {
-          customers.value = res.data.customers;
-        }
-        if (res.data.paymentMethods && res.data.paymentMethods.length > 0) {
-          paymentMethods.value = res.data.paymentMethods;
-        }
-        if (res.data.statuses && res.data.statuses.length > 0) {
-          transactionStatuses.value = res.data.statuses;
-        }
-        if (res.data.otcMedicines && res.data.otcMedicines.length > 0) {
-          otcMedicines.value = res.data.otcMedicines;
-        }
-      }
-    } catch {
-      // Keep existing mock reference lists
+      const res = await posSalesService.getWarehousesLookup({ per_page: 100 });
+      warehouses.value = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+    } catch (err) {
+      formOptionsError.value =
+        err?.response?.data?.message || err?.message || 'Gagal memuat daftar gudang.';
     }
   };
 
-  // Search master customers / employees
+  // Search active employee buyer options
   const fetchCustomers = async (search = '') => {
     try {
-      const res = await posSalesService.getCustomers({ search, limit: 50 });
-      if (res?.data) {
-        customers.value = res.data;
-        return res.data;
-      }
-      return [];
+      const res = await posSalesService.getEmployeesLookup({
+        search: search || undefined,
+        is_active: 1,
+        per_page: 50
+      });
+      const list = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+      customers.value = list;
+      return list;
     } catch {
+      customers.value = [];
       return [];
     }
   };
 
-  // Fetch available stocks for warehouse
+  // Fetch available stocks for warehouse (paginated)
   const fetchAvailableStocks = async (warehouseId, search = '') => {
+    if (!warehouseId) return [];
     try {
-      const res = await posSalesService.getAvailableStocks(warehouseId, { search });
-      return res.data || [];
+      const res = await posSalesService.getWarehouseStocks({
+        warehouse_id: Number(warehouseId),
+        search: search || undefined,
+        per_page: 15
+      });
+      return Array.isArray(res?.data) ? res.data : [];
     } catch {
       return [];
     }
@@ -287,12 +207,40 @@ export function usePosSales() {
   const getPosSale = async (id) => {
     try {
       const res = await posSalesService.getPosSale(id);
-      return { success: true, data: res.data || res };
+      return { success: true, data: res?.data || res };
     } catch (err) {
       return {
         success: false,
-        message: err.response?.data?.message || 'Gagal memuat detail data penjualan bebas.'
+        message: err?.response?.data?.message || 'Gagal memuat detail data penjualan bebas.'
       };
+    }
+  };
+
+  const formatWriteUnavailableMessage = (err, fallbackMessage) => {
+    if (err?.response?.status === 405 || err?.response?.status === 404) {
+      return 'Jalur simpan/ubah Penjualan Bebas masih ditahan sampai skema status bayar, metode bayar, dan pembatalan diputuskan.';
+    }
+    return err?.response?.data?.message || fallbackMessage;
+  };
+
+  // Create Sale
+  const createSale = async (payload, isDraft = false) => {
+    submitting.value = true;
+    try {
+      const res = await posSalesService.createPosSale({
+        ...payload,
+        is_draft: isDraft
+      });
+      await fetchSales();
+      return { success: true, data: res?.data || res };
+    } catch (err) {
+      return {
+        success: false,
+        errors: err?.response?.data?.errors || {},
+        message: formatWriteUnavailableMessage(err, 'Gagal menyimpan data penjualan bebas.')
+      };
+    } finally {
+      submitting.value = false;
     }
   };
 
@@ -302,11 +250,12 @@ export function usePosSales() {
     try {
       const res = await posSalesService.updatePosSale(id, payload);
       await fetchSales();
-      return { success: true, data: res.data || res };
+      return { success: true, data: res?.data || res };
     } catch (err) {
       return {
         success: false,
-        message: err.response?.data?.message || 'Gagal memperbarui data penjualan bebas.'
+        errors: err?.response?.data?.errors || {},
+        message: formatWriteUnavailableMessage(err, 'Gagal memperbarui data penjualan bebas.')
       };
     } finally {
       submitting.value = false;
@@ -318,11 +267,12 @@ export function usePosSales() {
     submitting.value = true;
     try {
       const res = await posSalesService.addItem(posSaleId, payload);
-      return { success: true, data: res.data || res };
+      return { success: true, data: res?.data || res };
     } catch (err) {
       return {
         success: false,
-        message: err.response?.data?.message || 'Gagal menambahkan sediaan ke transaksi.'
+        errors: err?.response?.data?.errors || {},
+        message: formatWriteUnavailableMessage(err, 'Gagal menambahkan sediaan ke transaksi.')
       };
     } finally {
       submitting.value = false;
@@ -334,11 +284,12 @@ export function usePosSales() {
     submitting.value = true;
     try {
       const res = await posSalesService.updateItem(posSaleId, itemId, payload);
-      return { success: true, data: res.data || res };
+      return { success: true, data: res?.data || res };
     } catch (err) {
       return {
         success: false,
-        message: err.response?.data?.message || 'Gagal memperbarui sediaan.'
+        errors: err?.response?.data?.errors || {},
+        message: formatWriteUnavailableMessage(err, 'Gagal memperbarui sediaan.')
       };
     } finally {
       submitting.value = false;
@@ -350,11 +301,45 @@ export function usePosSales() {
     submitting.value = true;
     try {
       const res = await posSalesService.deleteItem(posSaleId, itemId);
-      return { success: true, data: res.data || res };
+      return { success: true, data: res?.data || res };
     } catch (err) {
       return {
         success: false,
-        message: err.response?.data?.message || 'Gagal menghapus sediaan dari transaksi.'
+        message: formatWriteUnavailableMessage(err, 'Gagal menghapus sediaan dari transaksi.')
+      };
+    } finally {
+      submitting.value = false;
+    }
+  };
+
+  // Void Sale
+  const voidSale = async (id, reason) => {
+    submitting.value = true;
+    try {
+      const res = await posSalesService.cancelPosSale(id, reason);
+      await fetchSales();
+      return { success: true, data: res?.data || res };
+    } catch (err) {
+      return {
+        success: false,
+        message: formatWriteUnavailableMessage(err, 'Gagal membatalkan transaksi.')
+      };
+    } finally {
+      submitting.value = false;
+    }
+  };
+
+  // Delete Sale
+  const deleteSale = async (id) => {
+    submitting.value = true;
+    try {
+      await posSalesService.deletePosSale(id);
+      await fetchSales();
+      return { success: true };
+    } catch (err) {
+      return {
+        success: false,
+        message: formatWriteUnavailableMessage(err, 'Gagal menghapus data transaksi.')
       };
     } finally {
       submitting.value = false;
@@ -364,15 +349,19 @@ export function usePosSales() {
   const formatDateIndo = (val) => {
     if (!val) return '-';
     if (/^\d{2}-\d{2}-\d{4}$/.test(val)) return val;
+    const match = String(val).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (match) {
+      return `${match[3]}-${match[2]}-${match[1]}`;
+    }
     try {
       const d = new Date(val);
-      if (isNaN(d.getTime())) return val;
-      const day = String(d.getDate()).padStart(2, '0');
-      const month = String(d.getMonth() + 1).padStart(2, '0');
-      const year = d.getFullYear();
+      if (isNaN(d.getTime())) return String(val);
+      const day = String(d.getUTCDate()).padStart(2, '0');
+      const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+      const year = d.getUTCFullYear();
       return `${day}-${month}-${year}`;
     } catch {
-      return val;
+      return String(val);
     }
   };
 
@@ -381,7 +370,6 @@ export function usePosSales() {
     return 'Rp ' + Number(val).toLocaleString('id-ID');
   };
 
-  // Actions
   const applyFilters = (newFilters) => {
     if (newFilters) {
       Object.assign(appliedFilters, newFilters);
@@ -389,241 +377,73 @@ export function usePosSales() {
       Object.assign(appliedFilters, filters);
     }
     pagination.current_page = 1;
-    if (isServerConnected.value) {
-      fetchSales();
-    }
+    return fetchSales();
   };
 
   const resetFilters = () => {
     Object.assign(filters, defaultFilters());
     Object.assign(appliedFilters, defaultFilters());
     pagination.current_page = 1;
-    if (isServerConnected.value) {
-      fetchSales();
-    }
+    return fetchSales();
   };
 
   const setPage = (page) => {
     if (page >= 1 && page <= paginationInfo.value.last_page) {
       pagination.current_page = page;
-      if (isServerConnected.value) {
-        fetchSales();
-      }
+      return fetchSales();
     }
+    return Promise.resolve();
   };
 
   const setPerPage = (count) => {
     pagination.per_page = Number(count);
     pagination.current_page = 1;
-    if (isServerConnected.value) {
-      fetchSales();
-    }
+    return fetchSales();
   };
 
   const setTableState = (state) => {
     tableState.value = state;
     if (state === 'error') {
-      errorMessage.value = 'Gagal memuat data transaksi kasir OTC. Silakan periksa koneksi atau coba lagi.';
+      errorMessage.value = 'Gagal memuat data penjualan bebas. Silakan periksa koneksi atau coba lagi.';
     } else {
       errorMessage.value = '';
     }
   };
 
-  const generateNextTransactionNumber = () => {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = String(now.getMonth() + 1).padStart(2, '0');
-    const day = String(now.getDate()).padStart(2, '0');
-    const seq = String(sales.value.length + 43).padStart(4, '0');
-    return `TR-OTC-${year}${month}${day}-${seq}`;
-  };
-
-  // Create or Update Sale
-  const createSale = async (payload, isDraft = false) => {
-    submitting.value = true;
+  // Export CSV via backend endpoint (no fake client-side CSV fallback)
+  const exportSalesCsv = async (customParams = {}) => {
+    exporting.value = true;
     try {
-      let createdData = null;
-
-      try {
-        const res = await posSalesService.createPosSale({
-          ...payload,
-          isDraft
-        });
-        createdData = res.data;
-      } catch {
-        // Fallback simulation for local/offline testing
-      }
-
-      if (!createdData) {
-        const now = new Date();
-        const day = String(now.getDate()).padStart(2, '0');
-        const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-        const monthStr = monthNames[now.getMonth()];
-        const year = now.getFullYear();
-        const hours = String(now.getHours()).padStart(2, '0');
-        const minutes = String(now.getMinutes()).padStart(2, '0');
-
-        const dateDisplay = `${day} ${monthStr} ${year}`;
-        const timeDisplay = `${hours}:${minutes} WIB`;
-        const dateTime = `${year}-${String(now.getMonth() + 1).padStart(2, '0')}-${day} ${hours}:${minutes}`;
-
-        const itemsList = payload.items || [];
-        const totalAmount = itemsList.reduce((sum, it) => sum + (Number(it.subtotal) || (Number(it.price) * Number(it.qty)) || 0), 0);
-        const itemCount = itemsList.length;
-
-        createdData = {
-          id: Date.now(),
-          transactionNumber: payload.transactionNumber || generateNextTransactionNumber(),
-          dateDisplay,
-          timeDisplay,
-          dateTime,
-          customerName: payload.customerName || 'Walk-in Customer',
-          customerType: payload.customerType || 'Umum',
-          itemCount,
-          itemCountText: `${itemCount} Jenis`,
-          totalQtyText: `${itemsList.reduce((sum, it) => sum + Number(it.qty || 1), 0)} Unit`,
-          totalAmount,
-          paymentMethod: isDraft ? 'Belum Dipilih' : (payload.paymentMethod || 'Tunai'),
-          paymentMethodDisplay: isDraft ? 'Belum Dipilih' : (payload.paymentMethod || 'Tunai'),
-          status: isDraft ? 'Draft' : 'Lunas',
-          cashier: payload.cashier || 'Rina Marlina (Kasir 1)',
-          location: payload.location || 'Farmasi Pusat (Kasir 1)',
-          paidAmount: isDraft ? 0 : (payload.paidAmount || totalAmount),
-          changeAmount: 0,
-          voidReason: '',
-          items: itemsList
-        };
-      }
-
-      sales.value.unshift(createdData);
-      fetchSummary();
-      return { success: true, data: createdData };
-    } finally {
-      submitting.value = false;
-    }
-  };
-
-  // Void Sale
-  const voidSale = async (id, reason) => {
-    try {
-      try {
-        await posSalesService.cancelPosSale(id, reason);
-      } catch {
-        // Fallback for offline/test
-      }
-
-      const item = sales.value.find((s) => s.id === id);
-      if (item) {
-        item.status = 'Dibatalkan';
-        item.voidReason = reason || 'Transaksi dibatalkan / void oleh kasir.';
-      }
-
-      fetchSummary();
-      return { success: true };
-    } catch (err) {
-      return { success: false, message: err?.response?.data?.message || 'Gagal membatalkan transaksi.' };
-    }
-  };
-
-  // Delete Sale (or cancel if completed)
-  const deleteSale = async (id) => {
-    try {
-      try {
-        await posSalesService.deletePosSale(id);
-      } catch (err) {
-        if (err?.response?.status === 403) {
-          try {
-            await posSalesService.cancelPosSale(id, 'Dihapus dari daftar penjualan');
-          } catch {
-            // Fallback for offline/test
-          }
-        }
-        // Fallback for offline/test
-      }
-
-      const idx = sales.value.findIndex((s) => s.id === id);
-      if (idx !== -1) {
-        sales.value.splice(idx, 1);
-      }
-
-      fetchSummary();
-      return { success: true };
-    } catch (err) {
-      return { success: false, message: err?.response?.data?.message || 'Gagal menghapus data transaksi.' };
-    }
-  };
-
-  // Export CSV
-  const exportSalesCsv = async () => {
-    try {
-      const blob = await posSalesService.exportCsv({
-        transactionNumber: appliedFilters.transactionNumber,
-        customerName: appliedFilters.customerName,
-        startDate: appliedFilters.startDate,
-        endDate: appliedFilters.endDate
-      });
-
-      const url = window.URL.createObjectURL(new Blob([blob], { type: 'text/csv' }));
+      const blob = await posSalesService.exportCsv(buildQueryParams(customParams));
+      const url = window.URL.createObjectURL(new Blob([blob], { type: 'text/csv;charset=utf-8;' }));
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `Daftar_Penjualan_OTC_${new Date().toISOString().slice(0, 10)}.csv`);
+      link.setAttribute('download', `penjualan-bebas-${new Date().toISOString().slice(0, 10)}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
-    } catch {
-      // Fallback client-side CSV export
-      const headers = [
-        'No',
-        'No. Transaksi',
-        'Tanggal Waktu',
-        'Nama Pembeli',
-        'Tipe Pembeli',
-        'Jml Item',
-        'Total Bayar',
-        'Metode Bayar',
-        'Status',
-        'Petugas Kasir',
-        'Lokasi'
-      ];
-
-      const rows = filteredSales.value.map((s, idx) => [
-        idx + 1,
-        `"${s.transactionNumber}"`,
-        `"${s.dateDisplay} ${s.timeDisplay}"`,
-        `"${s.customerName}"`,
-        `"${s.customerType || 'Umum'}"`,
-        s.itemCount,
-        s.totalAmount,
-        `"${s.paymentMethod}"`,
-        `"${s.status}"`,
-        `"${s.cashier}"`,
-        `"${s.location}"`
-      ]);
-
-      const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-      const encodedUri = encodeURI(csvContent);
-      const link = document.createElement('a');
-      link.setAttribute('href', encodedUri);
-      link.setAttribute('download', `Daftar_Penjualan_OTC_${new Date().toISOString().slice(0, 10)}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      return { success: true };
+    } catch (err) {
+      return {
+        success: false,
+        message: err?.response?.data?.message || 'Gagal mengekspor data Penjualan Bebas.'
+      };
+    } finally {
+      exporting.value = false;
     }
   };
 
   return {
     sales,
-    locations,
     warehouses,
     customers,
-    paymentMethods,
-    transactionStatuses,
-    otcMedicines,
     loading,
     submitting,
+    exporting,
     tableState,
     errorMessage,
+    formOptionsError,
     filters,
     appliedFilters,
     pagination,
@@ -642,7 +462,6 @@ export function usePosSales() {
     setPage,
     setPerPage,
     setTableState,
-    generateNextTransactionNumber,
     createSale,
     updateSale,
     addItem,

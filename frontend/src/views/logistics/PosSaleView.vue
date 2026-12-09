@@ -14,6 +14,8 @@ const {
   customers,
   loading,
   submitting,
+  exporting,
+  errorMessage,
   filters,
   paginationInfo,
   fetchSales,
@@ -22,7 +24,8 @@ const {
   setPerPage,
   createSale,
   updateSale,
-  deleteSale
+  deleteSale,
+  exportSalesCsv
 } = usePosSales();
 
 // Modal States
@@ -87,6 +90,17 @@ const handleResetFilter = () => {
   filters.search = '';
   setPage(1);
   fetchSales({ search: '' });
+};
+
+const handleExport = async () => {
+  const res = await exportSalesCsv();
+  if (!res.success) {
+    showToast({
+      type: 'error',
+      title: 'Gagal Ekspor',
+      message: res.message || 'Gagal mengekspor data penjualan bebas.'
+    });
+  }
 };
 
 const handleFormSubmit = async (payload) => {
@@ -203,11 +217,15 @@ const handleDeleteConfirm = async () => {
         :items="sales"
         :pagination-info="paginationInfo"
         :loading="loading"
+        :exporting="exporting"
+        :error="errorMessage"
         :search="filters.search"
         @view="handleViewDetail"
         @edit="handleOpenEdit"
         @delete="handleOpenDelete"
         @search="handleSearch"
+        @export="handleExport"
+        @retry="fetchSales"
         @reset-filter="handleResetFilter"
         @page-change="setPage"
         @per-page-change="setPerPage"

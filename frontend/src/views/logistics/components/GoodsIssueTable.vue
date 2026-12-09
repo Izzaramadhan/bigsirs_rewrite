@@ -16,6 +16,14 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  exporting: {
+    type: Boolean,
+    default: false
+  },
+  error: {
+    type: String,
+    default: null
+  },
   search: {
     type: String,
     default: ''
@@ -28,6 +36,8 @@ const emit = defineEmits([
   'delete',
   'search',
   'refresh',
+  'export',
+  'retry',
   'page-change',
   'per-page-change',
   'reset-filter'
@@ -106,6 +116,15 @@ const getPurposeDisplay = (item) => {
       </div>
 
       <div class="toolbar-right">
+        <button
+          type="button"
+          class="btn-export-csv"
+          :disabled="loading || exporting"
+          @click="emit('export')"
+        >
+          {{ exporting ? 'Mengekspor...' : 'Ekspor CSV' }}
+        </button>
+
         <div class="search-input-wrapper">
           <label for="table-search-input" class="search-label">Search:</label>
           <input
@@ -118,6 +137,14 @@ const getPurposeDisplay = (item) => {
           />
         </div>
       </div>
+    </div>
+
+    <!-- Error Banner -->
+    <div v-if="error" class="table-error-banner" role="alert">
+      <span>{{ error }}</span>
+      <button type="button" class="btn-retry-table" @click="emit('retry')">
+        Coba Lagi
+      </button>
     </div>
 
     <!-- Table Responsive Wrapper -->
@@ -522,6 +549,58 @@ const getPurposeDisplay = (item) => {
 .empty-cell {
   padding: 2.5rem 1rem;
   text-align: center;
+}
+
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.btn-export-csv {
+  padding: 0.38rem 0.85rem;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.btn-export-csv:hover:not(:disabled) {
+  background: #f8fafc;
+}
+
+.btn-export-csv:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.table-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0.75rem 1.25rem 0;
+  padding: 0.7rem 1rem;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  color: #b91c1c;
+  font-size: 0.84rem;
+}
+
+.btn-retry-table {
+  padding: 0.3rem 0.75rem;
+  border-radius: 6px;
+  border: 1px solid #fca5a5;
+  background: #ffffff;
+  color: #b91c1c;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 @media (max-width: 640px) {

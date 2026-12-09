@@ -15,13 +15,16 @@ const {
   paginationInfo,
   loading,
   submitting,
+  exporting,
+  error,
   paginatedIssues,
   fetchIssues,
   setPage,
   setPerPage,
   createIssue,
   updateIssue,
-  deleteIssue
+  deleteIssue,
+  exportIssuesCsv
 } = useGoodsIssues();
 
 // Modal States
@@ -83,11 +86,30 @@ const handleResetFilter = () => {
 
 const handleRefresh = async () => {
   await fetchIssues();
-  showToast({
-    type: 'success',
-    title: 'Data Diperbarui',
-    message: 'Data pengeluaran barang berhasil disegarkan.'
-  });
+  if (!error.value) {
+    showToast({
+      type: 'success',
+      title: 'Data Diperbarui',
+      message: 'Data pengeluaran barang berhasil disegarkan.'
+    });
+  }
+};
+
+const handleExport = async () => {
+  const res = await exportIssuesCsv();
+  if (res.success) {
+    showToast({
+      type: 'success',
+      title: 'Ekspor Berhasil',
+      message: 'Data pengeluaran barang berhasil diekspor ke file CSV.'
+    });
+  } else {
+    showToast({
+      type: 'error',
+      title: 'Ekspor Gagal',
+      message: res.message || 'Gagal mengekspor data pengeluaran barang.'
+    });
+  }
 };
 
 const handleFormSubmit = async (payload) => {
@@ -203,12 +225,16 @@ const handleDeleteConfirm = async () => {
         :items="paginatedIssues"
         :pagination-info="paginationInfo"
         :loading="loading"
+        :exporting="exporting"
+        :error="error"
         :search="filters.search"
         @view="handleViewDetail"
         @edit="handleOpenEdit"
         @delete="handleOpenDelete"
         @search="handleSearch"
         @refresh="handleRefresh"
+        @export="handleExport"
+        @retry="fetchIssues"
         @page-change="setPage"
         @per-page-change="setPerPage"
         @reset-filter="handleResetFilter"

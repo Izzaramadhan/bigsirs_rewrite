@@ -44,11 +44,14 @@ const isOpen = ref(false);
 const searchQuery = ref('');
 const options = ref([]);
 const loading = ref(false);
+const loadingMore = ref(false);
 const hasSearched = ref(false);
 const errorMessage = ref('');
 const selectedStockItem = ref(null);
 const highlightedIndex = ref(-1);
 const activeRequestId = ref(0);
+const currentPage = ref(1);
+const lastPage = ref(1);
 
 const dropdownRef = ref(null);
 const inputRef = ref(null);
@@ -147,10 +150,11 @@ const mapStock = (it) => {
   };
 };
 
-// Execute search with latest query and warehouseId
-const executeSearch = async (query) => {
+// Execute paginated search against /logistics/warehouse-stocks
+const executeSearch = async (query, { page = 1, append = false } = {}) => {
   if (!props.warehouseId || query.length < 2) {
     loading.value = false;
+    loadingMore.value = false;
     return;
   }
 
@@ -164,30 +168,23 @@ const executeSearch = async (query) => {
   activeRequestId.value += 1;
   const reqId = activeRequestId.value;
 
-  loading.value = true;
+  loadingMore.value = append;
+  loading.value = !append;
   errorMessage.value = '';
 
   try {
     const params = {
+      warehouse_id: Number(props.warehouseId),
       search: query,
       issue_date: props.issueDate || undefined,
-      per_page: 20
+      page,
+      per_page: 15
     };
 
-    let res;
-    try {
-      res = await goodsIssuesService.getAvailableStocks(
-        props.warehouseId,
-        params,
-        { signal: currentAbortController.signal }
-      );
-    } catch (err) {
-      if (err.name === 'CanceledError' || err.name === 'AbortError') return;
-      res = await goodsIssuesService.getWarehouseStocks(
-        { warehouse_id: props.warehouseId, ...params },
-        { signal: currentAbortController.signal }
-      );
-    }
+    const res = await goodsIssuesService.getWarehouseStocks(
+      params,
+      { signal: currentAbortController.signal }
+    );
 
     // Ignore if a newer request has been initiated
     if (reqId !== activeRequestId.value) return;
@@ -197,21 +194,39 @@ const executeSearch = async (query) => {
       : (Array.isArray(res) ? res : (res?.data?.data || []));
 
     const mapped = rawList.map(mapStock).filter(Boolean);
-    options.value = mapped;
+    options.value = append ? [...options.value, ...mapped] : mapped;
+
+    const meta = res?.meta || {};
+    currentPage.value = Number(meta.current_page ?? page);
+    lastPage.value = Number(meta.last_page ?? page);
+
     hasSearched.value = true;
-    highlightedIndex.value = mapped.length > 0 ? 0 : -1;
+    if (!append) {
+      highlightedIndex.value = mapped.length > 0 ? 0 : -1;
+    }
   } catch (err) {
     if (err.name === 'CanceledError' || err.name === 'AbortError') return;
     if (reqId !== activeRequestId.value) return;
 
     errorMessage.value = 'Gagal memuat sediaan. Silakan coba lagi.';
-    options.value = [];
+    if (!append) {
+      options.value = [];
+    }
     hasSearched.value = true;
   } finally {
     if (reqId === activeRequestId.value) {
       loading.value = false;
+      loadingMore.value = false;
     }
   }
+};
+
+const loadMore = async () => {
+  if (loading.value || loadingMore.value || currentPage.value >= lastPage.value) return;
+  await executeSearch(trimmedQuery.value, {
+    page: currentPage.value + 1,
+    append: true
+  });
 };
 
 // Handle input typing
@@ -575,33 +590,45 @@ onUnmounted(() => {
         </div>
 
         <!-- 5. Options List -->
-        <ul v-else-if="options.length > 0" class="options-list">
-          <li
-            v-for="(opt, idx) in options"
-            :key="opt.stock_id"
-            class="option-item"
-            :class="{
-              'is-active': String(opt.stock_id) === String(modelValue),
-              'is-highlighted': highlightedIndex === idx
-            }"
-            @click="handleSelect(opt)"
-          >
-            <div class="option-header">
-              <span class="med-name font-semibold text-navy">{{ opt.item_name }}</span>
-            </div>
-            <div class="option-meta text-xs text-muted">
-              <span>Kode: <strong>{{ opt.item_code }}</strong></span>
-              <span class="meta-dot">•</span>
-              <span>Stok: <strong class="text-teal-700">{{ opt.available_stock }} {{ opt.unit_name }}</strong></span>
-              <span class="meta-dot">•</span>
-              <span>Batch: <strong>{{ opt.batch_number }}</strong></span>
-              <template v-if="opt.expiry_date && opt.expiry_date !== '-'">
+        <template v-else-if="options.length > 0">
+          <ul class="options-list">
+            <li
+              v-for="(opt, idx) in options"
+              :key="opt.stock_id"
+              class="option-item"
+              :class="{
+                'is-active': String(opt.stock_id) === String(modelValue),
+                'is-highlighted': highlightedIndex === idx
+              }"
+              @click="handleSelect(opt)"
+            >
+              <div class="option-header">
+                <span class="med-name font-semibold text-navy">{{ opt.item_name }}</span>
+              </div>
+              <div class="option-meta text-xs text-muted">
+                <span>Kode: <strong>{{ opt.item_code }}</strong></span>
                 <span class="meta-dot">•</span>
-                <span>Exp: <strong>{{ opt.expiry_date }}</strong></span>
-              </template>
-            </div>
-          </li>
-        </ul>
+                <span>Stok: <strong class="text-teal-700">{{ opt.available_stock }} {{ opt.unit_name }}</strong></span>
+                <span class="meta-dot">•</span>
+                <span>Batch: <strong>{{ opt.batch_number }}</strong></span>
+                <template v-if="opt.expiry_date && opt.expiry_date !== '-'">
+                  <span class="meta-dot">•</span>
+                  <span>Exp: <strong>{{ opt.expiry_date }}</strong></span>
+                </template>
+              </div>
+            </li>
+          </ul>
+          <div v-if="currentPage < lastPage" class="dropdown-load-more">
+            <button
+              type="button"
+              class="btn-load-more"
+              :disabled="loadingMore"
+              @click.stop="loadMore"
+            >
+              {{ loadingMore ? 'Memuat...' : 'Muat lebih banyak' }}
+            </button>
+          </div>
+        </template>
       </div>
     </div>
   </div>
@@ -921,6 +948,34 @@ onUnmounted(() => {
 
 .text-teal-700 {
   color: #0f766e;
+}
+
+.dropdown-load-more {
+  padding: 0.55rem 0.85rem;
+  border-top: 1px solid #f1f5f9;
+  background: #f8fafc;
+}
+
+.btn-load-more {
+  width: 100%;
+  padding: 0.35rem 0.75rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--color-primary, #087f78);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-load-more:hover:not(:disabled) {
+  background: #f0fdfa;
+  border-color: var(--color-primary, #087f78);
+}
+
+.btn-load-more:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 /* Accessibility */

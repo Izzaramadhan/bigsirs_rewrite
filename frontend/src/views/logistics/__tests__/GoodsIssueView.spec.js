@@ -15,6 +15,8 @@ vi.mock('@/services/logistics/goodsIssues.service', () => ({
     getGoodsIssue: vi.fn(),
     getSummary: vi.fn(),
     getFormOptions: vi.fn(),
+    getWarehousesLookup: vi.fn(),
+    getEmployeesLookup: vi.fn(),
     getWarehouseStocks: vi.fn(),
     getAvailableStocks: vi.fn(),
     createGoodsIssue: vi.fn(),
@@ -89,10 +91,48 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       }
     });
 
+    goodsIssuesService.getWarehousesLookup.mockResolvedValue({
+      data: [
+        { id: 1, name: 'Gudang Utama' },
+        { id: 2, name: 'Apotek Rajal' }
+      ]
+    });
+
+    goodsIssuesService.getEmployeesLookup.mockResolvedValue({
+      data: [
+        { id: 1, name: 'Person 45655962' },
+        { id: 2, name: 'Person 13552' }
+      ]
+    });
+
     goodsIssuesService.getWarehouseStocks.mockResolvedValue({
       data: [
-        { id: 1, stock_id: 1, medicineId: 10, item_id: 10, name: 'Amoxan Drop Botol 15 ml', item_name: 'Amoxan Drop Botol 15 ml', availableStock: 100, available_stock: 100, price: 2252, selling_price: 2252, unit: 'Botol', unit_name: 'Botol', batch_number: 'B24001', item_code: 'AMX001' }
-      ]
+        {
+          id: 81,
+          stock_id: 81,
+          item_id: 17,
+          medicineId: 17,
+          item_code: 'DRG000047586',
+          item_name: 'Vitamin C 50 mg (asam acsorbat)',
+          name: 'Vitamin C 50 mg (asam acsorbat)',
+          unit_name: 'Tablet',
+          unit: 'Tablet',
+          batch_number: '5524958',
+          expiry_date: '2028-12-12',
+          available_stock: 10,
+          availableStock: 10,
+          selling_price: 500,
+          price: 500,
+          warehouse_id: 3,
+          warehouse_name: 'Apotek Ranap'
+        }
+      ],
+      meta: {
+        current_page: 1,
+        last_page: 1,
+        per_page: 15,
+        total: 1
+      }
     });
 
     goodsIssuesService.getAvailableStocks.mockResolvedValue({
@@ -344,6 +384,25 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
 
       expect(wrapper.text()).toContain('Data pengeluaran barang tidak ditemukan');
     });
+
+    it('emits export event when Ekspor CSV button is clicked and retry event on error', async () => {
+      const wrapper = mount(GoodsIssueTable, {
+        props: {
+          items: itemsMock,
+          paginationInfo: paginationInfoMock,
+          loading: false,
+          error: 'Gagal memuat data pengeluaran',
+          search: ''
+        }
+      });
+
+      await wrapper.find('button.btn-export-csv').trigger('click');
+      expect(wrapper.emitted('export')).toBeTruthy();
+
+      expect(wrapper.text()).toContain('Gagal memuat data pengeluaran');
+      await wrapper.find('button.btn-retry-table').trigger('click');
+      expect(wrapper.emitted('retry')).toBeTruthy();
+    });
   });
 
   describe('GoodsIssueFormModal Component', () => {
@@ -506,7 +565,7 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       expect(box.classes()).not.toContain('is-disabled');
       // When input is empty, dropdown remains closed and no request is sent
       expect(wrapper.find('.dropdown-popover').exists()).toBe(false);
-      expect(goodsIssuesService.getAvailableStocks).not.toHaveBeenCalled();
+      expect(goodsIssuesService.getWarehouseStocks).not.toHaveBeenCalled();
     });
 
     it('does not send request and keeps dropdown closed when input is empty on click/focus', async () => {
@@ -523,7 +582,7 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       await wrapper.vm.$nextTick();
 
       expect(wrapper.find('.dropdown-popover').exists()).toBe(false);
-      expect(goodsIssuesService.getAvailableStocks).not.toHaveBeenCalled();
+      expect(goodsIssuesService.getWarehouseStocks).not.toHaveBeenCalled();
     });
 
     it('shows hint "Ketik minimal 2 karakter" and does not send request when query has only 1 character', async () => {
@@ -542,7 +601,7 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
 
       expect(wrapper.find('.dropdown-popover').exists()).toBe(true);
       expect(wrapper.text()).toContain('Ketik minimal 2 karakter');
-      expect(goodsIssuesService.getAvailableStocks).not.toHaveBeenCalled();
+      expect(goodsIssuesService.getWarehouseStocks).not.toHaveBeenCalled();
     });
 
     it('sends request and displays matching results when query is at least 2 characters', async () => {
@@ -563,9 +622,14 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       await new Promise((r) => setTimeout(r, 400));
       await wrapper.vm.$nextTick();
 
-      expect(goodsIssuesService.getAvailableStocks).toHaveBeenCalledWith(
-        3,
-        expect.objectContaining({ search: 'Vita', issue_date: '2026-10-30' }),
+      expect(goodsIssuesService.getWarehouseStocks).toHaveBeenCalledWith(
+        expect.objectContaining({
+          warehouse_id: 3,
+          search: 'Vita',
+          issue_date: '2026-10-30',
+          page: 1,
+          per_page: 15
+        }),
         expect.anything()
       );
 
@@ -681,6 +745,67 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       expect(wrapper.text()).toContain('Gagal memuat sediaan. Silakan coba lagi.');
       expect(wrapper.find('button.btn-retry').exists()).toBe(true);
     });
+
+    it('loads next page of stock options when Muat lebih banyak is clicked', async () => {
+      goodsIssuesService.getWarehouseStocks
+        .mockResolvedValueOnce({
+          data: [
+            {
+              id: 81,
+              stock_id: 81,
+              item_name: 'Vitamin C 50 mg',
+              unit_name: 'Tablet',
+              batch_number: 'B-01',
+              available_stock: 10
+            }
+          ],
+          meta: { current_page: 1, last_page: 2, per_page: 15, total: 2 }
+        })
+        .mockResolvedValueOnce({
+          data: [
+            {
+              id: 82,
+              stock_id: 82,
+              item_name: 'Vitamin C 500 mg',
+              unit_name: 'Tablet',
+              batch_number: 'B-02',
+              available_stock: 5
+            }
+          ],
+          meta: { current_page: 2, last_page: 2, per_page: 15, total: 2 }
+        });
+
+      const wrapper = mount(GoodsIssueStockSelect, {
+        props: {
+          warehouseId: 3,
+          warehouseName: 'Apotek Ranap',
+          modelValue: ''
+        }
+      });
+
+      const input = wrapper.find('.main-search-input');
+      await input.setValue('Vita');
+      await input.trigger('input');
+      await new Promise((r) => setTimeout(r, 400));
+      await wrapper.vm.$nextTick();
+
+      expect(wrapper.text()).toContain('Vitamin C 50 mg');
+      expect(wrapper.text()).toContain('Muat lebih banyak');
+
+      await wrapper.find('.btn-load-more').trigger('click');
+      await wrapper.vm.$nextTick();
+
+      expect(goodsIssuesService.getWarehouseStocks).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          warehouse_id: 3,
+          search: 'Vita',
+          page: 2,
+          per_page: 15
+        }),
+        expect.anything()
+      );
+      expect(wrapper.text()).toContain('Vitamin C 500 mg');
+    });
   });
 
   describe('GoodsIssueDetailView Component', () => {
@@ -793,6 +918,40 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
 
       expect(wrapper.text()).toContain('Jumlah melebihi stok (Maks. 10 Tablet)');
       expect(saveBtn.attributes('disabled')).toBeDefined();
+    });
+
+    it('shows error banner and retries loading goods issue detail when Coba Lagi is clicked', async () => {
+      goodsIssuesService.getGoodsIssue
+        .mockRejectedValueOnce(new Error('Network error'))
+        .mockResolvedValueOnce({
+          data: {
+            id: 1,
+            issue_date: '2022-12-13',
+            formattedDate: '13-12-2022',
+            officerName: 'Person 45655962',
+            notes: '',
+            purpose: '-',
+            items: []
+          }
+        });
+
+      const wrapper = mount(GoodsIssueDetailView, {
+        global: {
+          stubs: {
+            teleport: true,
+            RouterLink: {
+              template: '<a><slot /></a>'
+            }
+          }
+        }
+      });
+
+      await new Promise((r) => setTimeout(r, 20));
+      expect(wrapper.text()).toContain('Coba Lagi');
+
+      await wrapper.find('.detail-error-card button.btn-outline').trigger('click');
+      await new Promise((r) => setTimeout(r, 20));
+      expect(goodsIssuesService.getGoodsIssue).toHaveBeenCalledTimes(2);
     });
   });
 });

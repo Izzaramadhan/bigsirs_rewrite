@@ -5,6 +5,7 @@ import AppToast from '@/components/common/AppToast.vue';
 import StockOpnameFilters from './components/StockOpnameFilters.vue';
 import StockOpnameTable from './components/StockOpnameTable.vue';
 import StockOpnameEditModal from './components/StockOpnameEditModal.vue';
+import StockOpnameRowDetailModal from './components/StockOpnameRowDetailModal.vue';
 
 const {
   stocks,
@@ -14,19 +15,28 @@ const {
   paginationInfo,
   loading,
   submitting,
+  exporting,
+  detailLoading,
+  error,
+  detailError,
   fetchWarehouses,
   fetchStockOpnames,
+  getStockOpnameDetail,
   applyFilters,
   resetFilters,
   setPage,
   setPerPage,
-  updateStock
+  updateStock,
+  exportStocksCsv
 } = useStockOpnames();
 
-// Edit Modal State
+// Modals State
 const isEditModalOpen = ref(false);
+const isDetailModalOpen = ref(false);
+const selectedStockId = ref(null);
 const selectedStockItem = ref(null);
 const apiErrors = ref({});
+const submitError = ref(null);
 
 // Toast Notification State
 const toast = ref({
@@ -53,22 +63,51 @@ onMounted(async () => {
 });
 
 // Actions
-const handleOpenEdit = (item) => {
+const loadFreshDetailFor = async (id) => {
+  const detail = await getStockOpnameDetail(id);
+  if (detail) {
+    selectedStockItem.value = detail;
+  }
+};
+
+const handleOpenDetail = async (item) => {
+  selectedStockId.value = item.id;
+  selectedStockItem.value = null;
+  isDetailModalOpen.value = true;
+  await loadFreshDetailFor(item.id);
+};
+
+const handleCloseDetail = () => {
+  isDetailModalOpen.value = false;
+  selectedStockId.value = null;
+  selectedStockItem.value = null;
+};
+
+const handleOpenEdit = async (item) => {
+  selectedStockId.value = item.id;
   selectedStockItem.value = item;
   apiErrors.value = {};
+  submitError.value = null;
   isEditModalOpen.value = true;
+  const fresh = await getStockOpnameDetail(item.id);
+  if (fresh) {
+    selectedStockItem.value = fresh;
+  }
 };
 
 const handleCloseEdit = () => {
   isEditModalOpen.value = false;
+  selectedStockId.value = null;
   selectedStockItem.value = null;
   apiErrors.value = {};
+  submitError.value = null;
 };
 
 const handleSaveEdit = async (payload) => {
   if (!selectedStockItem.value?.id) return;
 
   apiErrors.value = {};
+  submitError.value = null;
   const res = await updateStock(selectedStockItem.value.id, payload);
 
   if (res.success) {
@@ -80,21 +119,41 @@ const handleSaveEdit = async (payload) => {
     });
   } else {
     apiErrors.value = res.errors || {};
+    submitError.value = res.message || 'Terjadi kesalahan saat memperbarui stok.';
     showToast({
       type: 'error',
       title: 'Gagal Memperbarui',
-      message: res.message || 'Terjadi kesalahan saat memperbarui stok.'
+      message: submitError.value
     });
   }
 };
 
 const handleRefresh = async () => {
   await fetchStockOpnames();
-  showToast({
-    type: 'success',
-    title: 'Data Diperbarui',
-    message: 'Saldo stok sediaan berhasil disegarkan dari server.'
-  });
+  if (!error.value) {
+    showToast({
+      type: 'success',
+      title: 'Data Diperbarui',
+      message: 'Saldo stok sediaan berhasil disegarkan dari server.'
+    });
+  }
+};
+
+const handleExport = async () => {
+  const res = await exportStocksCsv();
+  if (res.success) {
+    showToast({
+      type: 'success',
+      title: 'Ekspor Berhasil',
+      message: 'Data stok opname berhasil diekspor ke file CSV.'
+    });
+  } else {
+    showToast({
+      type: 'error',
+      title: 'Ekspor Gagal',
+      message: res.message || 'Gagal mengekspor data stok opname.'
+    });
+  }
 };
 </script>
 
@@ -143,21 +202,40 @@ const handleRefresh = async () => {
       :items="stocks"
       :pagination-info="paginationInfo"
       :loading="loading"
+      :exporting="exporting"
+      :error="error"
       :has-active-filters="hasActiveFilters"
+      @view="handleOpenDetail"
       @edit="handleOpenEdit"
       @refresh="handleRefresh"
+      @export="handleExport"
+      @retry="fetchStockOpnames"
       @page-change="setPage"
       @per-page-change="setPerPage"
       @reset-filter="resetFilters"
     />
 
-    <!-- 4. Modal Edit Stok Opname -->
+    <!-- 4. Modal Detail Stok Sediaan -->
+    <StockOpnameRowDetailModal
+      :is-open="isDetailModalOpen"
+      :item="selectedStockItem"
+      :loading="detailLoading"
+      :error="detailError"
+      @close="handleCloseDetail"
+      @retry="selectedStockId && loadFreshDetailFor(selectedStockId)"
+    />
+
+    <!-- 5. Modal Edit Stok Opname -->
     <StockOpnameEditModal
       :is-open="isEditModalOpen"
       :item="selectedStockItem"
       :is-submitting="submitting"
+      :loading-detail="detailLoading"
+      :detail-error="detailError"
+      :submit-error="submitError"
       :api-errors="apiErrors"
       @close="handleCloseEdit"
+      @retry-detail="selectedStockId && loadFreshDetailFor(selectedStockId)"
       @submit="handleSaveEdit"
     />
   </div>

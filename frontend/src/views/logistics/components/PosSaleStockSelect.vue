@@ -45,11 +45,14 @@ const isOpen = ref(false);
 const searchQuery = ref('');
 const options = ref([]);
 const loading = ref(false);
+const loadingMore = ref(false);
 const hasSearched = ref(false);
 const errorMessage = ref('');
 const selectedStockItem = ref(null);
 const highlightedIndex = ref(-1);
 const activeRequestId = ref(0);
+const currentPage = ref(1);
+const lastPage = ref(1);
 
 const containerRef = ref(null);
 const inputRef = ref(null);
@@ -146,7 +149,6 @@ const mapStock = (it) => {
   if (!it) return null;
   const stockId = it.stock_id ?? it.id;
   const itemId = it.item_id ?? it.medicine_id ?? it.medicineId;
-  const medicineId = itemId;
   const itemCode = it.item_code ?? it.medicine_code ?? it.medicineCode ?? '-';
   const itemName = it.item_name ?? it.medicine_name ?? it.medicineName ?? 'Sediaan Obat';
   const unitId = it.unit_id ?? it.medicine_unit_id ?? null;
@@ -209,10 +211,11 @@ const isCancelError = (err) => {
   );
 };
 
-// Execute search with latest query and warehouseId
-const executeSearch = async (query) => {
+// Execute paginated search against /logistics/warehouse-stocks
+const executeSearch = async (query, { page = 1, append = false } = {}) => {
   if (!props.warehouseId || query.length < 2) {
     loading.value = false;
+    loadingMore.value = false;
     return;
   }
 
@@ -225,31 +228,23 @@ const executeSearch = async (query) => {
   activeRequestId.value += 1;
   const reqId = activeRequestId.value;
 
-  loading.value = true;
+  loadingMore.value = append;
+  loading.value = !append;
   errorMessage.value = '';
 
   try {
     const params = {
+      warehouse_id: Number(props.warehouseId),
       search: query,
       issue_date: props.saleDate || undefined,
-      per_page: 20
+      page,
+      per_page: 15
     };
 
-    let res;
-    try {
-      res = await posSalesService.getAvailableStocks(
-        props.warehouseId,
-        params,
-        { signal: currentAbortController.signal }
-      );
-    } catch (err) {
-      if (isCancelError(err)) return;
-      // Dual-path fallback: try getWarehouseStocks
-      res = await posSalesService.getWarehouseStocks(
-        { warehouse_id: props.warehouseId, ...params },
-        { signal: currentAbortController.signal }
-      );
-    }
+    const res = await posSalesService.getWarehouseStocks(
+      params,
+      { signal: currentAbortController.signal }
+    );
 
     if (reqId !== activeRequestId.value) return;
 
@@ -258,23 +253,41 @@ const executeSearch = async (query) => {
       : (Array.isArray(res) ? res : (res?.data?.data || []));
 
     const mapped = rawList.map(mapStock).filter(Boolean);
-    options.value = mapped;
+    options.value = append ? [...options.value, ...mapped] : mapped;
+
+    const meta = res?.meta || {};
+    currentPage.value = Number(meta.current_page ?? page);
+    lastPage.value = Number(meta.last_page ?? page);
+
     hasSearched.value = true;
-    highlightedIndex.value = mapped.length > 0 ? 0 : -1;
+    if (!append) {
+      highlightedIndex.value = mapped.length > 0 ? 0 : -1;
+    }
     nextTick(() => updateDropdownPosition());
   } catch (err) {
     if (isCancelError(err)) return;
     if (reqId !== activeRequestId.value) return;
 
     errorMessage.value = 'Gagal memuat sediaan. Silakan coba lagi.';
-    options.value = [];
+    if (!append) {
+      options.value = [];
+    }
     hasSearched.value = true;
     nextTick(() => updateDropdownPosition());
   } finally {
     if (reqId === activeRequestId.value) {
       loading.value = false;
+      loadingMore.value = false;
     }
   }
+};
+
+const loadMore = async () => {
+  if (loading.value || loadingMore.value || currentPage.value >= lastPage.value) return;
+  await executeSearch(trimmedQuery.value, {
+    page: currentPage.value + 1,
+    append: true
+  });
 };
 
 const handleInput = (e) => {
@@ -563,46 +576,58 @@ onUnmounted(() => {
         </div>
 
         <!-- Options List -->
-        <ul v-else-if="options.length > 0" class="stock-options-list">
-          <li
-            v-for="(item, index) in options"
-            :key="item.stock_id || index"
-            class="stock-option-item"
-            :class="{
-              'is-highlighted': index === highlightedIndex
-            }"
-            @click="handleSelect(item)"
-            @mouseenter="highlightedIndex = index"
-          >
-            <div class="option-row-main">
-              <div class="option-name font-semibold text-navy">
-                {{ item.item_name }}
+        <template v-else-if="options.length > 0">
+          <ul class="stock-options-list">
+            <li
+              v-for="(item, index) in options"
+              :key="item.stock_id || index"
+              class="stock-option-item"
+              :class="{
+                'is-highlighted': index === highlightedIndex
+              }"
+              @click="handleSelect(item)"
+              @mouseenter="highlightedIndex = index"
+            >
+              <div class="option-row-main">
+                <div class="option-name font-semibold text-navy">
+                  {{ item.item_name }}
+                </div>
+                <div class="option-stock-badge">
+                  <span class="stock-badge font-bold">
+                    {{ item.available_stock }} {{ item.unit_name }}
+                  </span>
+                </div>
               </div>
-              <div class="option-stock-badge">
-                <span class="stock-badge font-bold">
-                  {{ item.available_stock }} {{ item.unit_name }}
+              <div class="option-meta-row">
+                <span class="meta-tag">
+                  Kode: <strong>{{ item.item_code }}</strong>
+                </span>
+                <span class="meta-sep">•</span>
+                <span class="meta-tag">
+                  Batch: <strong>{{ item.batch_number }}</strong>
+                </span>
+                <span class="meta-sep">•</span>
+                <span class="meta-tag">
+                  Exp: <strong>{{ item.expiry_date }}</strong>
+                </span>
+                <span class="meta-sep">•</span>
+                <span class="meta-tag text-teal font-medium">
+                  Harga: <strong>{{ formatRupiah(item.selling_price) }}</strong>
                 </span>
               </div>
-            </div>
-            <div class="option-meta-row">
-              <span class="meta-tag">
-                Kode: <strong>{{ item.item_code }}</strong>
-              </span>
-              <span class="meta-sep">•</span>
-              <span class="meta-tag">
-                Batch: <strong>{{ item.batch_number }}</strong>
-              </span>
-              <span class="meta-sep">•</span>
-              <span class="meta-tag">
-                Exp: <strong>{{ item.expiry_date }}</strong>
-              </span>
-              <span class="meta-sep">•</span>
-              <span class="meta-tag text-teal font-medium">
-                Harga: <strong>{{ formatRupiah(item.selling_price) }}</strong>
-              </span>
-            </div>
-          </li>
-        </ul>
+            </li>
+          </ul>
+          <div v-if="currentPage < lastPage" class="dropdown-load-more">
+            <button
+              type="button"
+              class="btn-load-more"
+              :disabled="loadingMore"
+              @click.stop="loadMore"
+            >
+              {{ loadingMore ? 'Memuat...' : 'Muat lebih banyak' }}
+            </button>
+          </div>
+        </template>
       </div>
     </Teleport>
   </div>
@@ -911,5 +936,33 @@ onUnmounted(() => {
 
 .font-bold {
   font-weight: 700;
+}
+
+.dropdown-load-more {
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid #f1f5f9;
+  text-align: center;
+  background: #ffffff;
+}
+
+.btn-load-more {
+  width: 100%;
+  padding: 0.42rem 0.75rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.btn-load-more:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.btn-load-more:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 </style>

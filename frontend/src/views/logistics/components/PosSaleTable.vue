@@ -16,6 +16,14 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  exporting: {
+    type: Boolean,
+    default: false
+  },
+  error: {
+    type: String,
+    default: ''
+  },
   search: {
     type: String,
     default: ''
@@ -28,6 +36,8 @@ const emit = defineEmits([
   'delete',
   'search',
   'refresh',
+  'retry',
+  'export',
   'page-change',
   'per-page-change',
   'reset-filter'
@@ -61,18 +71,23 @@ const getRowNumber = (index) => {
 };
 
 const formatDate = (item) => {
-  if (item.formattedDate && item.formattedDate !== '-') {
-    return item.formattedDate;
+  const preformatted = item.formatted_date || item.formattedDate;
+  if (preformatted && preformatted !== '-') {
+    return preformatted;
   }
-  const val = item.date || item.transaction_date || item.transactionDate;
+  const val = item.sale_date || item.date || item.transaction_date || item.transactionDate;
   if (!val) return '-';
   if (/^\d{2}-\d{2}-\d{4}$/.test(val)) return val;
+  const isoMatch = String(val).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    return `${isoMatch[3]}-${isoMatch[2]}-${isoMatch[1]}`;
+  }
   try {
     const d = new Date(val);
     if (isNaN(d.getTime())) return val;
-    const day = String(d.getDate()).padStart(2, '0');
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const year = d.getFullYear();
+    const day = String(d.getUTCDate()).padStart(2, '0');
+    const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const year = d.getUTCFullYear();
     return `${day}-${month}-${year}`;
   } catch {
     return val;
@@ -102,6 +117,15 @@ const formatDate = (item) => {
       </div>
 
       <div class="toolbar-right">
+        <button
+          type="button"
+          class="btn-export-csv"
+          :disabled="loading || exporting"
+          @click="emit('export')"
+        >
+          {{ exporting ? 'Mengekspor...' : 'Ekspor CSV' }}
+        </button>
+
         <div class="search-input-wrapper">
           <label for="table-search-input" class="search-label">Search:</label>
           <input
@@ -114,6 +138,14 @@ const formatDate = (item) => {
           />
         </div>
       </div>
+    </div>
+
+    <!-- Error Banner -->
+    <div v-if="error" class="table-error-banner" role="alert">
+      <span>{{ error }}</span>
+      <button type="button" class="btn-retry-table" @click="emit('retry')">
+        Coba Lagi
+      </button>
     </div>
 
     <!-- Table Responsive Wrapper -->
@@ -173,7 +205,7 @@ const formatDate = (item) => {
             <!-- 3. Pembeli -->
             <td class="col-customer">
               <span class="customer-name font-semibold text-navy">
-                {{ item.pembeli || item.customerName || item.customer_name || '-' }}
+                {{ item.buyer_name || item.pembeli || item.customerName || item.customer_name || '-' }}
               </span>
             </td>
 
@@ -492,5 +524,57 @@ const formatDate = (item) => {
 
 .pagination-info {
   font-size: 0.85rem;
+}
+
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.btn-export-csv {
+  padding: 0.38rem 0.85rem;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.btn-export-csv:hover:not(:disabled) {
+  background: #f8fafc;
+}
+
+.btn-export-csv:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.table-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0.75rem 1.25rem 0;
+  padding: 0.7rem 1rem;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  color: #b91c1c;
+  font-size: 0.84rem;
+}
+
+.btn-retry-table {
+  padding: 0.3rem 0.75rem;
+  border-radius: 6px;
+  border: 1px solid #fca5a5;
+  background: #ffffff;
+  color: #b91c1c;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
 }
 </style>
