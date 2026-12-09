@@ -352,4 +352,26 @@ it('menyamakan perhitungan nilai daftar, detail, ringkasan, dan CSV ketika harga
         'warehouse_id' => $fixtures['mainWarehouse']->id,
     ]))->assertOk()->streamedContent();
     expect($csv)->toContain(',5,10000');
+
+    // Harga stok negatif (-100) harus jatuh ke harga master (5000) baik di detail maupun summary/CSV -> 5 * 5000 = 25000
+    Editor::actAs($user->id, static function () use ($fixtures): void {
+        $medicine = $fixtures['validStock']->fakturDetail->medicine;
+        $medicine->harga_jual = 5000;
+        $medicine->save();
+
+        $fixtures['validStock']->harga_jual = -100;
+        $fixtures['validStock']->save();
+    });
+
+    $negDetail = $this->getJson(route('v1.logistics.goods-issues.show', $fixtures['explicitIssue']->id))->assertOk();
+    $negSummary = $this->getJson(route('v1.logistics.goods-issues.summary', [
+        'warehouse_id' => $fixtures['mainWarehouse']->id,
+    ]))->assertOk();
+    $negCsv = $this->get(route('v1.logistics.goods-issues.export', [
+        'warehouse_id' => $fixtures['mainWarehouse']->id,
+    ]))->assertOk()->streamedContent();
+
+    expect((float) $negDetail->json('data.total_value'))->toBe(25000.0)
+        ->and((float) $negSummary->json('data.estimated_value'))->toBe(25000.0)
+        ->and($negCsv)->toContain(',5,25000');
 });

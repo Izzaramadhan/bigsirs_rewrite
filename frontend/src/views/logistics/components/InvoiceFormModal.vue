@@ -318,8 +318,13 @@ const roundMoney = (val) => {
   const num = Number(val || 0);
   if (!Number.isFinite(num) || num === 0) return 0;
   const sign = num < 0 ? -1 : 1;
-  const absFixed = Math.abs(num).toFixed(10).replace(/\.?0+$/, '');
-  return (sign * Math.round(Number(`${absFixed}e+2`))) / 100;
+  const abs = Math.abs(num);
+  if (abs < 0.001) return 0;
+  if (abs >= 1e13) return sign * Math.round(abs);
+  const [intPart, decPart = ''] = abs.toPrecision(14).split('.');
+  const digits = (decPart + '000').slice(0, 3);
+  const cents = Number(intPart) * 100 + Number(digits.slice(0, 2));
+  return (sign * (Number(digits[2]) >= 5 ? cents + 1 : cents)) / 100;
 };
 
 const calculateItemSubtotal = (item) => {

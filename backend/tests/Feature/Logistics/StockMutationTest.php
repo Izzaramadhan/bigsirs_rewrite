@@ -588,4 +588,19 @@ it('mencegah pemindahan stok ganda saat retry dengan kunci idempotensi meski sal
     expect((float) $syncedDetail->json('data.total_value'))->toBe(18000.0)
         ->and((float) $syncedDetail->json('data.items.0.unit_price'))->toBe(9000.0)
         ->and((float) $syncedSummary->json('data.estimated_value'))->toBe(18000.0);
+
+    // Lot nonaktif (status = 0, harga 2500) vs lot aktif (status = 1, harga 9000) di gudang asal -> detail & ringkasan harus sama-sama pilih lot aktif 9000
+    Editor::actAs($this->staff->id, static function () use ($fixtures): void {
+        StockLog::where('id_gudang', $fixtures['sourceWarehouse']->id)
+            ->where('id_lgs_faktur_detail', $fixtures['lotB1']->id_lgs_faktur_detail)
+            ->where('id', $fixtures['lotB1']->id)
+            ->update(['harga_jual' => 2500, 'status' => 0]);
+    });
+
+    $activeDetail = $this->getJson(route('v1.logistics.mutations.show', $firstRes->json('data.id')))->assertOk();
+    $activeSummary = $this->getJson(route('v1.logistics.mutations.summary'))->assertOk();
+
+    expect((float) $activeDetail->json('data.total_value'))->toBe(18000.0)
+        ->and((float) $activeDetail->json('data.items.0.unit_price'))->toBe(9000.0)
+        ->and((float) $activeSummary->json('data.estimated_value'))->toBe(18000.0);
 });

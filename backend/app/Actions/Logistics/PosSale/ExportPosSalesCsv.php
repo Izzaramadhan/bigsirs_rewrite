@@ -31,7 +31,7 @@ final class ExportPosSalesCsv
                 'Pembeli',
                 'Jumlah Item',
                 'Total Kuantitas',
-                'Total Bayar',
+                'Estimasi Total',
                 'Gudang',
             ]);
 

@@ -24,7 +24,7 @@ final class SaveStockMutation
         'items.fakturDetail:id,id_obat,harga_beli,ed,batch',
         'items.fakturDetail.medicine:id,kode,nama,id_satuan_obat,harga_jual',
         'items.fakturDetail.medicine.unit:id,nama',
-        'items.fakturDetail.stockLogs:id,id_lgs_faktur_detail,id_gudang,harga_jual',
+        'items.fakturDetail.stockLogs:id,id_lgs_faktur_detail,id_gudang,harga_jual,status',
     ];
 
     /**
@@ -68,7 +68,6 @@ final class SaveStockMutation
                 $existingKey = DB::table('lgs_mutasi_idempotency')
                     ->where('id_user', $userId)
                     ->where('key_hash', $keyHash)
-                    ->lockForUpdate()
                     ->first();
 
                 if ($existingKey !== null) {
@@ -89,7 +88,7 @@ final class SaveStockMutation
                     'mutation' => $mutation,
                     'replayed' => false,
                 ];
-            });
+            }, 10);
 
             return $result;
         } catch (UniqueConstraintViolationException) {
@@ -129,7 +128,7 @@ final class SaveStockMutation
      */
     public function handle(array $columns, array $items): StockMutation
     {
-        return DB::transaction(fn (): StockMutation => $this->executeStockTransfer($columns, $items));
+        return DB::transaction(fn (): StockMutation => $this->executeStockTransfer($columns, $items), 5);
     }
 
     /**

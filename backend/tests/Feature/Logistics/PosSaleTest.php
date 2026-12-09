@@ -289,7 +289,7 @@ it('mengekspor CSV Penjualan Bebas dengan cakupan filter konsisten dan sanitasi 
 
     $response->assertOk();
     $content = $response->streamedContent();
-    expect($content)->toContain('No,"No Transaksi",Tanggal,Pembeli,"Jumlah Item","Total Kuantitas","Total Bayar",Gudang')
+    expect($content)->toContain('No,"No Transaksi",Tanggal,Pembeli,"Jumlah Item","Total Kuantitas","Estimasi Total",Gudang')
         ->and($content)->toContain("'=Pembeli Formula")
         ->and($content)->not->toContain('Budi Santoso')
         ->and($content)->not->toContain('Barang Rusak Gudang');
@@ -362,4 +362,26 @@ it('menyamakan perhitungan total daftar, detail, ringkasan, dan CSV ketika harga
         'warehouse_id' => $fixtures['mainWarehouse']->id,
     ]))->assertOk()->streamedContent();
     expect($csv)->toContain(',4,10000,');
+
+    // Harga stok negatif (-100) harus jatuh ke harga master (5000) baik di detail maupun summary/CSV -> 4 * 5000 = 20000
+    Editor::actAs($user->id, static function () use ($fixtures): void {
+        $medicine = $fixtures['validStock']->fakturDetail->medicine;
+        $medicine->harga_jual = 5000;
+        $medicine->save();
+
+        $fixtures['validStock']->harga_jual = -100;
+        $fixtures['validStock']->save();
+    });
+
+    $negDetail = $this->getJson(route('v1.logistics.pos-sales.show', $fixtures['mainSale']->id))->assertOk();
+    $negSummary = $this->getJson(route('v1.logistics.pos-sales.summary', [
+        'warehouse_id' => $fixtures['mainWarehouse']->id,
+    ]))->assertOk();
+    $negCsv = $this->get(route('v1.logistics.pos-sales.export', [
+        'warehouse_id' => $fixtures['mainWarehouse']->id,
+    ]))->assertOk()->streamedContent();
+
+    expect((float) $negDetail->json('data.total_amount'))->toBe(20000.0)
+        ->and((float) $negSummary->json('data.total_sales'))->toBe(20000.0)
+        ->and($negCsv)->toContain(',4,20000,');
 });

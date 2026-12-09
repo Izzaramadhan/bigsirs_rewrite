@@ -374,6 +374,14 @@ describe('Logistics Faktur (Invoice) Module', () => {
 
       expect(wrapper.vm.summaryTotals.subtotalGross).toBe(10.08);
       expect(wrapper.vm.summaryTotals.totalAmount).toBe(10.08);
+
+      wrapper.vm.formData.items = [
+        { medicineId: 4, medicineName: 'Obat D', quantity: 1, price: 10.07499999996, discountType: 'percentage', discount: 0 },
+      ];
+      await wrapper.vm.$nextTick();
+
+      expect(wrapper.vm.summaryTotals.subtotalGross).toBe(10.07);
+      expect(wrapper.vm.summaryTotals.totalAmount).toBe(10.07);
     });
   });
 

@@ -74,7 +74,7 @@ final class GetStockMutationSummary
                 $join->on('lsf.id_lgs_faktur_detail', '=', 'lgs_mutasi_detail.id_lgs_faktur_detail');
             })
             ->whereIn('lgs_mutasi_detail.id_mutasi', $filteredIdsQuery)
-            ->selectRaw('COALESCE(SUM(ROUND(lgs_mutasi_detail.qty * COALESCE(NULLIF(lss.harga_jual, 0), NULLIF(lsf.harga_jual, 0), NULLIF(o.harga_jual, 0), fd.harga_beli, 0), 2)), 0) as total_val')
+            ->selectRaw('COALESCE(SUM(ROUND(lgs_mutasi_detail.qty * (CASE WHEN lss.harga_jual > 0 THEN lss.harga_jual WHEN lsf.harga_jual > 0 THEN lsf.harga_jual WHEN o.harga_jual > 0 THEN o.harga_jual WHEN fd.harga_beli > 0 THEN fd.harga_beli ELSE 0 END), 2)), 0) as total_val')
             ->value('total_val');
 
         /** @var object{id_gudang_asal: int|string, total: int|string}|null $topSourceRow */
