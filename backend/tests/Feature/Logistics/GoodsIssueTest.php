@@ -332,17 +332,21 @@ it('menyamakan perhitungan nilai daftar, detail, ringkasan, dan CSV ketika harga
     $list = $this->getJson(route('v1.logistics.goods-issues.index', [
         'warehouse_id' => $fixtures['mainWarehouse']->id,
     ]))->assertOk();
-    expect((float) $list->json('data.0.total_value'))->toBe(10000.0);
+    expect((float) $list->json('data.0.total_value'))->toBe(10000.0)
+        ->and($list->json('data.0.price_is_estimated'))->toBeTrue();
 
     $detail = $this->getJson(route('v1.logistics.goods-issues.show', $fixtures['explicitIssue']->id))->assertOk();
     expect((float) $detail->json('data.total_value'))->toBe(10000.0)
+        ->and($detail->json('data.price_is_estimated'))->toBeTrue()
+        ->and($detail->json('data.items.0.price_is_estimated'))->toBeTrue()
         ->and((float) $detail->json('data.items.0.unit_price'))->toBe(2000.0)
         ->and((float) $detail->json('data.items.0.subtotal'))->toBe(10000.0);
 
     $summary = $this->getJson(route('v1.logistics.goods-issues.summary', [
         'warehouse_id' => $fixtures['mainWarehouse']->id,
     ]))->assertOk();
-    expect((float) $summary->json('data.estimated_value'))->toBe(10000.0);
+    expect((float) $summary->json('data.estimated_value'))->toBe(10000.0)
+        ->and($summary->json('data.price_is_estimated'))->toBeTrue();
 
     $csv = $this->get(route('v1.logistics.goods-issues.export', [
         'warehouse_id' => $fixtures['mainWarehouse']->id,

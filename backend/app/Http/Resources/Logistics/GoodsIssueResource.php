@@ -63,6 +63,8 @@ final class GoodsIssueResource extends JsonResource
             'total_quantity' => round($totalQty, 2),
             'total_value' => round($totalValue, 2),
             'formatted_total_value' => 'Rp'.number_format($totalValue, 0, ',', '.'),
+            'price_is_estimated' => true,
+            'price_source' => 'current_stock_or_master',
             'editor_name' => $editor !== null ? $editor->nama : null,
             'created_at' => $issue->created_at?->toIso8601String(),
             'updated_at' => $issue->updated_at?->toIso8601String(),

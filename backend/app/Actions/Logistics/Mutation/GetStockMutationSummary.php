@@ -40,6 +40,7 @@ final class GetStockMutationSummary
             ->selectRaw('id_lgs_faktur_detail, id_gudang, MIN(id) as min_id')
             ->whereNull('deleted_at')
             ->where('status', 1)
+            ->where('harga_jual', '>', 0)
             ->groupBy('id_lgs_faktur_detail', 'id_gudang');
 
         $sourceWarehousePrices = DB::table('lgs_log_stok as s')
@@ -52,6 +53,7 @@ final class GetStockMutationSummary
             ->selectRaw('id_lgs_faktur_detail, MIN(id) as min_id')
             ->whereNull('deleted_at')
             ->where('status', 1)
+            ->where('harga_jual', '>', 0)
             ->groupBy('id_lgs_faktur_detail');
 
         $firstLotPrices = DB::table('lgs_log_stok as s')

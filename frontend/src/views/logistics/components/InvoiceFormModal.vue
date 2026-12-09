@@ -314,7 +314,13 @@ const handleMedicineInput = () => {
   }, 250);
 };
 
-const roundMoney = (val) => Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
+const roundMoney = (val) => {
+  const num = Number(val || 0);
+  if (!Number.isFinite(num) || num === 0) return 0;
+  const sign = num < 0 ? -1 : 1;
+  const absFixed = Math.abs(num).toFixed(10).replace(/\.?0+$/, '');
+  return (sign * Math.round(Number(`${absFixed}e+2`))) / 100;
+};
 
 const calculateItemSubtotal = (item) => {
   const qty = Number(item.quantity) || 0;

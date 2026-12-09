@@ -806,12 +806,14 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       expect(wrapper.text()).toContain('Petugas');
       expect(wrapper.text()).toContain('Keperluan');
 
-      // Detail table columns & totals (no Edit/Delete item action buttons)
+      // Detail table columns & totals (no Edit/Delete item action buttons, nominal marked as estimate)
       expect(wrapper.text()).toContain('Amoxan Drop');
       expect(wrapper.text()).toContain('Rp 2.252');
-      expect(wrapper.text()).toContain('Total :');
+      expect(wrapper.text()).toContain('Harga Jual (Estimasi)');
+      expect(wrapper.text()).toContain('Estimasi Total :');
       expect(wrapper.text()).toContain('Tutup');
-      expect(wrapper.text()).toContain('Print Bukti Pengeluaran');
+      expect(wrapper.find('.btn-print-nota').attributes('disabled')).toBeDefined();
+      expect(wrapper.text()).toContain('Print Bukti Pengeluaran Nonaktif (Estimasi)');
       expect(wrapper.find('.detail-table .btn-edit').exists()).toBe(false);
       expect(wrapper.find('.detail-table .btn-delete').exists()).toBe(false);
     });

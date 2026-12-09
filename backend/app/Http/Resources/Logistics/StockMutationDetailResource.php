@@ -27,9 +27,9 @@ final class StockMutationDetailResource extends JsonResource
                 if ($mutation !== null) {
                     $stockLog = $sortedLogs->first(
                         static fn (StockLog $log): bool => $log->id_gudang === $mutation->id_gudang_asal && $log->harga_jual > 0
-                    ) ?? $sortedLogs->firstWhere('id_gudang', $mutation->id_gudang_asal);
+                    );
                 }
-                $stockLog ??= $sortedLogs->first(static fn (StockLog $log): bool => $log->harga_jual > 0) ?? $sortedLogs->first();
+                $stockLog ??= $sortedLogs->first(static fn (StockLog $log): bool => $log->harga_jual > 0);
             } elseif ($detail->relationLoaded('stockLog')) {
                 $stockLog = $detail->stockLog;
             }

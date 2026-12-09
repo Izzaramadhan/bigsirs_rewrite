@@ -348,7 +348,7 @@ describe('Logistics Faktur (Invoice) Module', () => {
       expect(wrapper.text()).toContain('Gudang penerima wajib dipilih.');
     });
 
-    it('matches server per-row rounding on preview total for fractional prices like 100.005 x 2', async () => {
+    it('matches server per-row rounding on preview total for fractional prices like 100.005 x 2 and 10.075', async () => {
       const wrapper = mount(InvoiceFormModal, {
         props: {
           isOpen: true,
@@ -366,6 +366,14 @@ describe('Logistics Faktur (Invoice) Module', () => {
 
       expect(wrapper.vm.summaryTotals.subtotalGross).toBe(200.02);
       expect(wrapper.vm.summaryTotals.totalAmount).toBe(200.02);
+
+      wrapper.vm.formData.items = [
+        { medicineId: 3, medicineName: 'Obat C', quantity: 1, price: 10.075, discountType: 'percentage', discount: 0 },
+      ];
+      await wrapper.vm.$nextTick();
+
+      expect(wrapper.vm.summaryTotals.subtotalGross).toBe(10.08);
+      expect(wrapper.vm.summaryTotals.totalAmount).toBe(10.08);
     });
   });
 

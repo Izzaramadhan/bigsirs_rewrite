@@ -13,6 +13,7 @@ use App\Models\MasterData\Supplier;
 use App\Models\MasterData\Warehouse;
 use App\Models\User;
 use App\Support\Editor;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\Auth;
 
@@ -512,6 +513,9 @@ it('mencegah pemindahan stok ganda saat retry dengan kunci idempotensi meski sal
         ->postJson(route('v1.logistics.mutations.store'), $payloadIdempotent)
         ->assertCreated();
 
+    // Hapus seluruh cache sebelum retry -> DB-backed idempotency harus tetap mencegah mutasi ganda
+    Cache::flush();
+
     $secondRes = $this->withHeaders(['Idempotency-Key' => 'mut-retry-001'])
         ->postJson(route('v1.logistics.mutations.store'), $payloadIdempotent)
         ->assertOk()
@@ -520,6 +524,11 @@ it('mencegah pemindahan stok ganda saat retry dengan kunci idempotensi meski sal
     expect($secondRes->json('data.id'))->toBe($firstRes->json('data.id'))
         ->and(StockMutation::query()->count())->toBe(1)
         ->and($fixtures['lotB1']->fresh()->qty)->toBe(6);
+
+    $this->assertDatabaseHas('lgs_mutasi_idempotency', [
+        'id_user' => $this->staff->id,
+        'id_mutasi' => $firstRes->json('data.id'),
+    ]);
 
     $targetStock = StockLog::query()
         ->where('id_gudang', $fixtures['targetWarehouse']->id)
@@ -550,4 +559,33 @@ it('mencegah pemindahan stok ganda saat retry dengan kunci idempotensi meski sal
     expect((float) $detailRes->json('data.total_value'))->toBe(5000.0)
         ->and((float) $detailRes->json('data.items.0.subtotal'))->toBe(5000.0)
         ->and((float) $summaryRes->json('data.estimated_value'))->toBe(5000.0);
+
+    // Dua baris lgs_log_stok pada gudang asal untuk detail faktur sama: baris ID lebih kecil harga 0, baris kedua harga 9000, master 2000 -> summary & detail harus sama-sama 9000
+    Editor::actAs($this->staff->id, static function () use ($fixtures): void {
+        $fixtures['medicineB']->harga_jual = 2000;
+        $fixtures['medicineB']->save();
+
+        $oldZeroLog = StockLog::create([
+            'id_lgs_faktur_detail' => $fixtures['lotB1']->id_lgs_faktur_detail,
+            'id_gudang' => $fixtures['sourceWarehouse']->id,
+            'qty' => 0,
+            'tanggal_transaksi' => '2026-12-08 08:00:00',
+            'harga_jual' => 0,
+            'status' => 1,
+        ]);
+
+        // Tukar id/harga agar baris ber-ID lebih kecil bernilai 0 dan baris berikutnya bernilai 9000
+        $fixtures['lotB1']->harga_jual = 0;
+        $fixtures['lotB1']->save();
+
+        $oldZeroLog->harga_jual = 9000;
+        $oldZeroLog->save();
+    });
+
+    $syncedDetail = $this->getJson(route('v1.logistics.mutations.show', $firstRes->json('data.id')))->assertOk();
+    $syncedSummary = $this->getJson(route('v1.logistics.mutations.summary'))->assertOk();
+
+    expect((float) $syncedDetail->json('data.total_value'))->toBe(18000.0)
+        ->and((float) $syncedDetail->json('data.items.0.unit_price'))->toBe(9000.0)
+        ->and((float) $syncedSummary->json('data.estimated_value'))->toBe(18000.0);
 });

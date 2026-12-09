@@ -64,6 +64,8 @@ final class PosSaleResource extends JsonResource
             'total_quantity' => round($totalQty, 2),
             'total_amount' => round($totalAmount, 2),
             'formatted_total_amount' => 'Rp '.number_format($totalAmount, 0, ',', '.'),
+            'price_is_estimated' => true,
+            'price_source' => 'current_stock_or_master',
             'editor_name' => $editor !== null ? $editor->nama : null,
             'created_at' => $sale->created_at?->toIso8601String(),
             'updated_at' => $sale->updated_at?->toIso8601String(),

@@ -575,7 +575,9 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(wrapper.text()).toContain('INFO');
       expect(wrapper.text()).toContain('Person Test');
       expect(wrapper.text()).toContain('Amoxan Drop');
-      expect(wrapper.text()).toContain('Print Nota');
+      expect(wrapper.text()).toContain('Estimasi Total :');
+      expect(wrapper.text()).toContain('Print Nota Nonaktif (Estimasi)');
+      expect(wrapper.find('.btn-print-nota').attributes('disabled')).toBeDefined();
       expect(wrapper.find('.form-card').exists()).toBe(false);
       expect(wrapper.find('.detail-table .btn-edit').exists()).toBe(false);
       expect(wrapper.find('.detail-table .btn-delete').exists()).toBe(false);

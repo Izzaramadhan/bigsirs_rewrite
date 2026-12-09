@@ -45,6 +45,8 @@ final class GetPosSaleSummary
             'total_sales' => round($totalSales, 2),
             'formatted_total_sales' => 'Rp'.number_format($totalSales, 0, ',', '.'),
             'average_transaction_value' => $averageValue,
+            'price_is_estimated' => true,
+            'price_source' => 'current_stock_or_master',
         ];
     }
 }

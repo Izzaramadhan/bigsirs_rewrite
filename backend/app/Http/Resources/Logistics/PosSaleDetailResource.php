@@ -44,6 +44,8 @@ final class PosSaleDetailResource extends JsonResource
             'formatted_price' => 'Rp '.number_format($unitPrice, 0, ',', '.'),
             'subtotal' => $subtotal,
             'formatted_subtotal' => 'Rp '.number_format($subtotal, 0, ',', '.'),
+            'price_is_estimated' => true,
+            'price_source' => 'current_stock_or_master',
         ];
     }
 }

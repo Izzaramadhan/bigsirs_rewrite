@@ -103,7 +103,7 @@ const handleExport = async () => {
     </div>
 
     <div class="read-only-notice" role="status">
-      <strong>Mode Baca Saja:</strong> Daftar, detail, ringkasan, dan ekspor CSV aktif. Tambah, edit, pembayaran, dan pembatalan belum tersedia sebelum skema kolom bayar dan snapshot harga historis ditetapkan.
+      <strong>Mode Baca Saja:</strong> Daftar, detail, ringkasan, dan ekspor CSV aktif. Nominal masih bersifat estimasi mengikuti harga stok/master terkini; tambah, edit, pembayaran, dan cetak nota resmi belum tersedia sebelum snapshot harga historis ditetapkan.
     </div>
 
     <!-- Page Content Flow -->

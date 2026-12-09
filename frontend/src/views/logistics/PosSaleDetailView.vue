@@ -334,7 +334,9 @@ const totalDetailPages = computed(() => {
   return Math.ceil(filteredDetailItems.value.length / recordsPerPage.value) || 1;
 });
 
-// Total calculation
+// Total & price source estimation indicator
+const isPriceEstimated = computed(() => sale.value?.price_is_estimated !== false);
+
 const calculatedTotal = computed(() => {
   if (!sale.value?.items || sale.value.items.length === 0) return 0;
   return sale.value.items.reduce((sum, item) => sum + (Number(item.subtotal) || 0), 0);
@@ -345,6 +347,14 @@ const goBack = () => {
 };
 
 const handlePrintNota = () => {
+  if (isPriceEstimated.value) {
+    showToast({
+      type: 'error',
+      title: 'Cetak Nota Dinonaktifkan',
+      message: 'Nota resmi tidak dapat dicetak karena nominal masih bersifat estimasi dari harga stok/master terkini.'
+    });
+    return;
+  }
   showToast({
     type: 'info',
     title: 'Cetak Nota',
@@ -413,7 +423,7 @@ const handlePrintNota = () => {
 
     <div v-else-if="sale" class="page-content">
       <div class="read-only-notice no-print" role="status">
-        <strong>Mode Baca Saja:</strong> Informasi nota, daftar sediaan, dan cetak nota aktif. Penambahan, perubahan jumlah, maupun penghapusan item belum tersedia sebelum skema kolom pembayaran dan snapshot harga historis ditetapkan.
+        <strong>Mode Baca Saja (Nominal Estimasi):</strong> Harga jual, subtotal, dan total pada transaksi ini dihitung dari harga stok/master terkini karena SIMRS belum menyimpan snapshot harga historis. Tambah, ubah, hapus item, serta cetak nota resmi dinonaktifkan agar nota dengan nominal berubah-ubah tidak tercetak.
       </div>
 
       <!-- 1. Card INFO (Header Data) -->
@@ -665,9 +675,9 @@ const handlePrintNota = () => {
               <tr>
                 <th class="col-no text-center">No.</th>
                 <th class="col-med">Nama Sediaan</th>
-                <th class="col-price text-right">Harga Jual</th>
+                <th class="col-price text-right">{{ isPriceEstimated ? 'Harga Jual (Estimasi)' : 'Harga Jual' }}</th>
                 <th class="col-qty text-center">Jumlah</th>
-                <th class="col-subtotal text-right">Sub Total</th>
+                <th class="col-subtotal text-right">{{ isPriceEstimated ? 'Sub Total (Estimasi)' : 'Sub Total' }}</th>
                 <th class="col-wh">Gudang</th>
                 <th v-if="!isReadOnly" class="col-actions text-center no-print">Aksi</th>
               </tr>
@@ -752,7 +762,12 @@ const handlePrintNota = () => {
 
         <!-- Total Summary Bar -->
         <div class="total-summary-bar">
-          <span class="total-label font-bold text-navy">Total :</span>
+          <div class="total-label-group">
+            <span class="total-label font-bold text-navy">{{ isPriceEstimated ? 'Estimasi Total :' : 'Total :' }}</span>
+            <span v-if="isPriceEstimated" class="estimated-price-note">
+              Mengikuti harga stok/master terkini (harga historis transaksi tidak tersimpan di SIMRS)
+            </span>
+          </div>
           <span class="total-amount font-bold text-navy">
             {{ formatRupiah(calculatedTotal) }}
           </span>
@@ -805,13 +820,19 @@ const handlePrintNota = () => {
             Tutup
           </button>
 
-          <button type="button" class="btn-print-nota" @click="handlePrintNota">
+          <button
+            type="button"
+            class="btn-print-nota"
+            :disabled="isPriceEstimated"
+            :title="isPriceEstimated ? 'Cetak nota resmi dinonaktifkan karena nominal masih bersifat estimasi (harga historis belum tersimpan di SIMRS).' : 'Print Nota'"
+            @click="handlePrintNota"
+          >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polyline points="6 9 6 2 18 2 18 9"></polyline>
               <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
               <rect x="6" y="14" width="12" height="8"></rect>
             </svg>
-            Print Nota
+            {{ isPriceEstimated ? 'Print Nota Nonaktif (Estimasi)' : 'Print Nota' }}
           </button>
         </div>
       </div>
@@ -1437,6 +1458,18 @@ const handlePrintNota = () => {
   font-size: 1.15rem;
 }
 
+.total-label-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.estimated-price-note {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: #b45309;
+}
+
 .total-label {
   color: #0f172a;
 }
@@ -1528,8 +1561,15 @@ const handlePrintNota = () => {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
 }
 
-.btn-print-nota:hover {
+.btn-print-nota:hover:not(:disabled) {
   background-color: #0891b2;
+}
+
+.btn-print-nota:disabled {
+  background-color: #cbd5e1;
+  color: #475569;
+  cursor: not-allowed;
+  box-shadow: none;
 }
 
 .btn-print-nota svg {
