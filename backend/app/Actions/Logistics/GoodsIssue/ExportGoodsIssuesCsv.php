@@ -45,10 +45,9 @@ final class ExportGoodsIssuesCsv
                 foreach ($issue->items as $detail) {
                     /** @var GoodsIssueDetail $detail */
                     $qty = (float) ($detail->jumlah ?? 0);
-                    $stock = $detail->stockLog;
-                    $unitPrice = $stock !== null ? (float) $stock->harga_jual : 0.0;
+                    $unitPrice = $detail->resolveUnitPrice();
                     $totalQty += $qty;
-                    $totalValue += $qty * $unitPrice;
+                    $totalValue += round($qty * $unitPrice, 2);
                 }
 
                 fputcsv($handle, [

@@ -314,15 +314,17 @@ const handleMedicineInput = () => {
   }, 250);
 };
 
+const roundMoney = (val) => Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
+
 const calculateItemSubtotal = (item) => {
   const qty = Number(item.quantity) || 0;
   const price = Number(item.price) || 0;
-  const gross = qty * price;
+  const gross = roundMoney(qty * price);
   const disc = Number(item.discount) || 0;
   const discAmt = item.discountType === 'nominal'
-    ? Math.min(gross, Math.max(0, disc))
-    : Math.min(gross, gross * (Math.min(100, Math.max(0, disc)) / 100));
-  return Math.max(0, Math.round((gross - discAmt) * 100) / 100);
+    ? roundMoney(Math.min(gross, Math.max(0, disc)))
+    : roundMoney(Math.min(gross, gross * (Math.min(100, Math.max(0, disc)) / 100)));
+  return Math.max(0, roundMoney(gross - discAmt));
 };
 
 const recalculateItem = (item) => {
@@ -375,19 +377,21 @@ const summaryTotals = computed(() => {
   for (const item of formData.items) {
     const qty = Number(item.quantity) || 0;
     const price = Number(item.price) || 0;
-    const gross = qty * price;
+    const gross = roundMoney(qty * price);
     const disc = Number(item.discount) || 0;
     const discAmt = item.discountType === 'nominal'
-      ? Math.min(gross, Math.max(0, disc))
-      : Math.min(gross, gross * (Math.min(100, Math.max(0, disc)) / 100));
+      ? roundMoney(Math.min(gross, Math.max(0, disc)))
+      : roundMoney(Math.min(gross, gross * (Math.min(100, Math.max(0, disc)) / 100)));
 
     subtotalGross += gross;
-    totalDiscount += discAmt;
+    totalDiscount += Math.min(gross, Math.max(0, discAmt));
   }
 
-  const dpp = Math.max(0, subtotalGross - totalDiscount);
-  const ppnAmount = formData.taxType === 'ppn_11' ? Math.round(dpp * 0.11 * 100) / 100 : 0;
-  const totalAmount = Math.round((dpp + ppnAmount) * 100) / 100;
+  subtotalGross = roundMoney(subtotalGross);
+  totalDiscount = roundMoney(totalDiscount);
+  const dpp = Math.max(0, roundMoney(subtotalGross - totalDiscount));
+  const ppnAmount = formData.taxType === 'ppn_11' ? roundMoney(dpp * 0.11) : 0;
+  const totalAmount = roundMoney(dpp + ppnAmount);
   const remainingBill = formData.status === 'Lunas' ? 0 : totalAmount;
 
   return {

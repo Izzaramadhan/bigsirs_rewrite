@@ -28,8 +28,14 @@ class MutationService {
   /**
    * Create a new stock mutation
    */
-  async createMutation(payload) {
-    const response = await axios.post('/logistics/mutations', payload);
+  async createMutation(payload, idempotencyKey = null) {
+    const response = idempotencyKey
+      ? await axios.post('/logistics/mutations', payload, {
+        headers: {
+          'Idempotency-Key': idempotencyKey,
+        },
+      })
+      : await axios.post('/logistics/mutations', payload);
     return response.data?.data ?? response.data;
   }
 

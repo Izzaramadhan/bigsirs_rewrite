@@ -34,7 +34,7 @@ final class PosSaleResource extends JsonResource
                 /** @var GoodsIssueDetail $detail */
                 $qty = (float) ($detail->jumlah ?? 0);
                 $stockLog = $detail->relationLoaded('stockLog') ? $detail->stockLog : null;
-                $unitPrice = $stockLog !== null ? (float) $stockLog->harga_jual : 0.0;
+                $unitPrice = $detail->resolveUnitPrice();
                 $totalQty += $qty;
                 $totalAmount += round($qty * $unitPrice, 2);
 

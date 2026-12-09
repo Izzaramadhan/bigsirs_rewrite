@@ -20,10 +20,7 @@ final class GoodsIssueDetailResource extends JsonResource
         $medicine = $fakturDetail !== null && $fakturDetail->relationLoaded('medicine') ? $fakturDetail->medicine : null;
         $unit = $medicine !== null && $medicine->relationLoaded('unit') ? $medicine->unit : null;
 
-        $unitPrice = $stockLog !== null ? (float) $stockLog->harga_jual : 0.0;
-        if ($unitPrice <= 0 && $medicine !== null) {
-            $unitPrice = (float) ($medicine->harga_jual ?? 0);
-        }
+        $unitPrice = $detail->resolveUnitPrice();
 
         $quantity = (float) ($detail->jumlah ?? 0);
         $subtotal = round($quantity * $unitPrice, 2);

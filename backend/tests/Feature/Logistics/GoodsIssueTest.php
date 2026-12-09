@@ -313,3 +313,39 @@ it('menahan jalur tulis tambah/ubah/finalisasi/batal Pengeluaran Barang (405) ta
 
     expect($fixtures['validStock']->fresh()->qty)->toBe(40);
 });
+
+it('menyamakan perhitungan nilai daftar, detail, ringkasan, dan CSV ketika harga stok 0 memakai fallback harga master obat', function () {
+    $user = User::factory()->create();
+    $fixtures = seedGoodsIssueFixtures($user);
+    Auth::signIn($user, menus: [GoodsIssue::MENU_LINK]);
+
+    Editor::actAs($user->id, static function () use ($fixtures): void {
+        $medicine = $fixtures['validStock']->fakturDetail->medicine;
+        $medicine->harga_jual = 2000;
+        $medicine->save();
+
+        $fixtures['validStock']->harga_jual = 0;
+        $fixtures['validStock']->save();
+    });
+
+    // explicitIssue has 5 units of validStock -> 5 * 2000 = 10000 across ALL endpoints
+    $list = $this->getJson(route('v1.logistics.goods-issues.index', [
+        'warehouse_id' => $fixtures['mainWarehouse']->id,
+    ]))->assertOk();
+    expect((float) $list->json('data.0.total_value'))->toBe(10000.0);
+
+    $detail = $this->getJson(route('v1.logistics.goods-issues.show', $fixtures['explicitIssue']->id))->assertOk();
+    expect((float) $detail->json('data.total_value'))->toBe(10000.0)
+        ->and((float) $detail->json('data.items.0.unit_price'))->toBe(2000.0)
+        ->and((float) $detail->json('data.items.0.subtotal'))->toBe(10000.0);
+
+    $summary = $this->getJson(route('v1.logistics.goods-issues.summary', [
+        'warehouse_id' => $fixtures['mainWarehouse']->id,
+    ]))->assertOk();
+    expect((float) $summary->json('data.estimated_value'))->toBe(10000.0);
+
+    $csv = $this->get(route('v1.logistics.goods-issues.export', [
+        'warehouse_id' => $fixtures['mainWarehouse']->id,
+    ]))->assertOk()->streamedContent();
+    expect($csv)->toContain(',5,10000');
+});

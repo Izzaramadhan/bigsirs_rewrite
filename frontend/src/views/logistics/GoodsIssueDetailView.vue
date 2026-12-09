@@ -20,6 +20,7 @@ const {
   formatRupiah
 } = useGoodsIssues();
 
+const isReadOnly = true;
 const issue = ref(null);
 const loading = ref(true);
 const loadError = ref(null);
@@ -388,6 +389,7 @@ const handlePrintBukti = () => {
           <span class="module-badge">
             <span class="bullet-dot">•</span> SIMRS-LOG
           </span>
+          <span class="read-only-pill">Mode Baca Saja</span>
         </div>
         <p class="page-subtitle">
           Informasi header dan pengelolaan daftar sediaan pengeluaran barang.
@@ -419,6 +421,10 @@ const handlePrintBukti = () => {
     </div>
 
     <div v-else-if="issue" class="page-content">
+      <div class="read-only-notice no-print" role="status">
+        <strong>Mode Baca Saja:</strong> Informasi transaksi, daftar sediaan, dan cetak bukti aktif. Penambahan, perubahan jumlah, maupun penghapusan item belum tersedia sebelum ketetapan aturan status dan stok.
+      </div>
+
       <!-- 1. Card INFO (Header Data) -->
       <div class="card info-card">
         <div class="card-header">
@@ -461,8 +467,8 @@ const handlePrintBukti = () => {
         </div>
       </div>
 
-      <!-- 2. Card FORM DETAIL (Tambah Item) -->
-      <div class="card form-card no-print">
+      <!-- 2. Card FORM DETAIL disembunyikan selama mode baca saja -->
+      <div v-if="!isReadOnly" class="card form-card no-print">
         <div class="card-header form-card-header">
           <div class="card-header-left">
             <span class="header-icon">
@@ -680,12 +686,12 @@ const handlePrintBukti = () => {
                 <th class="col-qty text-center">Jumlah</th>
                 <th class="col-subtotal text-right">Sub Total</th>
                 <th class="col-wh">Gudang</th>
-                <th class="col-actions text-center no-print">Aksi</th>
+                <th v-if="!isReadOnly" class="col-actions text-center no-print">Aksi</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="paginatedDetailItems.length === 0">
-                <td colspan="7" class="empty-detail-cell text-muted text-center">
+                <td :colspan="isReadOnly ? 6 : 7" class="empty-detail-cell text-muted text-center">
                   Belum ada detail sediaan yang ditambahkan pada dokumen pengeluaran ini.
                 </td>
               </tr>
@@ -730,7 +736,7 @@ const handlePrintBukti = () => {
                 </td>
 
                 <!-- 7. Aksi (Edit, Hapus) -->
-                <td class="col-actions text-center no-print">
+                <td v-if="!isReadOnly" class="col-actions text-center no-print">
                   <div class="action-buttons-group">
                     <button
                       type="button"
@@ -1741,6 +1747,27 @@ const handlePrintBukti = () => {
 
 .text-danger {
   color: #ef4444;
+}
+
+.read-only-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.65rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #92400e;
+  background-color: #fef3c7;
+  border: 1px solid #fde68a;
+  border-radius: 9999px;
+}
+
+.read-only-notice {
+  padding: 0.75rem 1rem;
+  background-color: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  color: #92400e;
+  font-size: 0.84rem;
 }
 
 /* Skeletons */

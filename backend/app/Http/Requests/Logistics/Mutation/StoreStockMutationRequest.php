@@ -47,6 +47,16 @@ final class StoreStockMutationRequest extends FormRequest
             $merge['items'] = $items;
         }
 
+        if (! $this->exists('idempotency_key')) {
+            $headerKey = $this->header('Idempotency-Key') ?? $this->header('X-Idempotency-Key');
+            if (is_string($headerKey) && trim($headerKey) !== '') {
+                $merge['idempotency_key'] = trim($headerKey);
+            }
+        } elseif (is_string($this->input('idempotency_key'))) {
+            $trimmedKey = trim($this->input('idempotency_key'));
+            $merge['idempotency_key'] = $trimmedKey === '' ? null : $trimmedKey;
+        }
+
         if ($merge !== []) {
             $this->merge($merge);
         }
@@ -56,6 +66,7 @@ final class StoreStockMutationRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'idempotency_key' => ['bail', 'nullable', 'string', 'max:128'],
             'mutation_date' => ['bail', 'required', 'date_format:Y-m-d'],
             'source_warehouse_id' => ['bail', 'required', 'integer', SimrsRule::exists(Warehouse::class)->where('status', ActiveFlag::Active->value)],
             'target_warehouse_id' => ['bail', 'required', 'integer', 'different:source_warehouse_id', SimrsRule::exists(Warehouse::class)->where('status', ActiveFlag::Active->value)],
@@ -134,6 +145,21 @@ final class StoreStockMutationRequest extends FormRequest
         }
 
         return $items;
+    }
+
+    public function idempotencyKey(): ?string
+    {
+        $raw = $this->validated()['idempotency_key'] ?? null;
+
+        return is_string($raw) && $raw !== '' ? $raw : null;
+    }
+
+    public function idempotencyFingerprint(): string
+    {
+        return hash('sha256', (string) json_encode([
+            'columns' => $this->toColumns(),
+            'items' => $this->itemInputs(),
+        ]));
     }
 
     private function utf8Bmp(): Closure

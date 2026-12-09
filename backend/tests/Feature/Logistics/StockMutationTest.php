@@ -490,3 +490,64 @@ it('memfilter daftar, detail, summary konsisten, ekspor CSV bebas formula inject
 
     expect($scaledQueryCount)->toBe($baselineQueryCount);
 });
+
+it('mencegah pemindahan stok ganda saat retry dengan kunci idempotensi meski saldo cukup dan menyinkronkan harga ringkasan dengan detail', function (): void {
+    $fixtures = seedMutationFixtures($this->staff->id);
+    Auth::signIn($this->staff, menus: [StockMutation::MENU_LINK]);
+
+    // Ubah harga lotA1 (total saldo 10 -> lotA1 = 4) -> uji lotB1 (saldo awal 8, kirim 2 unit dua kali -> sisa cukup untuk kedua kali!)
+    $payloadIdempotent = [
+        'mutation_date' => '2026-12-09',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['targetWarehouse']->id,
+        'notes' => 'Retry idempoten',
+        'items' => [[
+            'warehouse_stock_id' => $fixtures['lotB1']->id,
+            'medicine_id' => $fixtures['medicineB']->id,
+            'quantity' => 2,
+        ]],
+    ];
+
+    $firstRes = $this->withHeaders(['Idempotency-Key' => 'mut-retry-001'])
+        ->postJson(route('v1.logistics.mutations.store'), $payloadIdempotent)
+        ->assertCreated();
+
+    $secondRes = $this->withHeaders(['Idempotency-Key' => 'mut-retry-001'])
+        ->postJson(route('v1.logistics.mutations.store'), $payloadIdempotent)
+        ->assertOk()
+        ->assertHeader('Idempotent-Replayed', 'true');
+
+    expect($secondRes->json('data.id'))->toBe($firstRes->json('data.id'))
+        ->and(StockMutation::query()->count())->toBe(1)
+        ->and($fixtures['lotB1']->fresh()->qty)->toBe(6);
+
+    $targetStock = StockLog::query()
+        ->where('id_gudang', $fixtures['targetWarehouse']->id)
+        ->where('id_lgs_faktur_detail', $fixtures['lotB1']->id_lgs_faktur_detail)
+        ->firstOrFail();
+    expect($targetStock->qty)->toBe(2);
+
+    // Kunci idempotensi sama tapi payload berbeda ditolak 422
+    $this->withHeaders(['Idempotency-Key' => 'mut-retry-001'])
+        ->postJson(route('v1.logistics.mutations.store'), [
+            ...$payloadIdempotent,
+            'items' => [[
+                'warehouse_stock_id' => $fixtures['lotB1']->id,
+                'medicine_id' => $fixtures['medicineB']->id,
+                'quantity' => 3,
+            ]],
+        ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['idempotency_key']);
+
+    // Naikkan harga_jual di gudang tujuan untuk lot faktur yang sama -> ringkasan & detail harus tetap konsisten memakai harga asal (2500 -> 5000, bukan 9900 -> 19800)
+    $targetStock->harga_jual = 9900;
+    $targetStock->save();
+
+    $detailRes = $this->getJson(route('v1.logistics.mutations.show', $firstRes->json('data.id')))->assertOk();
+    $summaryRes = $this->getJson(route('v1.logistics.mutations.summary'))->assertOk();
+
+    expect((float) $detailRes->json('data.total_value'))->toBe(5000.0)
+        ->and((float) $detailRes->json('data.items.0.subtotal'))->toBe(5000.0)
+        ->and((float) $summaryRes->json('data.estimated_value'))->toBe(5000.0);
+});

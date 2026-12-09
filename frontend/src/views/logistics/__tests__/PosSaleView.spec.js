@@ -340,7 +340,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(wrapper.emitted('retry')).toBeTruthy();
     });
 
-    it('emits view, edit, and delete events when action buttons are clicked', async () => {
+    it('renders Detail action button only (read-only) and emits view event', async () => {
       const items = [
         {
           id: 1,
@@ -357,14 +357,11 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
         }
       });
 
-      await wrapper.find('.btn-edit').trigger('click');
-      expect(wrapper.emitted('edit')).toBeTruthy();
+      expect(wrapper.find('.btn-edit').exists()).toBe(false);
+      expect(wrapper.find('.btn-delete').exists()).toBe(false);
 
       await wrapper.find('.btn-detail').trigger('click');
       expect(wrapper.emitted('view')).toBeTruthy();
-
-      await wrapper.find('.btn-delete').trigger('click');
-      expect(wrapper.emitted('delete')).toBeTruthy();
     });
   });
 
@@ -403,19 +400,17 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
   });
 
   describe('PosSaleView Full Integration', () => {
-    it('mounts full view with standard BigSIRS header and opens modal on click', async () => {
+    it('mounts view in read-only mode with Mode Baca Saja notice and without unsupported write buttons', async () => {
       const wrapper = mount(PosSaleView);
       await new Promise((r) => setTimeout(r, 20));
 
       expect(wrapper.text()).toContain('Logistik');
       expect(wrapper.text()).toContain('Penjualan Bebas');
       expect(wrapper.text()).toContain('SIMRS-LOG');
-      expect(wrapper.text()).toContain('Kelola data penjualan sediaan secara langsung kepada pembeli.');
-      expect(wrapper.text()).toContain('Tambah Penjualan Bebas');
-
-      const addBtn = wrapper.findAll('button').find((b) => b.text().includes('Tambah Penjualan Bebas'));
-      await addBtn.trigger('click');
-      expect(wrapper.findComponent(PosSaleFormModal).props('isOpen')).toBe(true);
+      expect(wrapper.text()).toContain('Mode Baca Saja');
+      expect(wrapper.text()).not.toContain('Tambah Penjualan Bebas');
+      expect(wrapper.find('.btn-edit').exists()).toBe(false);
+      expect(wrapper.find('.btn-delete').exists()).toBe(false);
     });
   });
 
@@ -565,7 +560,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
   });
 
   describe('PosSaleDetailView Component', () => {
-    it('renders 3 cards: INFO, FORM DETAIL, and DETAIL LIST DATA with warehouses from API', async () => {
+    it('renders read-only INFO and DETAIL LIST DATA cards without write FORM DETAIL card', async () => {
       const wrapper = mount(PosSaleDetailView, {
         global: {
           stubs: {
@@ -576,10 +571,14 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       });
 
       await new Promise((r) => setTimeout(r, 20));
+      expect(wrapper.text()).toContain('Mode Baca Saja');
       expect(wrapper.text()).toContain('INFO');
       expect(wrapper.text()).toContain('Person Test');
       expect(wrapper.text()).toContain('Amoxan Drop');
       expect(wrapper.text()).toContain('Print Nota');
+      expect(wrapper.find('.form-card').exists()).toBe(false);
+      expect(wrapper.find('.detail-table .btn-edit').exists()).toBe(false);
+      expect(wrapper.find('.detail-table .btn-delete').exists()).toBe(false);
     });
 
     it('shows error banner and retries loading sale detail when Coba Lagi is clicked', async () => {

@@ -36,20 +36,43 @@ final class GetStockMutationSummary
 
         $totalCount = (int) (clone $filteredQuery)->count();
 
-        $stockPriceSub = DB::table('lgs_log_stok')
-            ->selectRaw('id_lgs_faktur_detail, MAX(harga_jual) as harga_jual')
+        $minPerWarehouseLot = DB::table('lgs_log_stok')
+            ->selectRaw('id_lgs_faktur_detail, id_gudang, MIN(id) as min_id')
+            ->whereNull('deleted_at')
+            ->where('status', 1)
+            ->groupBy('id_lgs_faktur_detail', 'id_gudang');
+
+        $sourceWarehousePrices = DB::table('lgs_log_stok as s')
+            ->joinSub($minPerWarehouseLot, 'mw', static function ($join): void {
+                $join->on('s.id', '=', 'mw.min_id');
+            })
+            ->select(['s.id_lgs_faktur_detail', 's.id_gudang', 's.harga_jual']);
+
+        $minPerLot = DB::table('lgs_log_stok')
+            ->selectRaw('id_lgs_faktur_detail, MIN(id) as min_id')
             ->whereNull('deleted_at')
             ->where('status', 1)
             ->groupBy('id_lgs_faktur_detail');
 
+        $firstLotPrices = DB::table('lgs_log_stok as s')
+            ->joinSub($minPerLot, 'ml', static function ($join): void {
+                $join->on('s.id', '=', 'ml.min_id');
+            })
+            ->select(['s.id_lgs_faktur_detail', 's.harga_jual']);
+
         $estimatedValue = (float) StockMutationDetail::query()
+            ->join('lgs_mutasi as m', 'm.id', '=', 'lgs_mutasi_detail.id_mutasi')
             ->join('lgs_faktur_detail as fd', 'fd.id', '=', 'lgs_mutasi_detail.id_lgs_faktur_detail')
             ->leftJoin('ref_obat as o', 'o.id', '=', 'fd.id_obat')
-            ->leftJoinSub($stockPriceSub, 'ls', static function ($join): void {
-                $join->on('ls.id_lgs_faktur_detail', '=', 'lgs_mutasi_detail.id_lgs_faktur_detail');
+            ->leftJoinSub($sourceWarehousePrices, 'lss', static function ($join): void {
+                $join->on('lss.id_lgs_faktur_detail', '=', 'lgs_mutasi_detail.id_lgs_faktur_detail')
+                    ->on('lss.id_gudang', '=', 'm.id_gudang_asal');
+            })
+            ->leftJoinSub($firstLotPrices, 'lsf', static function ($join): void {
+                $join->on('lsf.id_lgs_faktur_detail', '=', 'lgs_mutasi_detail.id_lgs_faktur_detail');
             })
             ->whereIn('lgs_mutasi_detail.id_mutasi', $filteredIdsQuery)
-            ->selectRaw('COALESCE(SUM(lgs_mutasi_detail.qty * COALESCE(NULLIF(ls.harga_jual, 0), NULLIF(o.harga_jual, 0), fd.harga_beli, 0)), 0) as total_val')
+            ->selectRaw('COALESCE(SUM(ROUND(lgs_mutasi_detail.qty * COALESCE(NULLIF(lss.harga_jual, 0), NULLIF(lsf.harga_jual, 0), NULLIF(o.harga_jual, 0), fd.harga_beli, 0), 2)), 0) as total_val')
             ->value('total_val');
 
         /** @var object{id_gudang_asal: int|string, total: int|string}|null $topSourceRow */

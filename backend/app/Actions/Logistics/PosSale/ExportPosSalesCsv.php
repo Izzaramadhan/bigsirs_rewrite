@@ -44,9 +44,9 @@ final class ExportPosSalesCsv
                     /** @var GoodsIssueDetail $detail */
                     $qty = (float) ($detail->jumlah ?? 0);
                     $stock = $detail->stockLog;
-                    $unitPrice = $stock !== null ? (float) $stock->harga_jual : 0.0;
+                    $unitPrice = $detail->resolveUnitPrice();
                     $totalQty += $qty;
-                    $totalAmount += $qty * $unitPrice;
+                    $totalAmount += round($qty * $unitPrice, 2);
 
                     if ($stock !== null && $stock->warehouse !== null) {
                         $warehouses[$stock->id_gudang] = $stock->warehouse->nama ?? ('Gudang #'.$stock->id_gudang);

@@ -259,7 +259,9 @@ export function useMutations() {
         })),
       };
 
-      const res = await mutationsService.createMutation(formattedPayload);
+      const res = payload.idempotencyKey
+        ? await mutationsService.createMutation(formattedPayload, payload.idempotencyKey)
+        : await mutationsService.createMutation(formattedPayload);
       await Promise.all([fetchMutations(), fetchSummary()]);
 
       return { success: true, data: normalizeMutation(res?.data ?? res) };

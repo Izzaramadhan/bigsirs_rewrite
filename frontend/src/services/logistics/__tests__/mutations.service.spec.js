@@ -45,7 +45,7 @@ describe('MutationsService', () => {
     expect(result).toEqual(mockMutation);
   });
 
-  it('calls createMutation with correct payload', async () => {
+  it('calls createMutation with correct payload and optional idempotency header', async () => {
     const payload = { sourceWarehouseId: 1, targetWarehouseId: 2, items: [] };
     axios.post.mockResolvedValueOnce({ data: { id: 10, ...payload } });
 
@@ -53,6 +53,12 @@ describe('MutationsService', () => {
 
     expect(axios.post).toHaveBeenCalledWith('/logistics/mutations', payload);
     expect(result.id).toBe(10);
+
+    axios.post.mockResolvedValueOnce({ data: { id: 11, ...payload } });
+    await mutationsService.createMutation(payload, 'key-123');
+    expect(axios.post).toHaveBeenLastCalledWith('/logistics/mutations', payload, {
+      headers: { 'Idempotency-Key': 'key-123' }
+    });
   });
 
   it('calls getWarehouseStocks with paginated parameters', async () => {

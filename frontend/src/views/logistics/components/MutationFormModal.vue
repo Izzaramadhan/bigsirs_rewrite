@@ -51,9 +51,17 @@ const stockLastPage = ref(1);
 const searchQuery = ref('');
 const isSearchFocused = ref(false);
 const itemWarningMessage = ref('');
+const submissionKey = ref('');
 let warningTimeout = null;
 let searchDebounceTimer = null;
 let latestStockReq = 0;
+
+const generateIdempotencyKey = () => {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  return `mut-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+};
 
 // Confirmation Dialog for Source Warehouse Change
 const showWarehouseChangeConfirm = ref(false);
@@ -373,6 +381,7 @@ const handleSubmit = () => {
   if (!validateForm()) return;
 
   const payload = {
+    idempotencyKey: submissionKey.value || generateIdempotencyKey(),
     date: formData.date,
     mutationDate: formData.date,
     sourceWarehouseId: Number(formData.sourceWarehouseId),
@@ -414,6 +423,7 @@ watch(
     if (open) {
       latestStockReq++;
       errors.value = {};
+      submissionKey.value = generateIdempotencyKey();
       formData.date = getNowLocalDateTime();
       formData.sourceWarehouseId = '';
       formData.targetWarehouseId = '';
@@ -457,6 +467,21 @@ watch(
     }
   },
   { deep: true }
+);
+
+watch(
+  () => [
+    formData.date,
+    formData.sourceWarehouseId,
+    formData.targetWarehouseId,
+    formData.notes,
+    formData.items.map((it) => `${it.warehouseStockId}:${it.medicineId}:${it.quantity}`).join('|')
+  ],
+  () => {
+    if (props.isOpen) {
+      submissionKey.value = generateIdempotencyKey();
+    }
+  }
 );
 
 onBeforeUnmount(() => {

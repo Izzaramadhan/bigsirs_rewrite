@@ -188,6 +188,33 @@ describe('Mutation Module Integration & Component Tests', () => {
       expect(mutationsService.getSummary).toHaveBeenCalled();
     });
 
+    it('forwards idempotencyKey when provided by form submission', async () => {
+      const composable = useMutations();
+      mutationsService.createMutation.mockResolvedValueOnce({
+        data: { id: 3, mutationNumber: 'MUT-202610-0003' }
+      });
+
+      await composable.addMutation({
+        date: '2026-10-29 10:00',
+        sourceWarehouseId: 1,
+        targetWarehouseId: 2,
+        notes: 'Retry test',
+        idempotencyKey: 'idem-key-123',
+        items: [{ warehouseStockId: 101, medicineId: 10, quantity: 5 }]
+      });
+
+      expect(mutationsService.createMutation).toHaveBeenCalledWith(
+        {
+          mutation_date: '2026-10-29',
+          source_warehouse_id: 1,
+          target_warehouse_id: 2,
+          notes: 'Retry test',
+          items: [{ warehouse_stock_id: 101, medicine_id: 10, quantity: 5 }]
+        },
+        'idem-key-123'
+      );
+    });
+
     it('exports CSV by invoking service blob download', async () => {
       const composable = useMutations();
       const mockBlob = new Blob(['csv content'], { type: 'text/csv' });
@@ -727,6 +754,7 @@ describe('Mutation Module Integration & Component Tests', () => {
         sourceWarehouseId: 1,
         targetWarehouseId: 2,
         notes: 'Catatan tes',
+        idempotencyKey: expect.any(String),
         items: [
           {
             warehouseStockId: 101,
@@ -735,6 +763,15 @@ describe('Mutation Module Integration & Component Tests', () => {
           }
         ]
       });
+
+      // Re-submitting unchanged payload reuses same idempotencyKey; editing rotates it
+      const firstKey = wrapper.emitted('submit')[0][0].idempotencyKey;
+      await wrapper.find('form').trigger('submit.prevent');
+      expect(wrapper.emitted('submit')[1][0].idempotencyKey).toBe(firstKey);
+
+      await wrapper.find('#form-notes').setValue('Catatan diubah');
+      await wrapper.find('form').trigger('submit.prevent');
+      expect(wrapper.emitted('submit')[2][0].idempotencyKey).not.toBe(firstKey);
     });
 
     it('loads paginated stock options with "Muat lebih banyak" and allows multiple batches of same medicine', async () => {

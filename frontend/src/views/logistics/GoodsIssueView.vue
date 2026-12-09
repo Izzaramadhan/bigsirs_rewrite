@@ -4,35 +4,21 @@ import { useRouter } from 'vue-router';
 import { useGoodsIssues } from '@/composables/useGoodsIssues';
 import AppToast from '@/components/common/AppToast.vue';
 import GoodsIssueTable from './components/GoodsIssueTable.vue';
-import GoodsIssueFormModal from './components/GoodsIssueFormModal.vue';
-import GoodsIssueDeleteDialog from './components/GoodsIssueDeleteDialog.vue';
 
 const router = useRouter();
 
 const {
-  officers,
   filters,
   paginationInfo,
   loading,
-  submitting,
   exporting,
   error,
   paginatedIssues,
   fetchIssues,
   setPage,
   setPerPage,
-  createIssue,
-  updateIssue,
-  deleteIssue,
   exportIssuesCsv
 } = useGoodsIssues();
-
-// Modal States
-const isFormModalOpen = ref(false);
-const isDeleteDialogOpen = ref(false);
-
-const issueToEdit = ref(null);
-const issueToDelete = ref(null);
 
 // Toast Notification State
 const toast = ref({
@@ -50,26 +36,8 @@ const closeToast = () => {
   toast.value.show = false;
 };
 
-// Handlers
-const openAddModal = () => {
-  issueToEdit.value = null;
-  isFormModalOpen.value = true;
-};
-
-const handleOpenEdit = (issue) => {
-  issueToEdit.value = issue;
-  isFormModalOpen.value = true;
-};
-
 const handleViewDetail = (issue) => {
-  if (router) {
-    router.push({ name: 'logistics.goods-issues.detail', params: { id: issue.id } });
-  }
-};
-
-const handleOpenDelete = (issue) => {
-  issueToDelete.value = issue;
-  isDeleteDialogOpen.value = true;
+  router.push({ name: 'logistics.goods-issues.detail', params: { id: issue.id } });
 };
 
 const handleSearch = (query) => {
@@ -84,90 +52,17 @@ const handleResetFilter = () => {
   fetchIssues({ search: '' });
 };
 
-const handleRefresh = async () => {
-  await fetchIssues();
-  if (!error.value) {
-    showToast({
-      type: 'success',
-      title: 'Data Diperbarui',
-      message: 'Data pengeluaran barang berhasil disegarkan.'
-    });
-  }
+const handleRefresh = () => {
+  fetchIssues();
 };
 
 const handleExport = async () => {
   const res = await exportIssuesCsv();
-  if (res.success) {
-    showToast({
-      type: 'success',
-      title: 'Ekspor Berhasil',
-      message: 'Data pengeluaran barang berhasil diekspor ke file CSV.'
-    });
-  } else {
+  if (!res.success) {
     showToast({
       type: 'error',
-      title: 'Ekspor Gagal',
+      title: 'Gagal Ekspor',
       message: res.message || 'Gagal mengekspor data pengeluaran barang.'
-    });
-  }
-};
-
-const handleFormSubmit = async (payload) => {
-  if (issueToEdit.value) {
-    const res = await updateIssue(issueToEdit.value.id, payload);
-    if (res.success) {
-      isFormModalOpen.value = false;
-      issueToEdit.value = null;
-      showToast({
-        type: 'success',
-        title: 'Berhasil',
-        message: 'Data pengeluaran barang berhasil diperbarui.'
-      });
-    } else {
-      showToast({
-        type: 'error',
-        title: 'Gagal Memperbarui',
-        message: res.message || 'Terjadi kesalahan saat memperbarui data pengeluaran.'
-      });
-    }
-  } else {
-    const res = await createIssue(payload);
-    if (res.success) {
-      isFormModalOpen.value = false;
-      showToast({
-        type: 'success',
-        title: 'Berhasil Disimpan',
-        message: 'Data pengeluaran barang berhasil ditambahkan.'
-      });
-      if (res.data?.id) {
-        router.push({ name: 'logistics.goods-issues.detail', params: { id: res.data.id } });
-      }
-    } else {
-      showToast({
-        type: 'error',
-        title: 'Gagal Menyimpan',
-        message: res.message || 'Terjadi kesalahan saat menyimpan pengeluaran.'
-      });
-    }
-  }
-};
-
-const handleDeleteConfirm = async () => {
-  if (!issueToDelete.value) return;
-  const res = await deleteIssue(issueToDelete.value.id);
-  if (res.success) {
-    isDeleteDialogOpen.value = false;
-    issueToDelete.value = null;
-    showToast({
-      type: 'success',
-      title: 'Data Dihapus',
-      message: 'Data pengeluaran barang telah berhasil dihapus.'
-    });
-  } else {
-    showToast({
-      type: 'error',
-      title: 'Gagal Menghapus',
-      message: res.message || 'Terjadi kesalahan saat menghapus data pengeluaran.'
     });
   }
 };
@@ -197,30 +92,20 @@ const handleDeleteConfirm = async () => {
           <span class="module-badge">
             <span class="bullet-dot">•</span> SIMRS-LOG
           </span>
+          <span class="read-only-pill">Mode Baca Saja</span>
         </div>
         <p class="page-subtitle">
-          Kelola pengeluaran obat dan sediaan untuk kebutuhan nonpenjualan serta mutasi pengurangan kartu inventori.
+          Daftar dokumen pengeluaran obat dan sediaan untuk kebutuhan nonpenjualan.
         </p>
       </div>
+    </div>
 
-      <div class="header-actions">
-        <button
-          type="button"
-          class="btn-primary"
-          @click="openAddModal"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="12" y1="5" x2="12" y2="19"></line>
-            <line x1="5" y1="12" x2="19" y2="12"></line>
-          </svg>
-          Tambah Pengeluaran
-        </button>
-      </div>
+    <div class="read-only-notice" role="status">
+      <strong>Mode Baca Saja:</strong> Daftar, detail, ringkasan, dan ekspor CSV aktif. Tambah, ubah, hapus, finalisasi, dan pembatalan belum tersedia sebelum ketetapan kolom status dan pemotongan stok.
     </div>
 
     <!-- Page Content Flow -->
     <div class="page-content">
-      <!-- Tabel Pengeluaran Barang -->
       <GoodsIssueTable
         :items="paginatedIssues"
         :pagination-info="paginationInfo"
@@ -229,8 +114,6 @@ const handleDeleteConfirm = async () => {
         :error="error"
         :search="filters.search"
         @view="handleViewDetail"
-        @edit="handleOpenEdit"
-        @delete="handleOpenDelete"
         @search="handleSearch"
         @refresh="handleRefresh"
         @export="handleExport"
@@ -240,25 +123,6 @@ const handleDeleteConfirm = async () => {
         @reset-filter="handleResetFilter"
       />
     </div>
-
-    <!-- Modal FORM INPUT (Tambah / Edit Pengeluaran) -->
-    <GoodsIssueFormModal
-      :is-open="isFormModalOpen"
-      :issue-to-edit="issueToEdit"
-      :officers="officers"
-      :is-submitting="submitting"
-      @close="isFormModalOpen = false"
-      @submit="handleFormSubmit"
-    />
-
-    <!-- Dialog Konfirmasi Hapus Data -->
-    <GoodsIssueDeleteDialog
-      :is-open="isDeleteDialogOpen"
-      :issue="issueToDelete"
-      :is-submitting="submitting"
-      @close="isDeleteDialogOpen = false"
-      @confirm="handleDeleteConfirm"
-    />
   </div>
 </template>
 
@@ -278,14 +142,13 @@ const handleDeleteConfirm = async () => {
   }
 }
 
-/* 1. Header Layout */
 .page-header {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: 1.5rem;
   flex-wrap: wrap;
-  margin-bottom: 1.5rem;
+  margin-bottom: 1rem;
 }
 
 .header-content {
@@ -308,7 +171,7 @@ const handleDeleteConfirm = async () => {
 }
 
 .breadcrumbs .current {
-  color: var(--color-primary, #087f78);
+  color: #0d9488;
   font-weight: 600;
 }
 
@@ -316,108 +179,61 @@ const handleDeleteConfirm = async () => {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  margin-bottom: 0.35rem;
-  flex-wrap: wrap;
+  margin-bottom: 0.25rem;
 }
 
 .page-title {
-  margin: 0;
   font-size: 1.5rem;
   font-weight: 700;
-  color: var(--color-text-navy, #17243d);
+  color: #0f172a;
   letter-spacing: -0.02em;
+  margin: 0;
 }
 
 .module-badge {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  font-size: 0.75rem;
+  gap: 0.375rem;
+  padding: 0.2rem 0.625rem;
+  font-size: 0.6875rem;
   font-weight: 700;
-  padding: 0.25rem 0.65rem;
+  color: #0d9488;
+  background-color: #f0fdfa;
+  border: 1px solid #ccfbf1;
   border-radius: 9999px;
-  background: var(--color-primary-light, #dff7f4);
-  color: var(--color-primary, #087f78);
-  letter-spacing: 0.02em;
+  letter-spacing: 0.04em;
 }
 
 .bullet-dot {
-  font-size: 0.9rem;
+  font-size: 0.875rem;
   line-height: 1;
 }
 
 .page-subtitle {
-  margin: 0;
   font-size: 0.875rem;
-  color: var(--color-text-secondary, #64748b);
-  line-height: 1.45;
-  max-width: 720px;
+  color: #64748b;
+  margin: 0;
 }
 
-/* 2. Header Action Button */
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  margin-top: 0.25rem;
-}
-
-.header-actions .btn-primary {
+.read-only-pill {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  height: 40px;
-  min-height: 40px;
-  padding: 0 1.15rem;
-  border-radius: 8px;
-  font-size: 0.85rem;
+  padding: 0.2rem 0.65rem;
+  font-size: 0.72rem;
   font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  box-sizing: border-box;
-  transition: all 0.15s ease;
-  line-height: 1;
-  background: var(--color-primary, #087f78);
-  color: #ffffff;
-  border: 1px solid var(--color-primary, #087f78);
-  box-shadow: 0 2px 4px rgba(8, 127, 120, 0.15);
+  color: #92400e;
+  background-color: #fef3c7;
+  border: 1px solid #fde68a;
+  border-radius: 9999px;
 }
 
-.header-actions .btn-primary:hover {
-  background: #076d67;
-  border-color: #076d67;
-}
-
-.header-actions .btn-primary svg {
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-}
-
-/* 3. Responsive Styles */
-@media (max-width: 768px) {
-  .page-header {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 1rem;
-  }
-
-  .header-actions {
-    width: 100%;
-    margin-top: 0.25rem;
-  }
-
-  .header-actions .btn-primary {
-    width: 100%;
-    justify-content: center;
-  }
-}
-
-@media print {
-  .header-actions {
-    display: none !important;
-  }
+.read-only-notice {
+  margin-bottom: 1.25rem;
+  padding: 0.75rem 1rem;
+  background-color: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  color: #92400e;
+  font-size: 0.84rem;
 }
 </style>

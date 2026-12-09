@@ -74,4 +74,27 @@ final class GoodsIssueDetail extends Model implements MarksDeletedRows
     {
         return $this->belongsTo(User::class, 'id_user')->withDeleted();
     }
+
+    /**
+     * Satukan aturan harga satuan di daftar, detail, ringkasan, dan ekspor CSV:
+     * prioritaskan harga_jual pada baris lgs_log_stok (> 0) lalu ref_obat.harga_jual (> 0).
+     */
+    public function resolveUnitPrice(): float
+    {
+        $stockLog = $this->relationLoaded('stockLog') ? $this->stockLog : null;
+        $unitPrice = $stockLog !== null ? (float) $stockLog->harga_jual : 0.0;
+
+        if ($unitPrice <= 0.0 && $stockLog !== null && $stockLog->relationLoaded('fakturDetail')) {
+            $fakturDetail = $stockLog->fakturDetail;
+            $medicine = $fakturDetail !== null && $fakturDetail->relationLoaded('medicine')
+                ? $fakturDetail->medicine
+                : null;
+
+            if ($medicine !== null) {
+                $unitPrice = (float) ($medicine->harga_jual ?? 0.0);
+            }
+        }
+
+        return max(0.0, $unitPrice);
+    }
 }

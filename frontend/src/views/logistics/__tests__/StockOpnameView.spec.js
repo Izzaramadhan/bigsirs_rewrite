@@ -162,7 +162,8 @@ describe('Stock Opname Direct Logistics Tests', () => {
     expect(cols[5].text()).toBe('20/10/2022'); // Tgl. Kadaluarsa
     expect(cols[6].text()).toBe('Rp1.000'); // Harga Jual
     expect(cols[7].text()).toBe('500'); // Stok
-    expect(cols[8].find('.btn-edit-action').exists()).toBe(true); // Aksi
+    expect(cols[8].find('.btn-view-action').exists()).toBe(true); // Aksi
+    expect(cols[8].find('.btn-edit-action').exists()).toBe(false); // Read-only mode
   });
 
   it('applies warehouse filter and calls backend endpoint', async () => {
@@ -325,43 +326,16 @@ describe('Stock Opname Direct Logistics Tests', () => {
     expect(submitBtn.text()).toContain('Menyimpan...');
   });
 
-  it('updates stock and shows success toast when saving edit in StockOpnameView', async () => {
-    stockOpnamesService.updateStockOpname.mockResolvedValueOnce({
-      data: { ...mockStocksList[0], stock: 450 },
-      message: 'Stok opname berhasil diperbarui.'
-    });
-
+  it('renders read-only Mode Baca Saja notice and hides edit action button on StockOpnameView', async () => {
     const wrapper = mount(StockOpnameView);
     await flushPromises();
 
-    // Trigger edit on row 1
-    const tableComp = wrapper.findComponent(StockOpnameTable);
-    tableComp.vm.$emit('edit', mockStocksList[0]);
-    await flushPromises();
-
-    expect(wrapper.findComponent(StockOpnameEditModal).props('isOpen')).toBe(true);
-
-    // Submit edit
-    const editModal = wrapper.findComponent(StockOpnameEditModal);
-    editModal.vm.$emit('submit', {
-      expiration_date: '2027-10-20',
-      selling_price: 1000,
-      stock: 450
-    });
-    await flushPromises();
-
-    expect(stockOpnamesService.updateStockOpname).toHaveBeenCalledWith(1, {
-      expiration_date: '2027-10-20',
-      selling_price: 1000,
-      stock: 450
-    });
-
-    // Modal closed and success toast shown
-    expect(wrapper.findComponent(StockOpnameEditModal).props('isOpen')).toBe(false);
-    expect(wrapper.text()).toContain('Stok opname berhasil diperbarui.');
+    expect(wrapper.text()).toContain('Mode Baca Saja');
+    expect(wrapper.find('.btn-edit-action').exists()).toBe(false);
+    expect(wrapper.findComponent(StockOpnameEditModal).exists()).toBe(false);
   });
 
-  it('fetches fresh server detail on Detail & Edit, exports CSV with active filters, and handles error/retry', async () => {
+  it('fetches fresh server detail on Detail, exports CSV with active filters, and handles error/retry', async () => {
     const serverFreshRow = {
       ...mockStocksList[0],
       stock: 480,
@@ -388,26 +362,7 @@ describe('Stock Opname Direct Logistics Tests', () => {
     detailModal.vm.$emit('close');
     await flushPromises();
 
-    // Edit action refreshes server detail before submitting
-    await wrapper.find('.btn-edit-action').trigger('click');
-    await flushPromises();
-    expect(wrapper.findComponent(StockOpnameEditModal).props('item').stock).toBe(480);
-
-    // Server withholding 405/422 keeps modal open and surfaces submitError
-    stockOpnamesService.updateStockOpname.mockRejectedValueOnce({
-      response: { status: 405, data: { message: 'Jalur tulis Stok Opname masih ditahan.' } }
-    });
-    wrapper.findComponent(StockOpnameEditModal).vm.$emit('submit', {
-      expiration_date: '2022-10-20',
-      selling_price: 1000,
-      stock: 480
-    });
-    await flushPromises();
-    expect(wrapper.findComponent(StockOpnameEditModal).props('isOpen')).toBe(true);
-    expect(wrapper.findComponent(StockOpnameEditModal).props('submitError')).toContain('masih ditahan');
-
-    // Close edit modal, apply filter, and export CSV with same filters
-    wrapper.findComponent(StockOpnameEditModal).vm.$emit('close');
+    // Apply filter and export CSV with same filters
     await wrapper.findComponent(StockOpnameFilters).find('#filter-warehouse').setValue('1');
     await flushPromises();
     await wrapper.find('.btn-export').trigger('click');

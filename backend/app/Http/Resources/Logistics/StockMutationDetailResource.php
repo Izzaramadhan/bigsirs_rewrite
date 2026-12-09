@@ -3,6 +3,7 @@
 namespace App\Http\Resources\Logistics;
 
 use App\Models\Logistics\Invoice;
+use App\Models\Logistics\StockLog;
 use App\Models\Logistics\StockMutationDetail;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -14,10 +15,25 @@ final class StockMutationDetailResource extends JsonResource
     {
         /** @var StockMutationDetail $item */
         $item = $this->resource;
+        $mutation = $item->relationLoaded('mutation') ? $item->mutation : null;
         $detail = $item->relationLoaded('fakturDetail') ? $item->fakturDetail : null;
         $medicine = $detail !== null && $detail->relationLoaded('medicine') ? $detail->medicine : null;
         $unit = $medicine !== null && $medicine->relationLoaded('unit') ? $medicine->unit : null;
-        $stockLog = $detail !== null && $detail->relationLoaded('stockLog') ? $detail->stockLog : null;
+
+        $stockLog = null;
+        if ($detail !== null) {
+            if ($detail->relationLoaded('stockLogs')) {
+                $sortedLogs = $detail->stockLogs->sortBy('id');
+                if ($mutation !== null) {
+                    $stockLog = $sortedLogs->first(
+                        static fn (StockLog $log): bool => $log->id_gudang === $mutation->id_gudang_asal && $log->harga_jual > 0
+                    ) ?? $sortedLogs->firstWhere('id_gudang', $mutation->id_gudang_asal);
+                }
+                $stockLog ??= $sortedLogs->first(static fn (StockLog $log): bool => $log->harga_jual > 0) ?? $sortedLogs->first();
+            } elseif ($detail->relationLoaded('stockLog')) {
+                $stockLog = $detail->stockLog;
+            }
+        }
 
         $unitPrice = 0.0;
         if ($stockLog !== null && $stockLog->harga_jual > 0) {

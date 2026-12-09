@@ -321,7 +321,7 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       expect(rows[1].text()).toContain('ya');
     });
 
-    it('renders 3 action buttons (Detail, Edit, Hapus) and emits row actions', async () => {
+    it('renders Detail action button only (read-only) and emits view event', async () => {
       const wrapper = mount(GoodsIssueTable, {
         props: {
           items: itemsMock,
@@ -333,23 +333,13 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
 
       const firstRow = wrapper.findAll('tbody tr')[0];
       const buttons = firstRow.findAll('.btn-action-icon');
-      expect(buttons.length).toBe(3);
+      expect(buttons.length).toBe(1);
+      expect(firstRow.find('.btn-edit').exists()).toBe(false);
+      expect(firstRow.find('.btn-delete').exists()).toBe(false);
 
-      const btnDetail = buttons[0];
-      const btnEdit = buttons[1];
-      const btnDelete = buttons[2];
-
-      await btnDetail.trigger('click');
+      await buttons[0].trigger('click');
       expect(wrapper.emitted('view')).toBeTruthy();
       expect(wrapper.emitted('view')[0][0]).toEqual(itemsMock[0]);
-
-      await btnEdit.trigger('click');
-      expect(wrapper.emitted('edit')).toBeTruthy();
-      expect(wrapper.emitted('edit')[0][0]).toEqual(itemsMock[0]);
-
-      await btnDelete.trigger('click');
-      expect(wrapper.emitted('delete')).toBeTruthy();
-      expect(wrapper.emitted('delete')[0][0]).toEqual(itemsMock[0]);
     });
 
     it('renders records-per-page select and search input', async () => {
@@ -476,7 +466,7 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
   });
 
   describe('GoodsIssueView Integration', () => {
-    it('mounts GoodsIssueView with simplified layout: no summary cards, no non-sales filters, only Tambah Pengeluaran button', () => {
+    it('mounts GoodsIssueView in read-only mode without Tambah Pengeluaran write button', () => {
       const wrapper = mount(GoodsIssueView, {
         global: {
           stubs: {
@@ -485,37 +475,18 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
         }
       });
 
-      // Breadcrumb, title, badge
+      // Breadcrumb, title, badge, and read-only indicator
       expect(wrapper.text()).toContain('Logistik');
       expect(wrapper.text()).toContain('Pengeluaran Barang');
       expect(wrapper.text()).toContain('SIMRS-LOG');
+      expect(wrapper.text()).toContain('Mode Baca Saja');
 
-      // No summary cards or filter cards
+      // No summary cards, filter cards, or unsupported write buttons
       expect(wrapper.text()).not.toContain('PENGELUARAN HARI INI');
       expect(wrapper.text()).not.toContain('Filter Pengeluaran Nonpenjualan');
       expect(wrapper.text()).not.toContain('Export Excel');
       expect(wrapper.text()).not.toContain('Cetak Rekap Bulanan');
-
-      // Only single Tambah Pengeluaran button
-      const headerActions = wrapper.find('.header-actions');
-      const actionButtons = headerActions.findAll('button');
-      expect(actionButtons.length).toBe(1);
-      expect(actionButtons[0].text()).toContain('Tambah Pengeluaran');
-      expect(actionButtons[0].text()).not.toContain('+ +');
-    });
-
-    it('opens add modal on clicking Tambah Pengeluaran', async () => {
-      const wrapper = mount(GoodsIssueView, {
-        global: {
-          stubs: {
-            teleport: true
-          }
-        }
-      });
-
-      const addBtn = wrapper.find('.header-actions button.btn-primary');
-      await addBtn.trigger('click');
-      expect(wrapper.findComponent(GoodsIssueFormModal).props('isOpen')).toBe(true);
+      expect(wrapper.text()).not.toContain('Tambah Pengeluaran');
     });
 
     it('navigates to detail page on view emit from table', async () => {
@@ -809,7 +780,7 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
   });
 
   describe('GoodsIssueDetailView Component', () => {
-    it('renders INFO, FORM DETAIL, and DETAIL LIST DATA cards matching Penjualan Bebas design', async () => {
+    it('renders read-only INFO and DETAIL LIST DATA cards without write FORM DETAIL card', async () => {
       const wrapper = mount(GoodsIssueDetailView, {
         global: {
           stubs: {
@@ -825,99 +796,24 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       await new Promise((r) => setTimeout(r, 20));
 
       expect(wrapper.text()).toContain('Data Detail Pengeluaran');
+      expect(wrapper.text()).toContain('Mode Baca Saja');
       expect(wrapper.text()).toContain('INFO');
-      expect(wrapper.text()).toContain('FORM DETAIL');
       expect(wrapper.text()).toContain('DETAIL LIST DATA');
+      expect(wrapper.find('.form-card').exists()).toBe(false);
 
       // Info Pengeluaran fields
       expect(wrapper.text()).toContain('Tanggal');
       expect(wrapper.text()).toContain('Petugas');
       expect(wrapper.text()).toContain('Keperluan');
 
-      // Form Pengeluaran fields
-      expect(wrapper.text()).toContain('Nama Sediaan');
-      expect(wrapper.text()).toContain('Gudang');
-      expect(wrapper.text()).toContain('Jumlah');
-
-      // Detail table columns & totals
+      // Detail table columns & totals (no Edit/Delete item action buttons)
       expect(wrapper.text()).toContain('Amoxan Drop');
       expect(wrapper.text()).toContain('Rp 2.252');
       expect(wrapper.text()).toContain('Total :');
       expect(wrapper.text()).toContain('Tutup');
       expect(wrapper.text()).toContain('Print Bukti Pengeluaran');
-    });
-
-    it('toggles collapse on clicking btn-collapse in FORM DETAIL header', async () => {
-      const wrapper = mount(GoodsIssueDetailView, {
-        global: {
-          stubs: {
-            teleport: true,
-            RouterLink: {
-              template: '<a><slot /></a>'
-            }
-          }
-        }
-      });
-
-      await new Promise((r) => setTimeout(r, 20));
-
-      const collapseBtn = wrapper.find('.form-card-header .btn-collapse');
-      expect(collapseBtn.exists()).toBe(true);
-      expect(wrapper.vm.isFormCollapsed).toBe(false);
-
-      await collapseBtn.trigger('click');
-      expect(wrapper.vm.isFormCollapsed).toBe(true);
-
-      await collapseBtn.trigger('click');
-      expect(wrapper.vm.isFormCollapsed).toBe(false);
-    });
-
-    it('disables Jumlah field and Simpan button before medicine is selected, and validates quantity limit', async () => {
-      const wrapper = mount(GoodsIssueDetailView, {
-        global: {
-          stubs: {
-            teleport: true,
-            RouterLink: {
-              template: '<a><slot /></a>'
-            }
-          }
-        }
-      });
-
-      await new Promise((r) => setTimeout(r, 20));
-
-      const qtyInput = wrapper.find('#detail-input-qty');
-      const saveBtn = wrapper.find('.form-actions-row button.btn-save-blue');
-
-      // Initially no medicine is selected: Jumlah and Simpan button must be disabled
-      expect(qtyInput.attributes('disabled')).toBeDefined();
-      expect(saveBtn.attributes('disabled')).toBeDefined();
-
-      // Simulate stock selection
-      const stockSelect = wrapper.findComponent(GoodsIssueStockSelect);
-      stockSelect.vm.$emit('select', {
-        id: 81,
-        stock_id: 81,
-        medicine_id: 17,
-        item_name: 'Vitamin C 50 mg',
-        available_stock: 10,
-        unit_name: 'Tablet',
-        selling_price: 500,
-        batch_number: 'BATCH-81'
-      });
-      await wrapper.vm.$nextTick();
-
-      // Now Jumlah input and Simpan button are enabled
-      expect(qtyInput.attributes('disabled')).toBeUndefined();
-      expect(saveBtn.attributes('disabled')).toBeUndefined();
-      expect(wrapper.text()).toContain('Stok tersedia: 10 Tablet');
-
-      // If quantity exceeds available stock (10)
-      wrapper.vm.formDetail.quantity = 15;
-      await wrapper.vm.$nextTick();
-
-      expect(wrapper.text()).toContain('Jumlah melebihi stok (Maks. 10 Tablet)');
-      expect(saveBtn.attributes('disabled')).toBeDefined();
+      expect(wrapper.find('.detail-table .btn-edit').exists()).toBe(false);
+      expect(wrapper.find('.detail-table .btn-delete').exists()).toBe(false);
     });
 
     it('shows error banner and retries loading goods issue detail when Coba Lagi is clicked', async () => {

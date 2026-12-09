@@ -28,10 +28,12 @@ final class GetGoodsIssueSummary
 
         $estimatedValue = (float) (DB::table('lgs_pengeluaran_detail as d')
             ->join('lgs_log_stok as s', 'd.id_lgs_log_stok', '=', 's.id')
+            ->leftJoin('lgs_faktur_detail as fd', 's.id_lgs_faktur_detail', '=', 'fd.id')
+            ->leftJoin('ref_obat as o', 'fd.id_obat', '=', 'o.id')
             ->whereIn('d.id_lgs_pengeluaran', clone $filteredIds)
             ->whereNull('d.deleted_at')
             ->where('d.status', 1)
-            ->selectRaw('COALESCE(SUM(COALESCE(d.jumlah, 0) * COALESCE(s.harga_jual, 0)), 0) as total_val')
+            ->selectRaw('COALESCE(SUM(ROUND(COALESCE(d.jumlah, 0) * COALESCE(NULLIF(s.harga_jual, 0), NULLIF(o.harga_jual, 0), 0), 2)), 0) as total_val')
             ->value('total_val') ?? 0);
 
         $damagedCount = (clone $filteredQuery)->reorder()->where('keperluan', 'like', '%rusak%')->count();

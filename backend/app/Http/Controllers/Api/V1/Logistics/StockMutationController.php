@@ -36,9 +36,23 @@ final class StockMutationController
 
     public function store(StoreStockMutationRequest $request, SaveStockMutation $save): JsonResponse
     {
-        $mutation = $save->handle($request->toColumns(), $request->itemInputs());
+        $result = $save->handleIdempotent(
+            $request->toColumns(),
+            $request->itemInputs(),
+            (int) ($request->user()->id ?? 0),
+            $request->idempotencyKey(),
+            $request->idempotencyFingerprint(),
+        );
 
-        return StockMutationResource::make($mutation)->response()->setStatusCode(201);
+        $response = StockMutationResource::make($result['mutation'])
+            ->response()
+            ->setStatusCode($result['replayed'] ? 200 : 201);
+
+        if ($result['replayed']) {
+            $response->header('Idempotent-Replayed', 'true');
+        }
+
+        return $response;
     }
 
     public function export(ListStockMutationsRequest $request, ExportStockMutationsCsv $export): StreamedResponse

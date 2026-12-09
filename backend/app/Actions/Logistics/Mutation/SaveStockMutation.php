@@ -8,22 +8,99 @@ use App\Models\Logistics\StockMutationDetail;
 use App\Models\MasterData\Medicine;
 use App\Models\MasterData\Warehouse;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 final class SaveStockMutation
 {
-    /** @var array<int, string> */
+    /** @var array<int|string, mixed> */
     public const RELATIONS = [
         'sourceWarehouse:id,kode,nama',
         'targetWarehouse:id,kode,nama',
         'editor:id,nama',
         'items:id,id_mutasi,id_lgs_faktur_detail,qty',
+        'items.mutation:id,id_gudang_asal',
         'items.fakturDetail:id,id_obat,harga_beli,ed,batch',
         'items.fakturDetail.medicine:id,kode,nama,id_satuan_obat,harga_jual',
         'items.fakturDetail.medicine.unit:id,nama',
-        'items.fakturDetail.stockLog:id,id_lgs_faktur_detail,harga_jual',
+        'items.fakturDetail.stockLogs:id,id_lgs_faktur_detail,id_gudang,harga_jual',
     ];
+
+    /**
+     * Memastikan pengiriman ulang dengan kunci idempotensi yang sama hanya membuat
+     * satu transaksi mutasi dan tidak memindahkan stok dua kali.
+     *
+     * @param  array{
+     *     id_gudang_asal: int,
+     *     id_gudang_tujuan: int,
+     *     tanggal: string,
+     *     note: string,
+     * }  $columns
+     * @param  array<int, array{
+     *     warehouse_stock_id: int|null,
+     *     medicine_id: int,
+     *     quantity: int,
+     *     batch_number: string|null,
+     * }>  $items
+     * @return array{mutation: StockMutation, replayed: bool}
+     */
+    public function handleIdempotent(
+        array $columns,
+        array $items,
+        int $userId,
+        ?string $idempotencyKey,
+        string $fingerprint,
+    ): array {
+        if ($idempotencyKey === null) {
+            return [
+                'mutation' => $this->handle($columns, $items),
+                'replayed' => false,
+            ];
+        }
+
+        $keyDigest = hash('sha256', $idempotencyKey);
+        $cacheKey = "logistics:mutation:idempotency:{$userId}:{$keyDigest}";
+        $lockKey = "logistics:mutation:lock:{$userId}:{$keyDigest}";
+
+        /** @var array{mutation: StockMutation, replayed: bool} $result */
+        $result = Cache::lock($lockKey, 15)->block(5, function () use ($cacheKey, $columns, $items, $fingerprint): array {
+            /** @var array{hash?: string, mutation_id?: int}|null $cached */
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached) && isset($cached['hash'], $cached['mutation_id'])) {
+                if ($cached['hash'] !== $fingerprint) {
+                    throw ValidationException::withMessages([
+                        'idempotency_key' => ['Kunci idempotensi sudah dipakai untuk permintaan mutasi yang berbeda.'],
+                    ]);
+                }
+
+                $existing = StockMutation::query()
+                    ->with(self::RELATIONS)
+                    ->find((int) $cached['mutation_id']);
+
+                if ($existing !== null) {
+                    return [
+                        'mutation' => $existing,
+                        'replayed' => true,
+                    ];
+                }
+            }
+
+            $mutation = $this->handle($columns, $items);
+
+            Cache::put($cacheKey, [
+                'hash' => $fingerprint,
+                'mutation_id' => $mutation->id,
+            ], now()->addHours(24));
+
+            return [
+                'mutation' => $mutation,
+                'replayed' => false,
+            ];
+        });
+
+        return $result;
+    }
 
     /**
      * Memindahkan stok antar-gudang dalam satu transaksi database:

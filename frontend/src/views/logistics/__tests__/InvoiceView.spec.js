@@ -347,6 +347,26 @@ describe('Logistics Faktur (Invoice) Module', () => {
       expect(wrapper.text()).toContain('Nomor faktur sudah pernah digunakan.');
       expect(wrapper.text()).toContain('Gudang penerima wajib dipilih.');
     });
+
+    it('matches server per-row rounding on preview total for fractional prices like 100.005 x 2', async () => {
+      const wrapper = mount(InvoiceFormModal, {
+        props: {
+          isOpen: true,
+          warehouses: [{ id: 1, name: 'Gudang Utama' }],
+          formatRupiah: (v) => `Rp ${v}`,
+        },
+        global: { stubs: { teleport: true } },
+      });
+
+      wrapper.vm.formData.items = [
+        { medicineId: 1, medicineName: 'Obat A', quantity: 1, price: 100.005, discountType: 'percentage', discount: 0 },
+        { medicineId: 2, medicineName: 'Obat B', quantity: 1, price: 100.005, discountType: 'percentage', discount: 0 },
+      ];
+      await wrapper.vm.$nextTick();
+
+      expect(wrapper.vm.summaryTotals.subtotalGross).toBe(200.02);
+      expect(wrapper.vm.summaryTotals.totalAmount).toBe(200.02);
+    });
   });
 
   describe('InvoiceDetailModal', () => {
