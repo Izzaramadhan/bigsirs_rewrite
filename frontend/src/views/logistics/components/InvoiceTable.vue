@@ -32,6 +32,14 @@ const props = defineProps({
     type: String,
     default: ''
   },
+  exporting: {
+    type: Boolean,
+    default: false
+  },
+  exportError: {
+    type: String,
+    default: ''
+  },
   formatRupiah: {
     type: Function,
     required: true
@@ -57,6 +65,7 @@ const emit = defineEmits([
   'per-page-change',
   'view',
   'add',
+  'export',
   'retry',
   'reset-filters'
 ]);
@@ -93,26 +102,42 @@ const getSortIcon = (col) => {
           <span class="toolbar-label">baris per halaman</span>
         </div>
 
-        <span class="total-badge">
+        <span v-if="!loading && !error" class="toolbar-info">
           Menampilkan {{ items.length }} dari {{ paginationInfo.total }} faktur
         </span>
       </div>
 
       <div class="toolbar-right">
+        <button
+          type="button"
+          class="btn-outline btn-export"
+          :disabled="exporting"
+          @click="emit('export')"
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" />
+          </svg>
+          {{ exporting ? 'Mengekspor...' : 'Ekspor CSV' }}
+        </button>
         <div class="search-input-wrapper">
-          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg aria-hidden="true" class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="11" cy="11" r="8"></circle>
             <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
           </svg>
           <input
-            type="text"
+            type="search"
             class="form-input search-input"
             :value="searchQuery"
-            placeholder="Cari no faktur, supplier, atau obat..."
+            aria-label="Cari faktur"
+            placeholder="Cari nomor faktur, supplier, atau obat..."
             @input="emit('update:searchQuery', $event.target.value)"
           />
         </div>
       </div>
+    </div>
+
+    <div v-if="exportError" class="table-error-banner" role="alert">
+      {{ exportError }}
     </div>
 
     <!-- Error Banner -->
@@ -190,46 +215,6 @@ const getSortIcon = (col) => {
         </thead>
 
         <tbody>
-          <!-- Loading State -->
-          <tr v-if="loading && items.length === 0">
-            <td colspan="8" class="empty-cell">
-              <div class="loading-spinner-box">
-                <span class="loader"></span>
-                <span>Memuat data faktur...</span>
-              </div>
-            </td>
-          </tr>
-
-          <!-- Empty State -->
-          <tr v-else-if="!error && items.length === 0">
-            <td colspan="8" class="empty-cell">
-              <MasterDataEmptyState
-                :title="hasActiveFilters ? 'Tidak Ada Faktur yang Cocok' : 'Belum Ada Data Faktur'"
-                :description="hasActiveFilters ? 'Coba ubah atau reset filter pencarian Anda.' : 'Mulai tambahkan faktur pembelian obat dan alkes dari supplier.'"
-              >
-                <template #action>
-                  <button
-                    v-if="hasActiveFilters"
-                    type="button"
-                    class="btn-outline"
-                    @click="emit('reset-filters')"
-                  >
-                    Reset Filter
-                  </button>
-                  <button
-                    v-else
-                    type="button"
-                    class="btn-primary"
-                    @click="emit('add')"
-                  >
-                    + Tambah Faktur Baru
-                  </button>
-                </template>
-              </MasterDataEmptyState>
-            </td>
-          </tr>
-
-          <!-- Data Rows -->
           <tr v-for="(invoice, index) in items" :key="invoice.id">
             <td class="col-no text-center text-muted font-medium">
               {{ getRowNumber(index) }}
@@ -310,6 +295,33 @@ const getSortIcon = (col) => {
       </table>
     </div>
 
+    <div v-if="loading && !items.length" class="loading-spinner-box" role="status">
+      <span class="loader" aria-hidden="true"></span>
+      <span>Memuat data faktur...</span>
+    </div>
+    <div v-else-if="!error && !items.length" class="empty-state-wrapper">
+      <MasterDataEmptyState
+        :is-search="hasActiveFilters || Boolean(searchQuery.trim())"
+        title="Belum Ada Data Faktur"
+        message="Tambahkan faktur pembelian pertama untuk memulai."
+        search-message="Coba ubah kata kunci atau atur ulang filter."
+      >
+        <template #action>
+          <button
+            v-if="hasActiveFilters || searchQuery.trim()"
+            type="button"
+            class="btn-outline"
+            @click="emit('reset-filters')"
+          >
+            Reset Filter
+          </button>
+          <button v-else type="button" class="btn-primary" @click="emit('add')">
+            Tambah Faktur
+          </button>
+        </template>
+      </MasterDataEmptyState>
+    </div>
+
     <!-- Bottom Pagination -->
     <div class="table-pagination-wrapper">
       <MasterDataPagination
@@ -354,28 +366,42 @@ const getSortIcon = (col) => {
 }
 
 .per-page-select {
-  width: 72px;
-  padding: 0.35rem 0.5rem;
-  font-size: 0.85rem;
+  width: auto;
+  height: 34px;
+  padding: 0.35rem 1.75rem 0.35rem 0.65rem;
+  font-size: 0.82rem;
 }
 
-.toolbar-label {
-  font-size: 0.85rem;
+.toolbar-label,
+.toolbar-info {
+  font-size: 0.82rem;
   color: var(--color-text-secondary, #64748b);
 }
 
-.total-badge {
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.btn-export {
+  height: 36px;
+  padding: 0.45rem 0.85rem;
   font-size: 0.82rem;
-  font-weight: 600;
-  color: #475569;
-  background: #f1f5f9;
-  padding: 0.3rem 0.65rem;
-  border-radius: 999px;
+}
+
+.btn-export svg {
+  width: 15px;
+  height: 15px;
 }
 
 .search-input-wrapper {
   position: relative;
-  width: 280px;
+  width: 18rem;
+  max-width: 100%;
 }
 
 .search-icon {
@@ -390,6 +416,7 @@ const getSortIcon = (col) => {
 
 .search-input {
   width: 100%;
+  height: 36px;
   padding-left: 2.25rem;
   font-size: 0.85rem;
 }
@@ -430,7 +457,7 @@ const getSortIcon = (col) => {
 
 .data-table th {
   background: #f8fafc;
-  padding: 0.75rem 1rem;
+  padding: 0.85rem 1rem;
   text-align: left;
   font-size: 0.75rem;
   font-weight: 700;
@@ -442,9 +469,17 @@ const getSortIcon = (col) => {
 }
 
 .data-table td {
-  padding: 0.85rem 1rem;
-  border-bottom: 1px solid #f1f5f9;
+  padding: 0.95rem 1rem;
+  border-bottom: 1px solid var(--color-border-soft, #e8edf3);
   vertical-align: middle;
+}
+
+.data-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.data-table tbody tr:hover {
+  background: #f9fbfa;
 }
 
 .sortable-th {
@@ -546,12 +581,19 @@ const getSortIcon = (col) => {
   color: #64748b;
 }
 
-.empty-cell {
-  padding: 2rem;
+.empty-state-wrapper {
+  padding: 1.25rem;
 }
 
 .table-pagination-wrapper {
   padding: 0.75rem 1.25rem;
   border-top: 1px solid #e2e8f0;
+}
+
+@media (max-width: 640px) {
+  .toolbar-right,
+  .search-input-wrapper {
+    width: 100%;
+  }
 }
 </style>

@@ -13,7 +13,7 @@ final class QueryPosSales
      */
     public static function relations(): array
     {
-        return QueryGoodsIssues::relations();
+        return [...QueryGoodsIssues::relations(), 'posSaleState', 'items.posSalePrice'];
     }
 
     /**

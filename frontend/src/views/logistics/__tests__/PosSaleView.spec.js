@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import PosSaleView from '../PosSaleView.vue';
 import PosSaleTable from '../components/PosSaleTable.vue';
 import PosSaleFormModal from '../components/PosSaleFormModal.vue';
@@ -21,6 +21,7 @@ vi.mock('@/services/logistics/posSales.service', () => ({
     getWarehouseStocks: vi.fn(),
     createPosSale: vi.fn(),
     updatePosSale: vi.fn(),
+    finalizePosSale: vi.fn(),
     cancelPosSale: vi.fn(),
     deletePosSale: vi.fn(),
     addItem: vi.fn(),
@@ -187,14 +188,14 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(composable.errorMessage.value).toBe('Koneksi API gagal');
     });
 
-    it('returns error without faking local success when write routes are withheld (405/404)', async () => {
+    it('keeps the list unchanged when a write fails', async () => {
       await composable.fetchSales();
       const countBefore = composable.sales.value.length;
 
       posSalesService.createPosSale.mockRejectedValueOnce({ response: { status: 405 } });
-      const resCreate = await composable.createSale({ pembeli: 'Pasien Baru' }, false);
+      const resCreate = await composable.createSale({ customer_name: 'Pasien Baru' });
       expect(resCreate.success).toBe(false);
-      expect(resCreate.message).toContain('ditahan');
+      expect(resCreate.message).toContain('Gagal membuat draf');
       expect(composable.sales.value.length).toBe(countBefore);
 
       posSalesService.cancelPosSale.mockRejectedValueOnce({ response: { status: 404 } });
@@ -278,8 +279,8 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
     });
   });
 
-  describe('PosSaleTable Component (Simplified 4 Columns)', () => {
-    it('renders table headers: No., Tanggal, Pembeli, Aksi', () => {
+  describe('PosSaleTable Component', () => {
+    it('renders transaction headers and status', () => {
       const items = [
         {
           id: 1,
@@ -291,7 +292,8 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
           id: 2,
           sale_date: '2026-09-15',
           formatted_date: '15-09-2026',
-          buyer_name: 'Bpk. Rahmat Hidayat'
+          buyer_name: 'Bpk. Rahmat Hidayat',
+          status: 'draft'
         }
       ];
 
@@ -311,7 +313,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       });
 
       const ths = wrapper.findAll('thead th');
-      expect(ths.length).toBe(4);
+      expect(ths.length).toBe(5);
       expect(wrapper.text()).toContain('No.');
       expect(wrapper.text()).toContain('Tanggal');
       expect(wrapper.text()).toContain('Pembeli');
@@ -320,24 +322,45 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(wrapper.text()).toContain('Person 45655962');
       expect(wrapper.text()).toContain('15-09-2026');
       expect(wrapper.text()).toContain('Bpk. Rahmat Hidayat');
+      expect(wrapper.text()).toContain('Draf');
     });
 
-    it('emits export event on Ekspor CSV click and retry event on error banner', async () => {
+    it('allows export with results and shows only recovery for a load error', async () => {
       const wrapper = mount(PosSaleTable, {
         props: {
-          items: [],
-          paginationInfo: { current_page: 1, per_page: 10, total: 0, last_page: 1 },
-          loading: false,
-          error: 'Gagal memuat data penjualan bebas'
+          items: [{ id: 1, buyer_name: 'Pembeli Uji' }],
+          paginationInfo: { current_page: 1, per_page: 10, total: 1, last_page: 1 },
+          loading: false
         }
       });
 
       await wrapper.find('button.btn-export-csv').trigger('click');
       expect(wrapper.emitted('export')).toBeTruthy();
 
+      await wrapper.setProps({ items: [], error: 'Gagal memuat data penjualan bebas' });
       expect(wrapper.text()).toContain('Gagal memuat data penjualan bebas');
+      expect(wrapper.text()).not.toContain('Belum ada transaksi');
+      expect(wrapper.find('button.btn-export-csv').element.disabled).toBe(true);
       await wrapper.find('button.btn-retry-table').trigger('click');
       expect(wrapper.emitted('retry')).toBeTruthy();
+    });
+
+    it('distinguishes empty history from empty search results', async () => {
+      const wrapper = mount(PosSaleTable, {
+        props: {
+          items: [],
+          paginationInfo: { current_page: 1, per_page: 10, total: 0, last_page: 1 }
+        }
+      });
+
+      expect(wrapper.text()).toContain('Belum ada transaksi Penjualan Bebas');
+      expect(wrapper.find('.btn-clear-search').exists()).toBe(false);
+      expect(wrapper.find('button.btn-export-csv').element.disabled).toBe(true);
+
+      await wrapper.setProps({ search: 'Pembeli Uji' });
+      expect(wrapper.text()).toContain('Pencarian Tidak Ditemukan');
+      await wrapper.find('.btn-clear-search').trigger('click');
+      expect(wrapper.emitted('reset-filter')).toHaveLength(1);
     });
 
     it('renders Detail action button only (read-only) and emits view event', async () => {
@@ -395,22 +418,57 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       await wrapper.find('form').trigger('submit.prevent');
 
       expect(wrapper.emitted('submit')).toBeTruthy();
-      expect(wrapper.emitted('submit')[0][0].pembeli).toBe('Person 45655962');
+      expect(wrapper.emitted('submit')[0][0].customer_name).toBe('Person 45655962');
     });
   });
 
   describe('PosSaleView Full Integration', () => {
-    it('mounts view in read-only mode with Mode Baca Saja notice and without unsupported write buttons', async () => {
-      const wrapper = mount(PosSaleView);
-      await new Promise((r) => setTimeout(r, 20));
+    it('creates a draft and opens its detail page', async () => {
+      posSalesService.createPosSale.mockResolvedValueOnce({ data: { id: 12, status: 'draft' } });
+      const wrapper = mount(PosSaleView, { global: { stubs: { teleport: true } } });
+      await flushPromises();
 
       expect(wrapper.text()).toContain('Logistik');
       expect(wrapper.text()).toContain('Penjualan Bebas');
-      expect(wrapper.text()).toContain('SIMRS-LOG');
-      expect(wrapper.text()).toContain('Mode Baca Saja');
-      expect(wrapper.text()).not.toContain('Tambah Penjualan Bebas');
-      expect(wrapper.find('.btn-edit').exists()).toBe(false);
-      expect(wrapper.find('.btn-delete').exists()).toBe(false);
+      await wrapper.get('.btn-add-sale').trigger('click');
+      await wrapper.get('#input-pos-sale-date').setValue('2026-12-09');
+      await wrapper.get('#input-pos-sale-customer').setValue('Pembeli Uji');
+      await wrapper.get('form').trigger('submit');
+      await flushPromises();
+
+      expect(posSalesService.createPosSale).toHaveBeenCalledWith({
+        transaction_date: '2026-12-09',
+        customer_name: 'Pembeli Uji'
+      });
+      expect(mockPush).toHaveBeenCalledWith({ name: 'logistics.pos.detail', params: { id: 12 } });
+    });
+
+    it('keeps the applied search when paging, retrying or exporting the list', async () => {
+      posSalesService.getPosSales.mockImplementation(async ({ page, per_page }) => ({
+        data: [{ id: page, buyer_name: 'Pembeli Uji' }],
+        meta: { current_page: page, per_page, total: 20, last_page: 2 }
+      }));
+      posSalesService.exportCsv.mockRejectedValueOnce(new Error('Ekspor gagal'));
+      const wrapper = mount(PosSaleView);
+      await flushPromises();
+
+      await wrapper.find('#table-search-input').setValue('Pembeli Uji');
+      await vi.waitFor(() => expect(posSalesService.getPosSales).toHaveBeenLastCalledWith({
+        page: 1, per_page: 10, search: 'Pembeli Uji'
+      }));
+      expect(posSalesService.getPosSales).toHaveBeenCalledTimes(2);
+
+      posSalesService.getPosSales.mockRejectedValueOnce(new Error('Koneksi API gagal'));
+      wrapper.getComponent(PosSaleTable).vm.$emit('page-change', 2);
+      await flushPromises();
+      await wrapper.find('.btn-retry-table').trigger('click');
+      await flushPromises();
+      expect(posSalesService.getPosSales).toHaveBeenLastCalledWith({
+        page: 2, per_page: 10, search: 'Pembeli Uji'
+      });
+
+      await wrapper.find('.btn-export-csv').trigger('click');
+      expect(posSalesService.exportCsv).toHaveBeenCalledWith({ search: 'Pembeli Uji' });
     });
   });
 
@@ -575,12 +633,50 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(wrapper.text()).toContain('INFO');
       expect(wrapper.text()).toContain('Person Test');
       expect(wrapper.text()).toContain('Amoxan Drop');
-      expect(wrapper.text()).toContain('Estimasi Total :');
-      expect(wrapper.text()).toContain('Print Nota Nonaktif (Estimasi)');
+      expect(wrapper.text()).toContain('Estimasi Total');
+      expect(wrapper.text()).toContain('Cetak Nota (Estimasi)');
       expect(wrapper.find('.btn-print-nota').attributes('disabled')).toBeDefined();
       expect(wrapper.find('.form-card').exists()).toBe(false);
       expect(wrapper.find('.detail-table .btn-edit').exists()).toBe(false);
       expect(wrapper.find('.detail-table .btn-delete').exists()).toBe(false);
+    });
+
+    it('finalizes a draft with payment and cancels the completed sale with a reason', async () => {
+      const draft = {
+        id: 1,
+        buyer_name: 'Pembeli Uji',
+        sale_date: '2026-12-09',
+        status: 'draft',
+        price_is_estimated: false,
+        items: [{ id: 7, medicine_name: 'Vitamin Uji', quantity: 2, unit_price: 500, subtotal: 1000 }]
+      };
+      const completed = { ...draft, status: 'completed', payment_method: 'tunai' };
+      posSalesService.getPosSale.mockResolvedValueOnce({ data: draft });
+      posSalesService.finalizePosSale.mockResolvedValueOnce({ data: completed });
+      posSalesService.cancelPosSale.mockResolvedValueOnce({
+        data: { ...completed, status: 'cancelled', cancel_reason: 'Barang dikembalikan' }
+      });
+      const wrapper = mount(PosSaleDetailView, {
+        global: { stubs: { teleport: true, RouterLink: { template: '<a><slot /></a>' } } }
+      });
+      await flushPromises();
+
+      expect(wrapper.find('.form-card').exists()).toBe(true);
+      await wrapper.findAll('button').find(button => button.text() === 'Selesaikan Penjualan').trigger('click');
+      await wrapper.get('#pos-payment-method').setValue('tunai');
+      await wrapper.get('#pos-sale-action-form').trigger('submit');
+      await flushPromises();
+      expect(posSalesService.finalizePosSale).toHaveBeenCalledWith(1, 'tunai');
+      expect(wrapper.find('.form-card').exists()).toBe(false);
+      expect(wrapper.get('.btn-print-nota').element.disabled).toBe(false);
+
+      await wrapper.findAll('button').find(button => button.text() === 'Batalkan Penjualan').trigger('click');
+      await wrapper.get('#pos-cancel-reason').setValue('Barang dikembalikan');
+      await wrapper.get('#pos-sale-action-form').trigger('submit');
+      await flushPromises();
+      expect(posSalesService.cancelPosSale).toHaveBeenCalledWith(1, 'Barang dikembalikan');
+      expect(wrapper.text()).toContain('Barang dikembalikan');
+      expect(wrapper.get('.btn-print-nota').element.disabled).toBe(true);
     });
 
     it('shows error banner and retries loading sale detail when Coba Lagi is clicked', async () => {

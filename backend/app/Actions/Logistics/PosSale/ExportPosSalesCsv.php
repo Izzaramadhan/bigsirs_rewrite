@@ -5,6 +5,7 @@ namespace App\Actions\Logistics\PosSale;
 use App\Http\Requests\Logistics\PosSale\ListPosSalesRequest;
 use App\Models\Logistics\GoodsIssueDetail;
 use App\Models\Logistics\Invoice;
+use App\Models\Logistics\PosSaleState;
 use App\Support\SimpleXlsxWriter;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -31,20 +32,26 @@ final class ExportPosSalesCsv
                 'Pembeli',
                 'Jumlah Item',
                 'Total Kuantitas',
-                'Estimasi Total',
+                'Total',
                 'Gudang',
+                'Status',
+                'Sumber Nominal',
             ]);
 
             foreach ($sales as $index => $sale) {
                 $totalQty = 0.0;
                 $totalAmount = 0.0;
                 $warehouses = [];
+                $state = $sale->posSaleState;
+                $estimated = $state === null;
 
                 foreach ($sale->items as $detail) {
                     /** @var GoodsIssueDetail $detail */
                     $qty = (float) ($detail->jumlah ?? 0);
                     $stock = $detail->stockLog;
-                    $unitPrice = $detail->resolveUnitPrice();
+                    $recordedPrice = $detail->recordedPosSalePrice();
+                    $unitPrice = $recordedPrice ?? $detail->resolveUnitPrice();
+                    $estimated = $estimated || $recordedPrice === null;
                     $totalQty += $qty;
                     $totalAmount += round($qty * $unitPrice, 2);
 
@@ -67,6 +74,13 @@ final class ExportPosSalesCsv
                     (string) round($totalQty, 2),
                     (string) round($totalAmount, 2),
                     SimpleXlsxWriter::sanitizeFormula($warehouseSummary),
+                    match ($state?->status) {
+                        PosSaleState::DRAFT => 'Draf',
+                        PosSaleState::COMPLETED => 'Selesai',
+                        PosSaleState::CANCELLED => 'Dibatalkan',
+                        default => 'Riwayat',
+                    },
+                    $estimated ? 'Estimasi harga saat ini' : 'Harga tercatat',
                 ]);
             }
 

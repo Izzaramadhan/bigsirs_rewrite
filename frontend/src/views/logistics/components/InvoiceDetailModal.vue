@@ -234,19 +234,21 @@ const emit = defineEmits(['close', 'retry']);
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.5);
+  background: rgba(15, 23, 42, 0.6);
+  backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 50;
+  z-index: 1050;
   padding: 1rem;
 }
 
 .detail-modal {
   max-width: 960px;
-  width: 95vw;
-  background: #ffffff;
-  border-radius: 12px;
+  width: 100%;
+  background: var(--color-card-bg, #ffffff);
+  border-radius: 14px;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -257,19 +259,21 @@ const emit = defineEmits(['close', 'retry']);
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 1.15rem 1.5rem;
-  border-bottom: 1px solid #e2e8f0;
+  flex-shrink: 0;
+  padding: 1.25rem 1.5rem;
+  border-bottom: 1px solid var(--color-border-soft, #e2e8f0);
 }
 
 .header-left {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.75rem;
 }
 
 .modal-title {
   margin: 0;
-  font-size: 1.05rem;
+  font-size: 1.15rem;
   font-weight: 700;
   color: #17243d;
 }
@@ -288,6 +292,7 @@ const emit = defineEmits(['close', 'retry']);
   background: transparent;
   width: 32px;
   height: 32px;
+  flex-shrink: 0;
   cursor: pointer;
   color: #64748b;
 }
@@ -299,9 +304,11 @@ const emit = defineEmits(['close', 'retry']);
 
 .modal-footer {
   padding: 1rem 1.5rem;
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid var(--color-border-soft, #e2e8f0);
   display: flex;
   justify-content: flex-end;
+  flex-shrink: 0;
+  background: #f8fafc;
 }
 
 .detail-state-box {

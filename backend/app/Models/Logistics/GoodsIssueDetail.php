@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Table;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * @property int $id
@@ -26,6 +27,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read GoodsIssue|null $goodsIssue
  * @property-read StockLog|null $stockLog
  * @property-read User|null $editor
+ * @property-read PosSaleItemPrice|null $posSalePrice
  */
 #[Table('lgs_pengeluaran_detail', timestamps: false)]
 #[Fillable([
@@ -73,6 +75,17 @@ final class GoodsIssueDetail extends Model implements MarksDeletedRows
     public function editor(): BelongsTo
     {
         return $this->belongsTo(User::class, 'id_user')->withDeleted();
+    }
+
+    /** @return HasOne<PosSaleItemPrice, $this> */
+    public function posSalePrice(): HasOne
+    {
+        return $this->hasOne(PosSaleItemPrice::class, 'id_lgs_pengeluaran_detail');
+    }
+
+    public function recordedPosSalePrice(): ?float
+    {
+        return $this->relationLoaded('posSalePrice') ? $this->posSalePrice?->unit_price : null;
     }
 
     /**

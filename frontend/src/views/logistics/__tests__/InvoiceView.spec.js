@@ -164,7 +164,8 @@ describe('Logistics Faktur (Invoice) Module', () => {
       await filterBtn.trigger('click');
       await flushPromises();
 
-      const exportBtn = wrapper.findAll('button').find((b) => b.text().includes('Export CSV'));
+      const exportBtn = wrapper.get('button.btn-export');
+      expect(exportBtn.text()).toBe('Ekspor CSV');
       await exportBtn.trigger('click');
       await flushPromises();
 

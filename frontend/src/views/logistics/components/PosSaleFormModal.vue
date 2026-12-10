@@ -17,6 +17,14 @@ const props = defineProps({
   isSubmitting: {
     type: Boolean,
     default: false
+  },
+  apiErrors: {
+    type: Object,
+    default: () => ({})
+  },
+  errorMessage: {
+    type: String,
+    default: ''
   }
 });
 
@@ -94,7 +102,7 @@ const handleCustomerInput = (e) => {
 const initForm = () => {
   errors.value = {};
   if (props.saleToEdit) {
-    let rawDate = props.saleToEdit.date || props.saleToEdit.transaction_date || props.saleToEdit.transactionDate || '';
+    let rawDate = props.saleToEdit.sale_date || props.saleToEdit.date || props.saleToEdit.transaction_date || '';
     if (rawDate && rawDate.includes('T')) {
       rawDate = rawDate.split('T')[0];
     } else if (rawDate && rawDate.includes(' ')) {
@@ -102,7 +110,7 @@ const initForm = () => {
     }
     formData.date = rawDate || getTodayDate();
     formData.customerId = props.saleToEdit.customerId || props.saleToEdit.customer_id || '';
-    formData.customerName = props.saleToEdit.pembeli || props.saleToEdit.customerName || props.saleToEdit.customer_name || '';
+    formData.customerName = props.saleToEdit.buyer_name || props.saleToEdit.pembeli || props.saleToEdit.customer_name || '';
     customerSearch.value = formData.customerName;
 
     // If customerId is not set, try to match by name
@@ -161,16 +169,12 @@ const handleSubmit = () => {
 
   emit('submit', {
     transaction_date: formData.date,
-    date: formData.date,
-    customer_id: formData.customerId || null,
-    customerId: formData.customerId || null,
-    customer_name: formData.customerName,
-    customerName: formData.customerName,
-    pembeli: formData.customerName
+    customer_name: formData.customerName.trim()
   });
 };
 
 const handleClose = () => {
+  if (props.isSubmitting) return;
   isCustomerDropdownOpen.value = false;
   emit('close');
 };
@@ -183,7 +187,7 @@ const handleClose = () => {
       class="modal-overlay"
       @click.self="handleClose"
     >
-      <div class="modal-card">
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pos-sale-form-title">
         <!-- Modal Header -->
         <div class="modal-header">
           <div class="header-title-box">
@@ -195,7 +199,7 @@ const handleClose = () => {
                 <line x1="23" y1="11" x2="17" y2="11"></line>
               </svg>
             </span>
-            <h3 class="modal-title">
+            <h3 id="pos-sale-form-title" class="modal-title">
               {{ saleToEdit ? 'Edit Penjualan Bebas' : 'Tambah Penjualan Bebas' }}
             </h3>
           </div>
@@ -215,6 +219,7 @@ const handleClose = () => {
         <!-- Modal Form Body -->
         <form @submit.prevent="handleSubmit">
           <div class="modal-body">
+            <p v-if="errorMessage" class="invalid-feedback" role="alert">{{ errorMessage }}</p>
             <!-- 1. Tanggal -->
             <div class="form-group">
               <label for="input-pos-sale-date" class="form-label">
@@ -225,11 +230,11 @@ const handleClose = () => {
                 v-model="formData.date"
                 type="date"
                 class="form-control"
-                :class="{ 'is-invalid': errors.date }"
+                :class="{ 'is-invalid': errors.date || apiErrors.transaction_date }"
                 required
               />
-              <span v-if="errors.date" class="invalid-feedback">
-                {{ errors.date }}
+              <span v-if="errors.date || apiErrors.transaction_date" class="invalid-feedback">
+                {{ errors.date || apiErrors.transaction_date?.[0] }}
               </span>
             </div>
 
@@ -243,16 +248,20 @@ const handleClose = () => {
                   id="input-pos-sale-customer"
                   type="text"
                   class="form-control"
-                  :class="{ 'is-invalid': errors.customerName }"
+                  :class="{ 'is-invalid': errors.customerName || apiErrors.customer_name }"
                   :value="customerSearch"
-                  placeholder="Ketik atau pilih nama pembeli..."
+                  placeholder="Nama pembeli"
                   autocomplete="off"
+                  maxlength="100"
+                  required
                   @input="handleCustomerInput"
                   @focus="isCustomerDropdownOpen = true"
                 />
                 <button
+                  v-if="customers.length"
                   type="button"
                   class="dropdown-toggle-btn"
+                  aria-label="Pilih pembeli"
                   @click="isCustomerDropdownOpen = !isCustomerDropdownOpen"
                 >
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -263,7 +272,7 @@ const handleClose = () => {
 
               <!-- Customer Dropdown List -->
               <div
-                v-if="isCustomerDropdownOpen"
+                v-if="isCustomerDropdownOpen && customers.length"
                 class="customer-dropdown-menu"
               >
                 <div
@@ -283,8 +292,8 @@ const handleClose = () => {
                   <span v-if="c.code" class="cust-code text-muted text-xs">({{ c.code }})</span>
                 </div>
               </div>
-              <span v-if="errors.customerName" class="invalid-feedback">
-                {{ errors.customerName }}
+              <span v-if="errors.customerName || apiErrors.customer_name" class="invalid-feedback">
+                {{ errors.customerName || apiErrors.customer_name?.[0] }}
               </span>
             </div>
           </div>
@@ -309,7 +318,7 @@ const handleClose = () => {
                 <polyline points="17 21 17 13 7 13 7 21"></polyline>
                 <polyline points="7 3 7 8 15 8"></polyline>
               </svg>
-              <span>{{ isSubmitting ? 'Menyimpan...' : 'Simpan' }}</span>
+              <span>{{ isSubmitting ? 'Menyimpan...' : (saleToEdit ? 'Simpan Perubahan' : 'Buat Draf') }}</span>
             </button>
           </div>
         </form>

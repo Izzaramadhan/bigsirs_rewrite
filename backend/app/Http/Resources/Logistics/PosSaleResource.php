@@ -18,6 +18,8 @@ final class PosSaleResource extends JsonResource
         $employee = $sale->relationLoaded('employee') ? $sale->employee : null;
         $person = $employee !== null && $employee->relationLoaded('person') ? $employee->person : null;
         $editor = $sale->relationLoaded('editor') ? $sale->editor : null;
+        $state = $sale->relationLoaded('posSaleState') ? $sale->posSaleState : null;
+        $estimated = $state === null;
 
         $officerName = $person !== null && trim((string) $person->nama) !== ''
             ? $person->nama
@@ -34,7 +36,9 @@ final class PosSaleResource extends JsonResource
                 /** @var GoodsIssueDetail $detail */
                 $qty = (float) ($detail->jumlah ?? 0);
                 $stockLog = $detail->relationLoaded('stockLog') ? $detail->stockLog : null;
-                $unitPrice = $detail->resolveUnitPrice();
+                $recordedPrice = $detail->recordedPosSalePrice();
+                $unitPrice = $recordedPrice ?? $detail->resolveUnitPrice();
+                $estimated = $estimated || $recordedPrice === null;
                 $totalQty += $qty;
                 $totalAmount += round($qty * $unitPrice, 2);
 
@@ -58,14 +62,19 @@ final class PosSaleResource extends JsonResource
             'officer_id' => $sale->id_pegawai,
             'officer_name' => $officerName,
             'flag' => $sale->flag,
+            'status' => $state->status ?? 'historical',
+            'payment_method' => $state?->payment_method,
+            'completed_at' => $state?->completed_at?->toIso8601String(),
+            'cancelled_at' => $state?->cancelled_at?->toIso8601String(),
+            'cancel_reason' => $state?->cancel_reason,
             'warehouse_names' => array_values($warehouseNames),
             'warehouse_summary' => $warehouseNames !== [] ? implode(', ', $warehouseNames) : '-',
             'item_count' => $itemCount,
             'total_quantity' => round($totalQty, 2),
             'total_amount' => round($totalAmount, 2),
             'formatted_total_amount' => 'Rp '.number_format($totalAmount, 0, ',', '.'),
-            'price_is_estimated' => true,
-            'price_source' => 'current_stock_or_master',
+            'price_is_estimated' => $estimated,
+            'price_source' => $estimated ? 'current_stock_or_master' : 'recorded',
             'editor_name' => $editor !== null ? $editor->nama : null,
             'created_at' => $sale->created_at?->toIso8601String(),
             'updated_at' => $sale->updated_at?->toIso8601String(),

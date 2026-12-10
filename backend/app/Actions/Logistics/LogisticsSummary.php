@@ -33,16 +33,23 @@ final class LogisticsSummary
      * @param  EloquentBuilder<GoodsIssue>  $documentIds
      * @return array{quantity: float, value: float}
      */
-    public static function outgoingTotals(EloquentBuilder $documentIds): array
+    public static function outgoingTotals(EloquentBuilder $documentIds, bool $usePosSalePrices = false): array
     {
-        return self::totals(DB::table('lgs_pengeluaran_detail as d')
+        $rows = DB::table('lgs_pengeluaran_detail as d')
             ->leftJoin('lgs_log_stok as s', 'd.id_lgs_log_stok', '=', 's.id')
             ->leftJoin('lgs_faktur_detail as fd', 's.id_lgs_faktur_detail', '=', 'fd.id')
             ->leftJoin('ref_obat as o', 'fd.id_obat', '=', 'o.id')
             ->whereIn('d.id_lgs_pengeluaran', $documentIds)
             ->whereNull('d.deleted_at')
-            ->where('d.status', 1)
-            ->selectRaw('d.jumlah as qty, (CASE WHEN s.harga_jual > 0 THEN s.harga_jual WHEN o.harga_jual > 0 THEN o.harga_jual ELSE 0 END) as unit_price'));
+            ->where('d.status', 1);
+
+        $price = 'CASE WHEN s.harga_jual > 0 THEN s.harga_jual WHEN o.harga_jual > 0 THEN o.harga_jual ELSE 0 END';
+        if ($usePosSalePrices) {
+            $rows->leftJoin('lgs_pos_sale_item_prices as psp', 'psp.id_lgs_pengeluaran_detail', '=', 'd.id');
+            $price = 'COALESCE(psp.unit_price, '.$price.')';
+        }
+
+        return self::totals($rows->selectRaw('d.jumlah as qty, '.$price.' as unit_price'));
     }
 
     /** @return array{quantity: float, value: float} */

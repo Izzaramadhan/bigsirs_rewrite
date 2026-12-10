@@ -20,7 +20,8 @@ final class PosSaleDetailResource extends JsonResource
         $medicine = $fakturDetail !== null && $fakturDetail->relationLoaded('medicine') ? $fakturDetail->medicine : null;
         $unit = $medicine !== null && $medicine->relationLoaded('unit') ? $medicine->unit : null;
 
-        $unitPrice = $detail->resolveUnitPrice();
+        $recordedPrice = $detail->recordedPosSalePrice();
+        $unitPrice = $recordedPrice ?? $detail->resolveUnitPrice();
 
         $quantity = (float) ($detail->jumlah ?? 0);
         $subtotal = round($quantity * $unitPrice, 2);
@@ -44,8 +45,8 @@ final class PosSaleDetailResource extends JsonResource
             'formatted_price' => 'Rp '.number_format($unitPrice, 0, ',', '.'),
             'subtotal' => $subtotal,
             'formatted_subtotal' => 'Rp '.number_format($subtotal, 0, ',', '.'),
-            'price_is_estimated' => true,
-            'price_source' => 'current_stock_or_master',
+            'price_is_estimated' => $recordedPrice === null,
+            'price_source' => $recordedPrice === null ? 'current_stock_or_master' : 'recorded',
         ];
     }
 }

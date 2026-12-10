@@ -1,7 +1,8 @@
 <script setup>
-import { ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import MasterDataPagination from '@/components/master-data/shared/MasterDataPagination.vue';
 import MasterDataEmptyState from '@/components/master-data/shared/MasterDataEmptyState.vue';
+import PosSaleStatusBadge from './PosSaleStatusBadge.vue';
 
 const props = defineProps({
   items: {
@@ -44,21 +45,25 @@ const emit = defineEmits([
 ]);
 
 const localSearch = ref(props.search);
+const hasSearch = computed(() => Boolean(props.search.trim()));
 let searchTimeout = null;
 
 watch(
   () => props.search,
   (newVal) => {
+    clearTimeout(searchTimeout);
     localSearch.value = newVal;
   }
 );
+
+onBeforeUnmount(() => clearTimeout(searchTimeout));
 
 const handleSearchInput = (e) => {
   const val = e.target.value;
   localSearch.value = val;
   clearTimeout(searchTimeout);
   searchTimeout = setTimeout(() => {
-    emit('search', val);
+    emit('search', val.trim());
   }, 300);
 };
 
@@ -112,7 +117,7 @@ const formatDate = (item) => {
             <option :value="50">50</option>
             <option :value="100">100</option>
           </select>
-          <span class="records-text">records</span>
+          <span class="records-text">per halaman</span>
         </label>
       </div>
 
@@ -120,20 +125,20 @@ const formatDate = (item) => {
         <button
           type="button"
           class="btn-export-csv"
-          :disabled="loading || exporting"
+          :disabled="loading || exporting || !!error || !paginationInfo.total || localSearch.trim() !== search"
           @click="emit('export')"
         >
           {{ exporting ? 'Mengekspor...' : 'Ekspor CSV' }}
         </button>
 
         <div class="search-input-wrapper">
-          <label for="table-search-input" class="search-label">Search:</label>
+          <label for="table-search-input" class="search-label">Cari</label>
           <input
             id="table-search-input"
             type="text"
             class="search-input"
             :value="localSearch"
-            placeholder="Cari data..."
+            placeholder="Nama pembeli"
             @input="handleSearchInput"
           />
         </div>
@@ -148,14 +153,29 @@ const formatDate = (item) => {
       </button>
     </div>
 
-    <!-- Table Responsive Wrapper -->
-    <div class="table-responsive">
+    <MasterDataEmptyState
+      v-else-if="!loading && items.length === 0"
+      class="pos-empty-state"
+      :is-search="hasSearch"
+      title="Belum ada transaksi Penjualan Bebas"
+      message="Transaksi yang tercatat di SIMRS akan muncul di sini."
+      search-message="Coba nama lain atau hapus pencarian untuk melihat semua transaksi."
+    >
+      <template v-if="hasSearch" #action>
+        <button type="button" class="btn-clear-search" @click="emit('reset-filter')">
+          Hapus Pencarian
+        </button>
+      </template>
+    </MasterDataEmptyState>
+
+    <div v-else class="table-responsive" :aria-busy="loading">
       <table class="pos-table">
         <thead>
           <tr>
             <th class="col-no text-center">No.</th>
             <th class="col-date">Tanggal</th>
             <th class="col-customer">Pembeli</th>
+            <th>Status</th>
             <th class="col-actions text-center">Aksi</th>
           </tr>
         </thead>
@@ -167,21 +187,10 @@ const formatDate = (item) => {
               <td class="text-center"><div class="skeleton-pill skel-no"></div></td>
               <td><div class="skeleton-line skel-date"></div></td>
               <td><div class="skeleton-line skel-customer"></div></td>
+              <td><div class="skeleton-pill skel-actions"></div></td>
               <td class="text-center"><div class="skeleton-pill skel-actions"></div></td>
             </tr>
           </template>
-
-          <!-- Empty State -->
-          <tr v-else-if="items.length === 0">
-            <td colspan="4" class="empty-cell">
-              <MasterDataEmptyState
-                title="Data Penjualan Bebas Tidak Ditemukan"
-                description="Belum ada transaksi penjualan bebas yang tersimpan atau cocok dengan pencarian Anda."
-                action-label="Reset Filter"
-                @action="emit('reset-filter')"
-              />
-            </td>
-          </tr>
 
           <!-- Normal Table Rows -->
           <tr
@@ -209,6 +218,10 @@ const formatDate = (item) => {
               </span>
             </td>
 
+            <td>
+              <PosSaleStatusBadge :value="item.status || 'historical'" />
+            </td>
+
             <!-- 4. Aksi (Detail Baca Saja) -->
             <td class="col-actions text-center">
               <div class="action-buttons-group">
@@ -231,9 +244,9 @@ const formatDate = (item) => {
     </div>
 
     <!-- Table Pagination Footer -->
-    <div class="table-pagination-wrapper">
+    <div v-if="!loading && !error && items.length" class="table-pagination-wrapper">
       <div class="pagination-info text-muted">
-        Showing {{ paginationInfo.from || 0 }} to {{ paginationInfo.to || 0 }} of {{ paginationInfo.total || 0 }} entries
+        Menampilkan {{ paginationInfo.from }}–{{ paginationInfo.to }} dari {{ paginationInfo.total }} transaksi
       </div>
       <MasterDataPagination
         :pagination="paginationInfo"
@@ -434,10 +447,9 @@ const formatDate = (item) => {
   color: #dc2626;
 }
 
-/* Empty Cell */
-.empty-cell {
-  padding: 3rem 1.5rem !important;
-  text-align: center;
+.pos-empty-state {
+  padding: 2rem 1rem;
+  border: 0;
 }
 
 /* Skeletons */
@@ -507,7 +519,8 @@ const formatDate = (item) => {
   flex-wrap: wrap;
 }
 
-.btn-export-csv {
+.btn-export-csv,
+.btn-clear-search {
   padding: 0.38rem 0.85rem;
   border-radius: 6px;
   border: 1px solid #cbd5e1;
@@ -518,7 +531,8 @@ const formatDate = (item) => {
   cursor: pointer;
 }
 
-.btn-export-csv:hover:not(:disabled) {
+.btn-export-csv:hover:not(:disabled),
+.btn-clear-search:hover {
   background: #f8fafc;
 }
 
@@ -532,7 +546,7 @@ const formatDate = (item) => {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  margin: 0.75rem 1.25rem 0;
+  margin: 0.75rem 1.25rem;
   padding: 0.7rem 1rem;
   background: #fef2f2;
   border: 1px solid #fecaca;

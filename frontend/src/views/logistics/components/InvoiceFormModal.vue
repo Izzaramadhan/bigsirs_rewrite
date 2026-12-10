@@ -1171,24 +1171,26 @@ const handleConfirmDiscard = () => {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.5);
+  background: rgba(15, 23, 42, 0.6);
+  backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 50;
+  z-index: 1050;
   padding: 1rem;
 }
 
 .sub-modal-overlay {
-  z-index: 60;
+  z-index: 1060;
 }
 
 .invoice-modal-container {
   max-width: 1180px;
-  width: 95vw;
+  width: 100%;
   max-height: 92vh;
-  background: #ffffff;
+  background: var(--color-card-bg, #ffffff);
   border-radius: 14px;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -1198,8 +1200,9 @@ const handleConfirmDiscard = () => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 1.15rem 1.5rem;
-  border-bottom: 1px solid #e2e8f0;
+  flex-shrink: 0;
+  padding: 1.25rem 1.5rem;
+  border-bottom: 1px solid var(--color-border-soft, #e2e8f0);
 }
 
 .header-content {
@@ -1211,6 +1214,7 @@ const handleConfirmDiscard = () => {
 .header-icon {
   width: 40px;
   height: 40px;
+  flex-shrink: 0;
   border-radius: 10px;
   background: #dff7f4;
   color: #087f78;
@@ -1226,7 +1230,7 @@ const handleConfirmDiscard = () => {
 
 .modal-header h3 {
   margin: 0;
-  font-size: 1.1rem;
+  font-size: 1.15rem;
   font-weight: 700;
   color: #17243d;
 }
@@ -1242,6 +1246,7 @@ const handleConfirmDiscard = () => {
   background: transparent;
   width: 32px;
   height: 32px;
+  flex-shrink: 0;
   cursor: pointer;
   color: #64748b;
 }
@@ -1631,11 +1636,13 @@ const handleConfirmDiscard = () => {
 
 .modal-footer {
   padding: 1rem 1.5rem;
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid var(--color-border-soft, #e2e8f0);
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  flex-shrink: 0;
   gap: 0.75rem;
-  background: #ffffff;
+  background: #f8fafc;
 }
 
 .btn-cancel {

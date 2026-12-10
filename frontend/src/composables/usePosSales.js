@@ -216,135 +216,54 @@ export function usePosSales() {
     }
   };
 
-  const formatWriteUnavailableMessage = (err, fallbackMessage) => {
-    if (err?.response?.status === 405 || err?.response?.status === 404) {
-      return 'Jalur simpan/ubah Penjualan Bebas masih ditahan sampai skema status bayar, metode bayar, dan pembatalan diputuskan.';
-    }
-    return err?.response?.data?.message || fallbackMessage;
-  };
-
-  // Create Sale
-  const createSale = async (payload, isDraft = false) => {
+  const writeSale = async (request, fallbackMessage) => {
     submitting.value = true;
     try {
-      const res = await posSalesService.createPosSale({
-        ...payload,
-        is_draft: isDraft
-      });
-      await fetchSales();
-      return { success: true, data: res?.data || res };
+      const response = await request();
+      return { success: true, data: response?.data ?? response };
     } catch (err) {
       return {
         success: false,
         errors: err?.response?.data?.errors || {},
-        message: formatWriteUnavailableMessage(err, 'Gagal menyimpan data penjualan bebas.')
+        message: err?.response?.data?.message || fallbackMessage
       };
     } finally {
       submitting.value = false;
     }
   };
 
-  // Update sale header
-  const updateSale = async (id, payload) => {
-    submitting.value = true;
-    try {
-      const res = await posSalesService.updatePosSale(id, payload);
-      await fetchSales();
-      return { success: true, data: res?.data || res };
-    } catch (err) {
-      return {
-        success: false,
-        errors: err?.response?.data?.errors || {},
-        message: formatWriteUnavailableMessage(err, 'Gagal memperbarui data penjualan bebas.')
-      };
-    } finally {
-      submitting.value = false;
-    }
-  };
-
-  // Add detail item
-  const addItem = async (posSaleId, payload) => {
-    submitting.value = true;
-    try {
-      const res = await posSalesService.addItem(posSaleId, payload);
-      return { success: true, data: res?.data || res };
-    } catch (err) {
-      return {
-        success: false,
-        errors: err?.response?.data?.errors || {},
-        message: formatWriteUnavailableMessage(err, 'Gagal menambahkan sediaan ke transaksi.')
-      };
-    } finally {
-      submitting.value = false;
-    }
-  };
-
-  // Update detail item
-  const updateItem = async (posSaleId, itemId, payload) => {
-    submitting.value = true;
-    try {
-      const res = await posSalesService.updateItem(posSaleId, itemId, payload);
-      return { success: true, data: res?.data || res };
-    } catch (err) {
-      return {
-        success: false,
-        errors: err?.response?.data?.errors || {},
-        message: formatWriteUnavailableMessage(err, 'Gagal memperbarui sediaan.')
-      };
-    } finally {
-      submitting.value = false;
-    }
-  };
-
-  // Delete detail item
-  const deleteItem = async (posSaleId, itemId) => {
-    submitting.value = true;
-    try {
-      const res = await posSalesService.deleteItem(posSaleId, itemId);
-      return { success: true, data: res?.data || res };
-    } catch (err) {
-      return {
-        success: false,
-        message: formatWriteUnavailableMessage(err, 'Gagal menghapus sediaan dari transaksi.')
-      };
-    } finally {
-      submitting.value = false;
-    }
-  };
-
-  // Void Sale
-  const voidSale = async (id, reason) => {
-    submitting.value = true;
-    try {
-      const res = await posSalesService.cancelPosSale(id, reason);
-      await fetchSales();
-      return { success: true, data: res?.data || res };
-    } catch (err) {
-      return {
-        success: false,
-        message: formatWriteUnavailableMessage(err, 'Gagal membatalkan transaksi.')
-      };
-    } finally {
-      submitting.value = false;
-    }
-  };
-
-  // Delete Sale
-  const deleteSale = async (id) => {
-    submitting.value = true;
-    try {
-      await posSalesService.deletePosSale(id);
-      await fetchSales();
-      return { success: true };
-    } catch (err) {
-      return {
-        success: false,
-        message: formatWriteUnavailableMessage(err, 'Gagal menghapus data transaksi.')
-      };
-    } finally {
-      submitting.value = false;
-    }
-  };
+  const createSale = (payload) => writeSale(
+    () => posSalesService.createPosSale(payload),
+    'Gagal membuat draf penjualan bebas.'
+  );
+  const updateSale = (id, payload) => writeSale(
+    () => posSalesService.updatePosSale(id, payload),
+    'Gagal memperbarui data penjualan bebas.'
+  );
+  const addItem = (id, payload) => writeSale(
+    () => posSalesService.addItem(id, payload),
+    'Gagal menambahkan sediaan ke transaksi.'
+  );
+  const updateItem = (id, itemId, payload) => writeSale(
+    () => posSalesService.updateItem(id, itemId, payload),
+    'Gagal memperbarui sediaan.'
+  );
+  const deleteItem = (id, itemId) => writeSale(
+    () => posSalesService.deleteItem(id, itemId),
+    'Gagal menghapus sediaan dari transaksi.'
+  );
+  const finalizeSale = (id, paymentMethod) => writeSale(
+    () => posSalesService.finalizePosSale(id, paymentMethod),
+    'Gagal menyelesaikan penjualan.'
+  );
+  const voidSale = (id, reason) => writeSale(
+    () => posSalesService.cancelPosSale(id, reason),
+    'Gagal membatalkan transaksi.'
+  );
+  const deleteSale = (id) => writeSale(
+    () => posSalesService.deletePosSale(id),
+    'Gagal menghapus draf penjualan.'
+  );
 
   const formatDateIndo = (val) => {
     if (!val) return '-';
@@ -467,6 +386,7 @@ export function usePosSales() {
     addItem,
     updateItem,
     deleteItem,
+    finalizeSale,
     voidSale,
     deleteSale,
     exportSalesCsv,

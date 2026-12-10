@@ -12,11 +12,20 @@ const props = defineProps({
   }
 });
 
+const statusLabel = computed(() => ({
+  draft: 'Draf',
+  completed: 'Selesai',
+  cancelled: 'Dibatalkan',
+  historical: 'Riwayat'
+})[props.value] || props.value);
+
 const statusClass = computed(() => {
-  switch (props.value) {
+  switch (statusLabel.value) {
     case 'Lunas':
+    case 'Selesai':
       return 'badge-paid';
     case 'Draft':
+    case 'Draf':
       return 'badge-draft';
     case 'Dibatalkan':
       return 'badge-cancelled';
@@ -90,7 +99,7 @@ const badgeClasses = computed(() => {
 
     <template v-else>
       <span class="status-dot"></span>
-      <span>{{ value }}</span>
+      <span>{{ statusLabel }}</span>
     </template>
   </span>
 </template>

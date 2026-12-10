@@ -105,6 +105,14 @@ final class StockLog extends Model implements MarksDeletedRows
         return $this->invoiceDetail();
     }
 
+    public function posSaleUnitPrice(): float
+    {
+        $detail = $this->relationLoaded('fakturDetail') ? $this->fakturDetail : null;
+        $medicine = $detail !== null && $detail->relationLoaded('medicine') ? $detail->medicine : null;
+
+        return round($this->harga_jual > 0 ? $this->harga_jual : max(0, $medicine->harga_jual ?? 0), 2);
+    }
+
     /** @return BelongsTo<Warehouse, $this> */
     public function warehouse(): BelongsTo
     {

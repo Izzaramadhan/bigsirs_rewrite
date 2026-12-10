@@ -719,11 +719,19 @@ Route::prefix('v1')->name('v1.')->group(function () {
         });
 
         Route::middleware('menu:'.GoodsIssue::POS_SALE_MENU_LINK)->group(function () {
-            Route::prefix('logistics')->name('logistics.')->where(['pos_sale' => '[0-9]+'])->group(function () {
+            Route::prefix('logistics')->name('logistics.')->where(['pos_sale' => '[0-9]+', 'item' => '[0-9]+'])->group(function () {
                 Route::get('pos-sales/summary', [PosSaleController::class, 'summary'])->name('pos-sales.summary');
                 Route::get('pos-sales/export', [PosSaleController::class, 'export'])->name('pos-sales.export');
                 Route::get('pos-sales', [PosSaleController::class, 'index'])->name('pos-sales.index');
+                Route::post('pos-sales', [PosSaleController::class, 'store'])->name('pos-sales.store');
                 Route::get('pos-sales/{pos_sale}', [PosSaleController::class, 'show'])->name('pos-sales.show');
+                Route::put('pos-sales/{pos_sale}', [PosSaleController::class, 'update'])->name('pos-sales.update');
+                Route::delete('pos-sales/{pos_sale}', [PosSaleController::class, 'destroy'])->name('pos-sales.destroy');
+                Route::post('pos-sales/{pos_sale}/finalize', [PosSaleController::class, 'finalize'])->name('pos-sales.finalize');
+                Route::post('pos-sales/{pos_sale}/cancel', [PosSaleController::class, 'cancel'])->name('pos-sales.cancel');
+                Route::post('pos-sales/{pos_sale}/items', [PosSaleController::class, 'addItem'])->name('pos-sales.items.store');
+                Route::put('pos-sales/{pos_sale}/items/{item}', [PosSaleController::class, 'updateItem'])->name('pos-sales.items.update');
+                Route::delete('pos-sales/{pos_sale}/items/{item}', [PosSaleController::class, 'deleteItem'])->name('pos-sales.items.destroy');
             });
         });
     });

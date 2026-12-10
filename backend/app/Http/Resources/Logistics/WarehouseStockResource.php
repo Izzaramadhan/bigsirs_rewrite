@@ -42,6 +42,7 @@ final class WarehouseStockResource extends JsonResource
             'available_stock' => $stockLog->qty,
             'purchase_price' => $detail !== null ? (float) $detail->harga_beli : 0.0,
             'selling_price' => $sellingPrice,
+            'pos_sale_unit_price' => $stockLog->posSaleUnitPrice(),
         ];
     }
 }

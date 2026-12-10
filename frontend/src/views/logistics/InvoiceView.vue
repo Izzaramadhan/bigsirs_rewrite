@@ -1,6 +1,7 @@
 <script setup>
 import { ref } from 'vue';
 import { useInvoices } from '@/composables/useInvoices';
+import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
 import InvoiceSummaryCards from './components/InvoiceSummaryCards.vue';
 import InvoiceFilters from './components/InvoiceFilters.vue';
 import InvoiceTable from './components/InvoiceTable.vue';
@@ -101,93 +102,63 @@ const handleExportCsv = async () => {
 </script>
 
 <template>
-  <div class="invoice-page flex flex-col gap-6 p-6 lg:p-8 max-w-[1600px] mx-auto w-full">
-    <!-- 1. Page Header -->
-    <header class="flex flex-wrap items-center justify-between gap-4">
-      <div class="flex flex-col gap-1">
-        <div class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-          <span>Logistik &amp; Farmasi</span>
-          <span class="opacity-60">/</span>
-          <span class="font-semibold text-primary">Faktur</span>
-        </div>
-        <h1 class="text-2xl font-bold tracking-tight text-foreground m-0">Daftar Faktur</h1>
-        <p class="text-sm text-muted-foreground m-0">
-          Kelola data faktur pembelian obat, bahan medis habis pakai, dan penerimaan stok gudang
-        </p>
-      </div>
-
-      <div class="flex items-center gap-3">
-        <button
-          type="button"
-          class="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-border bg-white text-foreground text-sm font-semibold hover:bg-muted/50 transition-colors shadow-xs disabled:opacity-60"
-          :disabled="exporting"
-          @click="handleExportCsv"
-        >
-          <svg class="w-4 h-4 text-muted-foreground" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="7 10 12 15 17 10"></polyline>
-            <line x1="12" y1="15" x2="12" y2="3"></line>
-          </svg>
-          <span>{{ exporting ? 'Mengekspor...' : 'Export CSV' }}</span>
-        </button>
-
-        <button
-          type="button"
-          class="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors shadow-sm"
-          @click="handleOpenAddModal"
-        >
-          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <div class="page-container invoice-page">
+    <MasterDataPageHeader
+      title="Faktur"
+      subtitle="Kelola faktur pembelian dan penerimaan stok gudang."
+      :breadcrumbs="[
+        { label: 'Logistik Farmasi', active: false },
+        { label: 'Faktur', active: true }
+      ]"
+    >
+      <template #actions>
+        <button type="button" class="btn-primary" @click="handleOpenAddModal">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="12" y1="5" x2="12" y2="19"></line>
             <line x1="5" y1="12" x2="19" y2="12"></line>
           </svg>
-          <span>+ Tambah Faktur</span>
+          Tambah Faktur
         </button>
-      </div>
-    </header>
+      </template>
+    </MasterDataPageHeader>
 
-    <div
-      v-if="exportError"
-      class="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-medium text-red-700"
-      role="alert"
-    >
-      {{ exportError }}
+    <div class="page-content">
+      <InvoiceSummaryCards
+        :summary="summary"
+        :format-rupiah="formatRupiah"
+      />
+
+      <InvoiceFilters
+        :filters="filters"
+        :warehouses="warehouses"
+        @apply="handleApplyFilters"
+        @reset="resetFilters"
+      />
+
+      <InvoiceTable
+        v-model:search-query="searchQuery"
+        :items="invoices"
+        :pagination-info="paginationInfo"
+        :sort="sort"
+        :has-active-filters="hasActiveFilters"
+        :loading="loading"
+        :error="error"
+        :exporting="exporting"
+        :export-error="exportError"
+        :format-rupiah="formatRupiah"
+        :format-date-indo="formatDateIndo"
+        :is-overdue="isOverdue"
+        :get-due-status-text="getDueStatusText"
+        @sort="toggleSort"
+        @page-change="setPage"
+        @per-page-change="setPerPage"
+        @view="handleViewInvoice"
+        @add="handleOpenAddModal"
+        @export="handleExportCsv"
+        @retry="fetchAll"
+        @reset-filters="resetFilters"
+      />
     </div>
-
-    <!-- 2. Top Summary Cards Grid -->
-    <InvoiceSummaryCards
-      :summary="summary"
-      :format-rupiah="formatRupiah"
-    />
-
-    <!-- 3. Filter Section Card -->
-    <InvoiceFilters
-      :filters="filters"
-      :warehouses="warehouses"
-      @apply="handleApplyFilters"
-      @reset="resetFilters"
-    />
-
-    <!-- 4. Main Data Table Card -->
-    <InvoiceTable
-      :items="invoices"
-      :pagination-info="paginationInfo"
-      :sort="sort"
-      v-model:searchQuery="searchQuery"
-      :has-active-filters="hasActiveFilters"
-      :loading="loading"
-      :error="error"
-      :format-rupiah="formatRupiah"
-      :format-date-indo="formatDateIndo"
-      :is-overdue="isOverdue"
-      :get-due-status-text="getDueStatusText"
-      @sort="toggleSort"
-      @page-change="setPage"
-      @per-page-change="setPerPage"
-      @view="handleViewInvoice"
-      @add="handleOpenAddModal"
-      @retry="fetchAll"
-      @reset-filters="resetFilters"
-    />
 
     <!-- 5. Modal Tambah Faktur -->
     <InvoiceFormModal

@@ -34,7 +34,7 @@ class PosSalesService {
   }
 
   /**
-   * Create new POS sale (draft or completed)
+   * Create a draft POS sale
    */
   async createPosSale(payload) {
     const response = await axios.post('/logistics/pos-sales', payload);
@@ -46,6 +46,13 @@ class PosSalesService {
    */
   async updatePosSale(id, payload) {
     const response = await axios.put(`/logistics/pos-sales/${id}`, payload);
+    return response.data;
+  }
+
+  async finalizePosSale(id, paymentMethod) {
+    const response = await axios.post(`/logistics/pos-sales/${id}/finalize`, {
+      payment_method: paymentMethod
+    });
     return response.data;
   }
 

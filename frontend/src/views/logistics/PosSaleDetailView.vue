@@ -3,6 +3,9 @@ import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { usePosSales } from '@/composables/usePosSales';
 import AppToast from '@/components/common/AppToast.vue';
+import BaseModal from '@/components/ui/BaseModal.vue';
+import PosSaleFormModal from './components/PosSaleFormModal.vue';
+import PosSaleStatusBadge from './components/PosSaleStatusBadge.vue';
 import PosSaleStockSelect from './components/PosSaleStockSelect.vue';
 
 const route = useRoute();
@@ -12,6 +15,10 @@ const {
   warehouses,
   fetchFormOptions,
   getPosSale,
+  updateSale,
+  finalizeSale,
+  voidSale,
+  deleteSale,
   addItem,
   updateItem,
   deleteItem,
@@ -19,21 +26,99 @@ const {
   formatRupiah
 } = usePosSales();
 
-const isReadOnly = true;
 const sale = ref(null);
+const isReadOnly = computed(() => sale.value?.status !== 'draft');
 const loading = ref(true);
 const loadError = ref('');
 const submitting = ref(false);
 const isFormCollapsed = ref(false);
+
+const isHeaderFormOpen = ref(false);
+const headerErrors = ref({});
+const headerError = ref('');
+const saleAction = ref('');
+const actionError = ref('');
+const paymentMethod = ref('');
+const cancelReason = ref('');
+const actions = {
+  finalize: {
+    title: 'Selesaikan Penjualan',
+    description: 'Stok akan dikurangi dan harga dicatat sesuai harga yang berlaku saat penjualan diselesaikan.'
+  },
+  cancel: {
+    title: 'Batalkan Penjualan',
+    description: 'Jumlah yang terjual akan dikembalikan ke lot asal. Transaksi tetap muncul di riwayat.'
+  },
+  delete: {
+    title: 'Hapus Draf',
+    description: 'Draf beserta daftar sediaannya akan diarsipkan. Saldo stok tetap sama.'
+  }
+};
+const actionInfo = computed(() => actions[saleAction.value]);
+
+const openHeaderForm = () => {
+  headerErrors.value = {};
+  headerError.value = '';
+  isHeaderFormOpen.value = true;
+};
+
+const saveHeader = async (payload) => {
+  if (submitting.value || isReadOnly.value) return;
+  headerErrors.value = {};
+  headerError.value = '';
+  submitting.value = true;
+  const result = await updateSale(sale.value.id, payload);
+  submitting.value = false;
+  if (!result.success) {
+    headerErrors.value = result.errors;
+    headerError.value = result.message;
+    return;
+  }
+  sale.value = result.data;
+  isHeaderFormOpen.value = false;
+  showToast({ title: 'Draf Diperbarui', message: 'Tanggal dan pembeli berhasil disimpan.' });
+};
+
+const openSaleAction = (action) => {
+  actionError.value = '';
+  paymentMethod.value = '';
+  cancelReason.value = '';
+  saleAction.value = action;
+};
+
+const confirmSaleAction = async () => {
+  if (submitting.value || !sale.value || !saleAction.value) return;
+  const action = saleAction.value;
+  actionError.value = '';
+  submitting.value = true;
+  const id = sale.value.id;
+  const result = action === 'finalize'
+    ? await finalizeSale(id, paymentMethod.value)
+    : action === 'cancel'
+      ? await voidSale(id, cancelReason.value.trim())
+      : await deleteSale(id);
+  submitting.value = false;
+  if (!result.success) {
+    actionError.value = result.message;
+    return;
+  }
+  saleAction.value = '';
+  if (action === 'delete') {
+    goBack();
+    return;
+  }
+  sale.value = result.data;
+  showToast(action === 'finalize'
+    ? { title: 'Penjualan Selesai', message: 'Penjualan dan pengurangan stok sudah tercatat.' }
+    : { title: 'Penjualan Dibatalkan', message: 'Stok telah dikembalikan ke lot asal.' });
+};
 
 // Form Detail state
 const formDetail = reactive({
   warehouseId: '',
   warehouseName: '',
   stockId: '',
-  medicineId: '',
-  quantity: 1,
-  notes: ''
+  quantity: 1
 });
 
 const selectedMedicine = ref(null);
@@ -121,7 +206,6 @@ watch(
     // When warehouse changes, clear previous medicine selection
     selectedMedicine.value = null;
     formDetail.stockId = '';
-    formDetail.medicineId = '';
     formDetail.quantity = 1;
   }
 );
@@ -130,7 +214,6 @@ watch(
 const handleStockSelected = (stockItem) => {
   selectedMedicine.value = stockItem;
   formDetail.stockId = stockItem.stock_id || stockItem.id;
-  formDetail.medicineId = stockItem.item_id || stockItem.medicine_id || stockItem.medicineId;
   formDetail.quantity = 1;
   formErrors.value = {};
 };
@@ -139,7 +222,6 @@ const handleStockSelected = (stockItem) => {
 const handleStockCleared = () => {
   selectedMedicine.value = null;
   formDetail.stockId = '';
-  formDetail.medicineId = '';
   formDetail.quantity = 1;
 };
 
@@ -171,7 +253,8 @@ const previewSubtotal = computed(() => {
 const isFormValid = computed(() => {
   return (
     formDetail.warehouseId &&
-    formDetail.medicineId &&
+    formDetail.stockId &&
+    Number.isInteger(formDetail.quantity) &&
     formDetail.quantity > 0 &&
     !isQuantityExceeded.value
   );
@@ -181,25 +264,24 @@ const isFormValid = computed(() => {
 const resetDetailForm = () => {
   selectedMedicine.value = null;
   formDetail.stockId = '';
-  formDetail.medicineId = '';
   formDetail.quantity = 1;
-  formDetail.notes = '';
   formErrors.value = {};
 };
 
 // Add Detail Item
 const handleAddItem = async () => {
+  if (submitting.value || isReadOnly.value) return;
   formErrors.value = {};
   if (!formDetail.warehouseId) {
     formErrors.value.warehouseId = 'Gudang wajib dipilih.';
     return;
   }
-  if (!formDetail.medicineId) {
+  if (!formDetail.stockId) {
     formErrors.value.medicineId = 'Nama sediaan obat wajib dipilih.';
     return;
   }
-  if (!formDetail.quantity || formDetail.quantity <= 0) {
-    formErrors.value.quantity = 'Jumlah sediaan harus lebih besar dari 0.';
+  if (!Number.isInteger(formDetail.quantity) || formDetail.quantity <= 0) {
+    formErrors.value.quantity = 'Jumlah sediaan harus berupa bilangan bulat positif.';
     return;
   }
   if (isQuantityExceeded.value) {
@@ -208,24 +290,9 @@ const handleAddItem = async () => {
   }
 
   submitting.value = true;
-  const unitPrice = Number(
-    selectedMedicine.value?.selling_price ??
-    selectedMedicine.value?.price ??
-    selectedMedicine.value?.unitPrice ??
-    0
-  );
-
   const payload = {
-    warehouse_id: formDetail.warehouseId,
-    warehouse_stock_id: formDetail.stockId,
-    medicine_id: formDetail.medicineId,
-    quantity: Number(formDetail.quantity),
-    price: unitPrice,
-    unit_price: unitPrice,
-    unit: selectedMedicine.value?.unit_name || selectedMedicine.value?.unit || 'Unit',
-    batch_number: selectedMedicine.value?.batch_number || null,
-    expired_date: selectedMedicine.value?.expiry_date || selectedMedicine.value?.expired_date || null,
-    notes: formDetail.notes
+    warehouse_stock_id: Number(formDetail.stockId),
+    quantity: formDetail.quantity
   };
 
   const res = await addItem(sale.value.id, payload);
@@ -238,6 +305,8 @@ const handleAddItem = async () => {
     resetDetailForm();
     await loadSaleDetail();
   } else {
+    formErrors.value.medicineId = res.errors?.warehouse_stock_id?.[0] || '';
+    formErrors.value.quantity = res.errors?.quantity?.[0] || '';
     showToast({
       type: 'error',
       title: 'Gagal Menyimpan',
@@ -257,8 +326,9 @@ const openEditItemModal = (item) => {
 
 // Save Edit Item
 const handleSaveEditItem = async () => {
-  if (!editQuantity.value || Number(editQuantity.value) <= 0) {
-    editErrors.value = 'Jumlah sediaan harus lebih besar dari 0.';
+  if (submitting.value || isReadOnly.value) return;
+  if (!Number.isInteger(editQuantity.value) || editQuantity.value <= 0) {
+    editErrors.value = 'Jumlah sediaan harus berupa bilangan bulat positif.';
     return;
   }
 
@@ -289,7 +359,7 @@ const openDeleteItemDialog = (item) => {
 
 // Confirm Delete Item
 const handleConfirmDeleteItem = async () => {
-  if (!itemToDelete.value) return;
+  if (!itemToDelete.value || submitting.value || isReadOnly.value) return;
 
   submitting.value = true;
   const res = await deleteItem(sale.value.id, itemToDelete.value.id);
@@ -299,7 +369,7 @@ const handleConfirmDeleteItem = async () => {
     showToast({
       type: 'success',
       title: 'Item Dihapus',
-      message: 'Sediaan berhasil dihapus dan stok telah dikembalikan ke gudang.'
+      message: 'Sediaan berhasil dihapus dari draf.'
     });
     itemToDelete.value = null;
     await loadSaleDetail();
@@ -334,10 +404,15 @@ const totalDetailPages = computed(() => {
   return Math.ceil(filteredDetailItems.value.length / recordsPerPage.value) || 1;
 });
 
+watch([tableSearch, recordsPerPage], () => { currentPage.value = 1; });
+watch(totalDetailPages, (lastPage) => { currentPage.value = Math.min(currentPage.value, lastPage); });
+
 // Total & price source estimation indicator
 const isPriceEstimated = computed(() => sale.value?.price_is_estimated !== false);
+const canPrint = computed(() => sale.value?.status === 'completed' && !isPriceEstimated.value);
 
 const calculatedTotal = computed(() => {
+  if (sale.value?.total_amount != null) return sale.value.total_amount;
   if (!sale.value?.items || sale.value.items.length === 0) return 0;
   return sale.value.items.reduce((sum, item) => sum + (Number(item.subtotal) || 0), 0);
 });
@@ -347,7 +422,7 @@ const goBack = () => {
 };
 
 const handlePrintNota = () => {
-  if (isPriceEstimated.value) {
+  if (!canPrint.value) {
     showToast({
       type: 'error',
       title: 'Cetak Nota Dinonaktifkan',
@@ -387,10 +462,8 @@ const handlePrintNota = () => {
         </div>
         <div class="title-row">
           <h1 class="page-title">Data Detail Penjualan Bebas</h1>
-          <span class="module-badge">
-            <span class="bullet-dot">•</span> SIMRS-LOG
-          </span>
-          <span class="read-only-pill">Mode Baca Saja</span>
+          <PosSaleStatusBadge v-if="sale" :value="sale.status || 'historical'" />
+          <span v-if="sale && isPriceEstimated" class="read-only-pill">Mode Baca Saja</span>
         </div>
         <p class="page-subtitle">
           Informasi header dan pengelolaan daftar sediaan penjualan bebas.
@@ -422,8 +495,25 @@ const handlePrintNota = () => {
     </div>
 
     <div v-else-if="sale" class="page-content">
-      <div class="read-only-notice no-print" role="status">
-        <strong>Mode Baca Saja (Nominal Estimasi):</strong> Harga jual, subtotal, dan total pada transaksi ini dihitung dari harga stok/master terkini karena SIMRS belum menyimpan snapshot harga historis. Tambah, ubah, hapus item, serta cetak nota resmi dinonaktifkan agar nota dengan nominal berubah-ubah tidak tercetak.
+      <div v-if="isPriceEstimated" class="read-only-notice no-print">
+        Nominal riwayat ini dihitung dari harga stok atau master obat saat ini.
+      </div>
+      <div v-if="!isReadOnly" class="draft-actions no-print">
+        <p>Harga dan pengurangan stok dicatat saat penjualan diselesaikan.</p>
+        <button type="button" class="btn-outline" :disabled="submitting" @click="openHeaderForm">
+          Ubah Draf
+        </button>
+        <button type="button" class="btn-outline" :disabled="submitting" @click="openSaleAction('delete')">
+          Hapus Draf
+        </button>
+        <button type="button" class="btn-primary" :disabled="submitting || !sale.items?.length" @click="openSaleAction('finalize')">
+          Selesaikan Penjualan
+        </button>
+      </div>
+      <div v-else-if="sale.status === 'completed'" class="draft-actions no-print">
+        <button type="button" class="btn-outline" :disabled="submitting" @click="openSaleAction('cancel')">
+          Batalkan Penjualan
+        </button>
       </div>
 
       <!-- 1. Card INFO (Header Data) -->
@@ -443,12 +533,27 @@ const handlePrintNota = () => {
         </div>
         <div class="card-body">
           <div class="info-grid">
+            <div v-if="sale.transaction_number" class="info-item">
+              <span class="info-label">No. Transaksi</span>
+              <span class="info-separator">:</span>
+              <span class="info-value">{{ sale.transaction_number }}</span>
+            </div>
             <div class="info-item">
               <span class="info-label">Tanggal</span>
               <span class="info-separator">:</span>
               <span class="info-value font-semibold text-navy">
                 {{ sale.formatted_date || sale.formattedDate || formatDateIndo(sale.sale_date || sale.date || sale.transaction_date) }}
               </span>
+            </div>
+            <div v-if="sale.payment_method" class="info-item">
+              <span class="info-label">Pembayaran</span>
+              <span class="info-separator">:</span>
+              <span class="info-value">{{ sale.payment_method === 'tunai' ? 'Tunai' : 'Non Tunai' }}</span>
+            </div>
+            <div v-if="sale.cancel_reason" class="info-item">
+              <span class="info-label">Alasan Batal</span>
+              <span class="info-separator">:</span>
+              <span class="info-value">{{ sale.cancel_reason }}</span>
             </div>
             <div class="info-item">
               <span class="info-label">Pembeli</span>
@@ -561,7 +666,7 @@ const handlePrintNota = () => {
                     Stok tersedia: <strong>{{ maxAvailableStock }} {{ selectedMedicine.unit_name || selectedMedicine.unit }}</strong>
                   </span>
                 </div>
-                <span v-else-if="formErrors.quantity" class="error-msg">{{ formErrors.quantity }}</span>
+                <span v-if="formErrors.quantity" class="error-msg">{{ formErrors.quantity }}</span>
               </div>
             </div>
 
@@ -710,7 +815,7 @@ const handlePrintNota = () => {
 
                 <!-- 3. Harga Jual -->
                 <td class="col-price text-right font-medium text-navy">
-                  {{ item.formatted_price || item.formattedPrice || formatRupiah(item.unit_price || item.unitPrice || item.price) }}
+                  {{ formatRupiah(item.unit_price ?? item.unitPrice ?? item.price) }}
                 </td>
 
                 <!-- 4. Jumlah -->
@@ -720,7 +825,7 @@ const handlePrintNota = () => {
 
                 <!-- 5. Sub Total -->
                 <td class="col-subtotal text-right font-bold text-navy">
-                  {{ item.formatted_subtotal || item.formattedSubtotal || formatRupiah(item.subtotal) }}
+                  {{ formatRupiah(item.subtotal) }}
                 </td>
 
                 <!-- 6. Gudang -->
@@ -763,7 +868,7 @@ const handlePrintNota = () => {
         <!-- Total Summary Bar -->
         <div class="total-summary-bar">
           <div class="total-label-group">
-            <span class="total-label font-bold text-navy">{{ isPriceEstimated ? 'Estimasi Total :' : 'Total :' }}</span>
+            <span class="total-label font-bold text-navy">{{ isPriceEstimated ? 'Estimasi Total' : 'Total' }}</span>
             <span v-if="isPriceEstimated" class="estimated-price-note">
               Mengikuti harga stok/master terkini (harga historis transaksi tidak tersimpan di SIMRS)
             </span>
@@ -821,10 +926,11 @@ const handlePrintNota = () => {
           </button>
 
           <button
+            v-if="isReadOnly"
             type="button"
             class="btn-print-nota"
-            :disabled="isPriceEstimated"
-            :title="isPriceEstimated ? 'Cetak nota resmi dinonaktifkan karena nominal masih bersifat estimasi (harga historis belum tersimpan di SIMRS).' : 'Print Nota'"
+            :disabled="!canPrint"
+            :title="canPrint ? 'Cetak Nota' : 'Nota tersedia untuk penjualan selesai dengan nominal tercatat.'"
             @click="handlePrintNota"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -832,11 +938,56 @@ const handlePrintNota = () => {
               <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
               <rect x="6" y="14" width="12" height="8"></rect>
             </svg>
-            {{ isPriceEstimated ? 'Print Nota Nonaktif (Estimasi)' : 'Print Nota' }}
+            {{ isPriceEstimated ? 'Cetak Nota (Estimasi)' : 'Cetak Nota' }}
           </button>
         </div>
       </div>
     </div>
+
+    <PosSaleFormModal
+      :is-open="isHeaderFormOpen"
+      :sale-to-edit="sale"
+      :is-submitting="submitting"
+      :api-errors="headerErrors"
+      :error-message="headerError"
+      @close="isHeaderFormOpen = false"
+      @submit="saveHeader"
+    />
+
+    <BaseModal
+      :open="!!saleAction"
+      :title="actionInfo?.title || ''"
+      :description="actionInfo?.description"
+      :persistent="submitting"
+      @close="saleAction = ''"
+    >
+      <form id="pos-sale-action-form" @submit.prevent="confirmSaleAction">
+        <div v-if="saleAction === 'finalize'" class="form-group">
+          <label for="pos-payment-method" class="field-label">Metode pembayaran</label>
+          <select id="pos-payment-method" v-model="paymentMethod" class="field-input" required>
+            <option value="" disabled>Pilih metode pembayaran</option>
+            <option value="tunai">Tunai</option>
+            <option value="non_tunai">Non Tunai</option>
+          </select>
+        </div>
+        <div v-else-if="saleAction === 'cancel'" class="form-group">
+          <label for="pos-cancel-reason" class="field-label">Alasan pembatalan</label>
+          <textarea id="pos-cancel-reason" v-model.trim="cancelReason" class="field-input" rows="3" maxlength="255" required />
+        </div>
+        <p v-if="actionError" class="error-msg" role="alert">{{ actionError }}</p>
+      </form>
+      <template #footer>
+        <button type="button" class="btn-outline" :disabled="submitting" @click="saleAction = ''">Kembali</button>
+        <button
+          type="submit"
+          form="pos-sale-action-form"
+          :class="saleAction === 'finalize' ? 'btn-primary' : 'btn-danger-confirm'"
+          :disabled="submitting || (saleAction === 'finalize' && !paymentMethod) || (saleAction === 'cancel' && !cancelReason)"
+        >
+          {{ submitting ? 'Memproses…' : actionInfo?.title }}
+        </button>
+      </template>
+    </BaseModal>
 
     <!-- Modal Edit Quantity Item -->
     <Teleport to="body">
@@ -854,7 +1005,7 @@ const handlePrintNota = () => {
           <div class="modal-body">
             <div class="form-group mb-2">
               <label class="form-label text-muted">Nama Sediaan</label>
-              <div class="font-semibold text-navy">{{ itemToEdit.medicineName || itemToEdit.name }}</div>
+              <div class="font-semibold text-navy">{{ itemToEdit.medicine_name || itemToEdit.medicineName || itemToEdit.name }}</div>
             </div>
             <div class="form-group mb-2">
               <label class="form-label text-muted">Harga Jual</label>
@@ -900,12 +1051,12 @@ const handlePrintNota = () => {
             </div>
             <div>
               <h3 class="modal-title font-bold text-navy">Hapus Detail Sediaan</h3>
-              <p class="modal-subtitle text-xs text-muted">Stok sediaan akan dikembalikan ke gudang.</p>
+              <p class="modal-subtitle text-xs text-muted">Saldo stok tetap sama.</p>
             </div>
           </div>
           <div class="modal-body">
             <p class="text-sm text-navy">
-              Apakah Anda yakin ingin menghapus <strong>{{ itemToDelete.medicineName || itemToDelete.name }}</strong>
+              Apakah Anda yakin ingin menghapus <strong>{{ itemToDelete.medicine_name || itemToDelete.medicineName || itemToDelete.name }}</strong>
               sejumlah <strong>{{ itemToDelete.quantity }} {{ itemToDelete.unit || 'Unit' }}</strong> dari transaksi ini?
             </p>
           </div>
@@ -929,6 +1080,20 @@ const handlePrintNota = () => {
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
+}
+
+.draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.draft-actions p {
+  flex: 1 1 18rem;
+  margin: 0;
+  color: #475569;
+  font-size: 0.875rem;
 }
 
 /* Page Header */
@@ -973,6 +1138,7 @@ const handlePrintNota = () => {
 .title-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.75rem;
   margin-bottom: 0.35rem;
 }
@@ -983,24 +1149,6 @@ const handlePrintNota = () => {
   color: var(--color-text-navy, #17243d);
   margin: 0;
   letter-spacing: -0.02em;
-}
-
-.module-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  background-color: var(--color-primary-light, #e0f2f1);
-  color: var(--color-primary, #008779);
-  padding: 0.2rem 0.6rem;
-  border-radius: 9999px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-.bullet-dot {
-  font-size: 0.9rem;
-  line-height: 1;
 }
 
 .page-subtitle {

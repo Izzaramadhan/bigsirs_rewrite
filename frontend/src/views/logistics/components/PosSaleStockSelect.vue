@@ -157,7 +157,7 @@ const mapStock = (it) => {
   const expiryDate = it.expiry_date ?? it.expired_date ?? it.expiredDate ?? '-';
   const expiredDate = expiryDate;
   const availableStock = Number(it.available_stock ?? it.availableStock ?? it.quantity ?? 0);
-  const sellingPrice = Number(it.selling_price ?? it.price ?? it.unit_price ?? it.unitPrice ?? 0);
+  const sellingPrice = Number(it.pos_sale_unit_price ?? it.selling_price ?? it.price ?? it.unit_price ?? it.unitPrice ?? 0);
   const warehouseId = it.warehouse_id ?? it.warehouseId ?? props.warehouseId;
   const warehouseName = it.warehouse_name ?? it.warehouseName ?? props.warehouseName;
 
