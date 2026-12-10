@@ -11,7 +11,7 @@ final class SavePosSaleRequest extends FormRequest
     {
         return [
             'transaction_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:1000-01-01'],
-            'customer_name' => ['required', 'string', 'max:100', 'regex:/^[\x{0020}-\x{007E}\x{00A0}-\x{00FF}]+$/u'],
+            'customer_id' => ['required', 'integer', 'min:1', 'max:2147483647'],
         ];
     }
 
@@ -21,18 +21,8 @@ final class SavePosSaleRequest extends FormRequest
         return [
             'transaction_date.required' => 'Tanggal transaksi wajib diisi.',
             'transaction_date.date_format' => 'Gunakan tanggal transaksi yang valid.',
-            'customer_name.required' => 'Nama pembeli wajib diisi.',
-            'customer_name.max' => 'Nama pembeli maksimal 100 karakter.',
-            'customer_name.regex' => 'Nama pembeli berisi karakter yang belum didukung oleh tabel SIMRS.',
-        ];
-    }
-
-    /** @return array{tanggal: string, pembeli: string} */
-    public function toColumns(): array
-    {
-        return [
-            'tanggal' => (string) $this->validated('transaction_date'),
-            'pembeli' => (string) $this->validated('customer_name'),
+            'customer_id.required' => 'Pilih pembeli dari referensi pegawai.',
+            'customer_id.integer' => 'Referensi pembeli tidak valid.',
         ];
     }
 }

@@ -17,6 +17,7 @@ const statusClass = computed(() => {
     case 'Selesai':
       return 'badge-completed';
     case 'Draft':
+    case 'Draf':
       return 'badge-draft';
     case 'Dibatalkan':
       return 'badge-cancelled';

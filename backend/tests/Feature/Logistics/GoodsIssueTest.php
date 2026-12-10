@@ -295,23 +295,80 @@ it('mengekspor CSV Pengeluaran Barang dengan cakupan filter konsisten dan sanita
         ->and($content)->not->toContain('Pasien Bebas');
 });
 
-it('menahan jalur tulis tambah/ubah/finalisasi/batal Pengeluaran Barang (405) tanpa mengubah saldo stok', function () {
+it('mengelola draf dan sediaan, memfinalisasi serta membatalkan pengeluaran tepat satu kali', function () {
     $user = User::factory()->create();
     $fixtures = seedGoodsIssueFixtures($user);
+    $stock = $fixtures['validStock'];
+    $base = '/api/v1/logistics/goods-issues';
+    $payload = ['issue_date' => '2026-12-09', 'officer_id' => $fixtures['employee']->id, 'purpose' => 'Kebutuhan Internal'];
+    $this->postJson($base, $payload)->assertUnauthorized();
+    Auth::signIn(User::factory()->create(), menus: [GoodsIssue::POS_SALE_MENU_LINK]);
+    $this->postJson($base, $payload)->assertForbidden();
     Auth::signIn($user, menus: [GoodsIssue::MENU_LINK]);
 
-    $this->postJson('/api/v1/logistics/goods-issues', [
-        'tanggal' => '2026-12-09',
-        'officer_id' => $fixtures['employee']->id,
-        'notes' => 'Test',
-    ])->assertStatus(405);
+    $this->postJson($base, [...$payload, 'issue_date' => '2026-02-31', 'officer_id' => 999999])
+        ->assertUnprocessable()->assertJsonValidationErrors(['issue_date', 'officer_id']);
+    $id = $this->postJson($base, $payload)->assertCreated()->assertJsonPath('data.status', 'draft')->json('data.id');
+    $url = $base.'/'.$id;
+    $this->getJson($url)->assertOk()->assertJsonPath('data.purpose', 'Kebutuhan Internal');
+    $this->putJson($url, [...$payload, 'purpose' => 'Distribusi Internal'])->assertOk()->assertJsonPath('data.purpose', 'Distribusi Internal');
+    $this->postJson($url.'/finalize')->assertUnprocessable()->assertJsonValidationErrors('items');
 
-    $this->postJson("/api/v1/logistics/goods-issues/{$fixtures['explicitIssue']->id}/items", [
-        'warehouse_stock_id' => $fixtures['validStock']->id,
-        'quantity' => 5,
-    ])->assertNotFound();
+    $lot = ['warehouse_stock_id' => $stock->id, 'quantity' => 4];
+    $this->postJson($url.'/items', [...$lot, 'quantity' => 0.5])->assertUnprocessable()->assertJsonValidationErrors('quantity');
+    $this->postJson($url.'/items', [...$lot, 'warehouse_id' => $fixtures['rajalWarehouse']->id])
+        ->assertUnprocessable()->assertJsonValidationErrors('warehouse_stock_id');
+    $this->postJson($url.'/items', [...$lot, 'warehouse_stock_id' => $fixtures['expiredStock']->id])
+        ->assertUnprocessable()->assertJsonValidationErrors('warehouse_stock_id');
+    $item = $this->postJson($url.'/items', $lot)->assertCreated()->json('data.id');
+    $this->postJson($url.'/items', $lot)->assertUnprocessable()->assertJsonValidationErrors('warehouse_stock_id');
+    $this->putJson($url.'/items/'.$item, ['quantity' => 7])->assertOk()->assertJsonPath('data.quantity', 7);
+    expect($stock->fresh()->qty)->toBe(40);
 
-    expect($fixtures['validStock']->fresh()->qty)->toBe(40);
+    $this->getJson($base.'/summary')->assertOk()->assertJsonPath('data.total_item_out', 7.5);
+    $this->postJson($url.'/finalize')->assertOk()->assertJsonPath('data.status', 'completed')->assertJsonPath('data.completed_by', $user->id);
+    $this->postJson($url.'/finalize')->assertOk();
+    expect($stock->fresh()->qty)->toBe(33);
+    $this->getJson($base.'/summary')->assertOk()->assertJsonPath('data.total_item_out', 14.5);
+    $this->deleteJson($url)->assertConflict();
+    $this->postJson($url.'/cancel', [])->assertUnprocessable()->assertJsonValidationErrors('reason');
+    $this->postJson($url.'/cancel', ['reason' => 'Dokumen ganda'])->assertOk()
+        ->assertJsonPath('data.status', 'cancelled')->assertJsonPath('data.cancelled_by', $user->id);
+    $this->postJson($url.'/cancel', ['reason' => 'Pengiriman ulang'])->assertOk()->assertJsonPath('data.cancel_reason', 'Dokumen ganda');
+    expect($stock->fresh()->qty)->toBe(40);
+    $this->getJson($base.'/summary')->assertOk()->assertJsonPath('data.total_item_out', 7.5);
+});
+
+it('menjaga saldo saat finalisasi gagal, menghapus draf, dan mengunci dokumen historis', function () {
+    $user = User::factory()->create();
+    $fixtures = seedGoodsIssueFixtures($user);
+    $stock = $fixtures['validStock'];
+    $otherStock = $fixtures['otherWarehouseStock'];
+    $base = '/api/v1/logistics/goods-issues';
+    Auth::signIn($user, menus: [GoodsIssue::MENU_LINK]);
+
+    $this->postJson($base.'/'.$fixtures['explicitIssue']->id.'/finalize')->assertConflict();
+    $this->postJson($base.'/'.$fixtures['legacyNullFlagIssue']->id.'/cancel', ['reason' => 'Uji'])->assertConflict();
+    $this->postJson($base.'/'.$fixtures['posSale']->id.'/finalize')->assertNotFound();
+
+    $id = $this->postJson($base, [
+        'issue_date' => '2026-12-09', 'officer_id' => $fixtures['employee']->id, 'purpose' => 'Kebutuhan Internal',
+    ])->assertCreated()->json('data.id');
+    $url = $base.'/'.$id;
+    $this->postJson($url.'/items', ['warehouse_stock_id' => $stock->id, 'quantity' => 2])->assertCreated();
+    $secondItem = $this->postJson($url.'/items', ['warehouse_stock_id' => $otherStock->id, 'quantity' => 8])
+        ->assertCreated()->json('data.id');
+    $otherStock->update(['qty' => 1]);
+    $this->postJson($url.'/finalize')->assertUnprocessable()->assertJsonValidationErrors('quantity');
+    $this->getJson($url)->assertOk()->assertJsonPath('data.status', 'draft');
+    expect($stock->fresh()->qty)->toBe(40)->and($otherStock->fresh()->qty)->toBe(1);
+
+    $foreignItem = $fixtures['explicitIssue']->items()->firstOrFail()->id;
+    $this->deleteJson($url.'/items/'.$foreignItem)->assertNotFound();
+    $this->deleteJson($url.'/items/'.$secondItem)->assertNoContent();
+    $this->deleteJson($url)->assertNoContent();
+    $this->getJson($url)->assertNotFound();
+    expect($stock->fresh()->qty)->toBe(40)->and($otherStock->fresh()->qty)->toBe(1);
 });
 
 it('menyamakan perhitungan nilai daftar, detail, ringkasan, dan CSV ketika harga stok 0 memakai fallback harga master obat', function () {

@@ -4,6 +4,7 @@ namespace App\Http\Resources\Logistics;
 
 use App\Models\Logistics\GoodsIssue;
 use App\Models\Logistics\GoodsIssueDetail;
+use App\Models\Logistics\GoodsIssueState;
 use App\Models\Logistics\Invoice;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -19,6 +20,8 @@ final class GoodsIssueResource extends JsonResource
         $person = $employee !== null && $employee->relationLoaded('person') ? $employee->person : null;
         $position = $employee !== null && $employee->relationLoaded('position') ? $employee->position : null;
         $editor = $issue->relationLoaded('editor') ? $issue->editor : null;
+        $state = $issue->relationLoaded('goodsIssueState') ? $issue->goodsIssueState : null;
+        $status = $state->status ?? GoodsIssueState::HISTORICAL;
 
         $officerName = $person !== null && trim((string) $person->nama) !== ''
             ? $person->nama
@@ -49,6 +52,13 @@ final class GoodsIssueResource extends JsonResource
 
         return [
             'id' => $issue->id,
+            'status' => $status,
+            'status_label' => GoodsIssueState::label($status),
+            'completed_at' => $state?->completed_at?->toIso8601String(),
+            'completed_by' => $state?->completed_by,
+            'cancelled_at' => $state?->cancelled_at?->toIso8601String(),
+            'cancelled_by' => $state?->cancelled_by,
+            'cancel_reason' => $state?->cancel_reason,
             'issue_date' => $dateStr,
             'formatted_date' => $issue->formattedDate(),
             'officer_id' => $issue->id_pegawai,

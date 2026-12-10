@@ -3,6 +3,12 @@ import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useGoodsIssues } from '@/composables/useGoodsIssues';
 import AppToast from '@/components/common/AppToast.vue';
+import BaseAlert from '@/components/ui/BaseAlert.vue';
+import BaseButton from '@/components/ui/BaseButton.vue';
+import BaseConfirmDialog from '@/components/ui/BaseConfirmDialog.vue';
+import BaseModal from '@/components/ui/BaseModal.vue';
+import GoodsIssueFormModal from './components/GoodsIssueFormModal.vue';
+import GoodsIssueStatusBadge from './components/GoodsIssueStatusBadge.vue';
 import GoodsIssueStockSelect from './components/GoodsIssueStockSelect.vue';
 
 const route = useRoute();
@@ -10,31 +16,41 @@ const router = useRouter();
 
 const {
   warehouses,
+  officers,
+  formOptionsError,
   fetchFormOptions,
-  fetchAvailableStocks,
   getGoodsIssue,
+  updateIssue,
+  deleteIssue,
+  finalizeIssue,
+  cancelIssue,
   addItem,
   updateItem,
   deleteItem,
   formatDateIndo,
   formatRupiah
-} = useGoodsIssues();
+} = useGoodsIssues({ initialize: false });
 
-const isReadOnly = true;
 const issue = ref(null);
+const isReadOnly = computed(() => issue.value?.status !== 'draft');
 const loading = ref(true);
 const loadError = ref(null);
 const submitting = ref(false);
 const isFormCollapsed = ref(false);
+const isHeaderFormOpen = ref(false);
+const headerError = ref('');
+const headerErrors = ref({});
+const confirmation = ref('');
+const cancelReason = ref('');
+const cancelError = ref('');
+const MAX_QUANTITY = 16777216;
 
 // Form Detail state
 const formDetail = reactive({
   warehouseId: '',
   warehouseName: '',
   stockId: '',
-  medicineId: '',
-  quantity: 1,
-  notes: ''
+  quantity: 1
 });
 
 const selectedMedicine = ref(null);
@@ -86,9 +102,11 @@ const normalizedWarehouses = computed(() => {
 
 // Load Issue Detail
 const loadIssueDetail = async () => {
+  const id = route.params.id;
   loading.value = true;
   loadError.value = null;
-  const res = await getGoodsIssue(route.params.id);
+  const res = await getGoodsIssue(id);
+  if (id !== route.params.id) return;
   if (res.success) {
     issue.value = res.data;
   } else {
@@ -103,8 +121,8 @@ const loadIssueDetail = async () => {
   loading.value = false;
 };
 
-onMounted(async () => {
-  await Promise.all([fetchFormOptions(), loadIssueDetail()]);
+async function loadFormOptions() {
+  await fetchFormOptions();
   if (normalizedWarehouses.value.length > 0) {
     const match = normalizedWarehouses.value.find((w) => String(w.id) === String(formDetail.warehouseId));
     if (match) {
@@ -114,12 +132,23 @@ onMounted(async () => {
       formDetail.warehouseName = normalizedWarehouses.value[0].name;
     }
   }
+}
+
+onMounted(loadIssueDetail);
+watch(() => route.params.id, () => {
+  resetDetailForm();
+  isHeaderFormOpen.value = false;
+  confirmation.value = '';
+  loadIssueDetail();
+});
+watch(isReadOnly, (readOnly) => {
+  if (!readOnly) loadFormOptions();
 });
 
 // Watch warehouse selection in form
 watch(
   () => formDetail.warehouseId,
-  async (newId) => {
+  (newId) => {
     const match = normalizedWarehouses.value.find((w) => String(w.id) === String(newId));
     if (match) {
       formDetail.warehouseName = match.name;
@@ -127,11 +156,7 @@ watch(
     // When warehouse changes, clear previous medicine selection
     selectedMedicine.value = null;
     formDetail.stockId = '';
-    formDetail.medicineId = '';
     formDetail.quantity = 1;
-    if (newId) {
-      await fetchAvailableStocks(newId);
-    }
   }
 );
 
@@ -139,7 +164,6 @@ watch(
 const handleStockSelected = (stockItem) => {
   selectedMedicine.value = stockItem;
   formDetail.stockId = stockItem.stock_id || stockItem.id;
-  formDetail.medicineId = stockItem.item_id || stockItem.medicine_id || stockItem.medicineId;
   formDetail.quantity = 1;
   formErrors.value = {};
 };
@@ -148,14 +172,13 @@ const handleStockSelected = (stockItem) => {
 const handleStockCleared = () => {
   selectedMedicine.value = null;
   formDetail.stockId = '';
-  formDetail.medicineId = '';
   formDetail.quantity = 1;
 };
 
 // Max available stock
 const maxAvailableStock = computed(() => {
   if (!selectedMedicine.value) return 0;
-  return Number(selectedMedicine.value.available_stock ?? selectedMedicine.value.availableStock ?? 0);
+  return Math.min(MAX_QUANTITY, Number(selectedMedicine.value.available_stock ?? selectedMedicine.value.availableStock ?? 0));
 });
 
 // Quantity exceeds validation
@@ -180,8 +203,8 @@ const previewSubtotal = computed(() => {
 const isFormValid = computed(() => {
   return (
     formDetail.warehouseId &&
-    formDetail.medicineId &&
-    Number(formDetail.quantity) > 0 &&
+    formDetail.stockId &&
+    Number.isInteger(formDetail.quantity) && formDetail.quantity > 0 &&
     !isQuantityExceeded.value
   );
 });
@@ -190,25 +213,24 @@ const isFormValid = computed(() => {
 const resetDetailForm = () => {
   selectedMedicine.value = null;
   formDetail.stockId = '';
-  formDetail.medicineId = '';
   formDetail.quantity = 1;
-  formDetail.notes = '';
   formErrors.value = {};
 };
 
 // Add Detail Item
 const handleAddItem = async () => {
+  if (submitting.value || isReadOnly.value) return;
   formErrors.value = {};
   if (!formDetail.warehouseId) {
     formErrors.value.warehouseId = 'Gudang wajib dipilih.';
     return;
   }
-  if (!formDetail.medicineId) {
+  if (!formDetail.stockId) {
     formErrors.value.medicineId = 'Nama sediaan obat wajib dipilih.';
     return;
   }
-  if (!formDetail.quantity || Number(formDetail.quantity) <= 0) {
-    formErrors.value.quantity = 'Jumlah sediaan harus lebih besar dari 0.';
+  if (!Number.isInteger(formDetail.quantity) || formDetail.quantity < 1) {
+    formErrors.value.quantity = 'Jumlah sediaan harus berupa bilangan bulat minimal 1.';
     return;
   }
   if (isQuantityExceeded.value) {
@@ -217,24 +239,11 @@ const handleAddItem = async () => {
   }
 
   submitting.value = true;
-  const unitPrice = Number(
-    selectedMedicine.value?.selling_price ??
-    selectedMedicine.value?.price ??
-    selectedMedicine.value?.unitPrice ??
-    0
-  );
 
   const payload = {
     warehouse_id: Number(formDetail.warehouseId),
     warehouse_stock_id: Number(formDetail.stockId),
-    medicine_id: Number(formDetail.medicineId),
-    quantity: Number(formDetail.quantity),
-    price: unitPrice,
-    unit_price: unitPrice,
-    unit: selectedMedicine.value?.unit_name || selectedMedicine.value?.unit || 'Unit',
-    batch_number: selectedMedicine.value?.batch_number || null,
-    expired_date: selectedMedicine.value?.expiry_date || selectedMedicine.value?.expired_date || null,
-    notes: formDetail.notes ? formDetail.notes.trim() : null
+    quantity: formDetail.quantity
   };
 
   const res = await addItem(issue.value.id, payload);
@@ -245,8 +254,11 @@ const handleAddItem = async () => {
       message: 'Detail sediaan berhasil ditambahkan ke dokumen pengeluaran.'
     });
     resetDetailForm();
-    await Promise.all([loadIssueDetail(), fetchAvailableStocks(formDetail.warehouseId)]);
+    await loadIssueDetail();
   } else {
+    formErrors.value.warehouseId = res.errors?.warehouse_id?.[0];
+    formErrors.value.medicineId = res.errors?.warehouse_stock_id?.[0];
+    formErrors.value.quantity = res.errors?.quantity?.[0];
     showToast({
       type: 'error',
       title: 'Gagal Menyimpan',
@@ -266,8 +278,9 @@ const openEditItemModal = (item) => {
 
 // Save Edit Item
 const handleSaveEditItem = async () => {
-  if (!editQuantity.value || Number(editQuantity.value) <= 0) {
-    editErrors.value = 'Jumlah sediaan harus lebih besar dari 0.';
+  if (submitting.value || isReadOnly.value) return;
+  if (!Number.isInteger(editQuantity.value) || editQuantity.value < 1 || editQuantity.value > MAX_QUANTITY) {
+    editErrors.value = 'Masukkan jumlah dalam bilangan bulat antara 1 dan 16.777.216.';
     return;
   }
 
@@ -283,9 +296,10 @@ const handleSaveEditItem = async () => {
       title: 'Perubahan Disimpan',
       message: 'Jumlah sediaan berhasil diperbarui.'
     });
-    await Promise.all([loadIssueDetail(), fetchAvailableStocks(formDetail.warehouseId)]);
+    await loadIssueDetail();
   } else {
-    editErrors.value = res.message || 'Gagal memperbarui jumlah sediaan.';
+    editErrors.value = res.errors?.quantity?.[0] || res.errors?.warehouse_stock_id?.[0]
+      || res.message || 'Gagal memperbarui jumlah sediaan.';
   }
   submitting.value = false;
 };
@@ -298,7 +312,7 @@ const openDeleteItemDialog = (item) => {
 
 // Confirm Delete Item
 const handleConfirmDeleteItem = async () => {
-  if (!itemToDelete.value) return;
+  if (!itemToDelete.value || submitting.value || isReadOnly.value) return;
 
   submitting.value = true;
   const res = await deleteItem(issue.value.id, itemToDelete.value.id);
@@ -308,10 +322,10 @@ const handleConfirmDeleteItem = async () => {
     showToast({
       type: 'success',
       title: 'Item Dihapus',
-      message: 'Sediaan berhasil dihapus dan stok telah dikembalikan ke gudang.'
+      message: 'Sediaan dihapus dari draf pengeluaran.'
     });
     itemToDelete.value = null;
-    await Promise.all([loadIssueDetail(), fetchAvailableStocks(formDetail.warehouseId)]);
+    await loadIssueDetail();
   } else {
     showToast({
       type: 'error',
@@ -342,6 +356,66 @@ const paginatedDetailItems = computed(() => {
 const totalDetailPages = computed(() => {
   return Math.ceil(filteredDetailItems.value.length / recordsPerPage.value) || 1;
 });
+watch(totalDetailPages, (pages) => { currentPage.value = Math.min(currentPage.value, pages); });
+
+function openHeaderForm() {
+  headerError.value = '';
+  headerErrors.value = {};
+  isHeaderFormOpen.value = true;
+}
+
+async function saveHeader(payload) {
+  if (submitting.value || isReadOnly.value) return;
+  submitting.value = true;
+  const result = await updateIssue(issue.value.id, payload);
+  if (result.success) {
+    issue.value = result.data;
+    resetDetailForm();
+    isHeaderFormOpen.value = false;
+    showToast({ title: 'Draf Diperbarui', message: 'Informasi pengeluaran berhasil disimpan.' });
+  } else {
+    headerError.value = result.message;
+    headerErrors.value = result.errors;
+  }
+  submitting.value = false;
+}
+
+function openCancel() {
+  cancelReason.value = '';
+  cancelError.value = '';
+  confirmation.value = 'cancel';
+}
+
+async function confirmDocument() {
+  if (submitting.value || !confirmation.value) return;
+  const action = confirmation.value;
+  const id = issue.value.id;
+  if (action === 'cancel' && !cancelReason.value.trim()) {
+    cancelError.value = 'Alasan pembatalan wajib diisi.';
+    return;
+  }
+  submitting.value = true;
+  const result = action === 'delete' ? await deleteIssue(id)
+    : action === 'finalize' ? await finalizeIssue(id) : await cancelIssue(id, cancelReason.value.trim());
+  submitting.value = false;
+  if (!result.success) {
+    if (action === 'cancel') cancelError.value = result.message;
+    else {
+      confirmation.value = '';
+      showToast({ type: 'error', title: 'Gagal Memproses Pengeluaran', message: result.message });
+    }
+    return;
+  }
+  confirmation.value = '';
+  if (action === 'delete') {
+    goBack();
+    return;
+  }
+  issue.value = result.data;
+  showToast(action === 'finalize'
+    ? { title: 'Pengeluaran Difinalisasi', message: 'Saldo setiap batch telah dikurangi.' }
+    : { title: 'Pengeluaran Dibatalkan', message: 'Jumlah sediaan telah dikembalikan ke stok asal.' });
+}
 
 const isPriceEstimated = computed(() => issue.value?.price_is_estimated !== false);
 
@@ -399,7 +473,7 @@ const handlePrintBukti = () => {
           <span class="module-badge">
             <span class="bullet-dot">•</span> SIMRS-LOG
           </span>
-          <span class="read-only-pill">Mode Baca Saja</span>
+          <GoodsIssueStatusBadge v-if="issue" :value="issue.status_label || 'Historis'" />
         </div>
         <p class="page-subtitle">
           Informasi header dan pengelolaan daftar sediaan pengeluaran barang.
@@ -414,6 +488,17 @@ const handlePrintBukti = () => {
           </svg>
           Kembali ke Daftar
         </button>
+        <template v-if="!loading && issue && !isReadOnly">
+          <BaseButton variant="secondary" :disabled="submitting" @click="openHeaderForm">Edit Draf</BaseButton>
+          <BaseButton variant="ghost-danger" :disabled="submitting" @click="confirmation = 'delete'">Hapus Draf</BaseButton>
+          <BaseButton
+            :disabled="submitting || !issue.items?.length"
+            @click="confirmation = 'finalize'"
+          >Finalisasi</BaseButton>
+        </template>
+        <BaseButton v-else-if="!loading && issue?.status === 'completed'" variant="danger" :disabled="submitting" @click="openCancel">
+          Batalkan Pengeluaran
+        </BaseButton>
       </div>
     </div>
 
@@ -431,9 +516,15 @@ const handlePrintBukti = () => {
     </div>
 
     <div v-else-if="issue" class="page-content">
-      <div class="read-only-notice no-print" role="status">
-        <strong>Mode Baca Saja (Nominal Estimasi):</strong> Harga jual, subtotal, dan total dihitung dari harga stok/master terkini karena SIMRS belum menyimpan snapshot harga historis. Penambahan, perubahan jumlah, penghapusan item, dan cetak bukti resmi dinonaktifkan.
-      </div>
+      <BaseAlert v-if="!isReadOnly" class="no-print">
+        Saldo batch akan dikurangi setelah finalisasi. Tambahkan sedikitnya satu sediaan untuk melanjutkan.
+      </BaseAlert>
+      <BaseAlert v-if="issue.status === 'cancelled'" tone="warning" class="no-print">
+        Pengeluaran dibatalkan. Alasan: {{ issue.cancel_reason }}
+      </BaseAlert>
+      <BaseAlert v-if="isPriceEstimated" tone="warning" class="no-print">
+        Nominal mengikuti harga stok atau master terkini dan ditampilkan sebagai estimasi.
+      </BaseAlert>
 
       <!-- 1. Card INFO (Header Data) -->
       <div class="card info-card">
@@ -477,7 +568,7 @@ const handlePrintBukti = () => {
         </div>
       </div>
 
-      <!-- 2. Card FORM DETAIL disembunyikan selama mode baca saja -->
+      <!-- 2. Form sediaan draf -->
       <div v-if="!isReadOnly" class="card form-card no-print">
         <div class="card-header form-card-header">
           <div class="card-header-left">
@@ -510,6 +601,12 @@ const handlePrintBukti = () => {
         </div>
         <div v-show="!isFormCollapsed" class="card-body">
           <form @submit.prevent="handleAddItem">
+            <BaseAlert v-if="formOptionsError && !normalizedWarehouses.length" tone="danger" class="mb-3">
+              {{ formOptionsError }}
+              <template #action>
+                <BaseButton size="sm" variant="secondary" @click="loadFormOptions">Coba Lagi</BaseButton>
+              </template>
+            </BaseAlert>
             <div class="form-grid">
               <!-- Nama Sediaan (Searchable Select) -->
               <div class="form-col form-col-wide">
@@ -541,6 +638,7 @@ const handlePrintBukti = () => {
                   :class="{ 'is-invalid': formErrors.warehouseId }"
                   required
                 >
+                  <option value="" disabled>Pilih gudang</option>
                   <option
                     v-for="wh in normalizedWarehouses"
                     :key="wh.id"
@@ -577,7 +675,7 @@ const handlePrintBukti = () => {
                     Stok tersedia: <strong>{{ maxAvailableStock }} {{ selectedMedicine.unit_name || selectedMedicine.unit }}</strong>
                   </span>
                 </div>
-                <span v-else-if="formErrors.quantity" class="error-msg">{{ formErrors.quantity }}</span>
+                <span v-if="formErrors.quantity" class="error-msg">{{ formErrors.quantity }}</span>
               </div>
             </div>
 
@@ -855,6 +953,49 @@ const handlePrintBukti = () => {
       </div>
     </div>
 
+    <GoodsIssueFormModal
+      v-if="isHeaderFormOpen && issue"
+      :is-open="isHeaderFormOpen"
+      :issue-to-edit="issue"
+      :officers="officers"
+      :is-submitting="submitting"
+      :api-error="headerError"
+      :api-errors="headerErrors"
+      @close="isHeaderFormOpen = false"
+      @submit="saveHeader"
+    />
+    <BaseConfirmDialog
+      v-if="confirmation === 'finalize' || confirmation === 'delete'"
+      :open="true"
+      :title="confirmation === 'finalize' ? 'Finalisasi Pengeluaran?' : 'Hapus Draf Pengeluaran?'"
+      :message="confirmation === 'finalize'
+        ? 'Saldo gudang akan dikurangi sesuai jumlah pada setiap batch.'
+        : 'Dokumen dan seluruh sediaan dalam draf akan dihapus dari daftar.'"
+      :confirm-text="confirmation === 'finalize' ? 'Finalisasi Pengeluaran' : 'Hapus Draf'"
+      :tone="confirmation === 'finalize' ? 'primary' : 'danger'"
+      :loading="submitting"
+      @close="confirmation = ''"
+      @confirm="confirmDocument"
+    />
+    <BaseModal
+      v-if="confirmation === 'cancel'"
+      :open="true"
+      title="Batalkan Pengeluaran"
+      description="Jumlah yang dikeluarkan akan dikembalikan ke setiap batch asal."
+      :persistent="submitting"
+      @close="confirmation = ''"
+    >
+      <form id="goods-issue-cancel-form" class="grid gap-2" @submit.prevent="confirmDocument">
+        <label class="form-label" for="goods-issue-cancel-reason">Alasan pembatalan</label>
+        <textarea id="goods-issue-cancel-reason" v-model.trim="cancelReason" class="form-input" rows="3" maxlength="255" required />
+        <BaseAlert v-if="cancelError" tone="danger">{{ cancelError }}</BaseAlert>
+      </form>
+      <template #footer>
+        <BaseButton variant="secondary" :disabled="submitting" @click="confirmation = ''">Kembali</BaseButton>
+        <BaseButton type="submit" form="goods-issue-cancel-form" variant="danger" :loading="submitting">Konfirmasi Pembatalan</BaseButton>
+      </template>
+    </BaseModal>
+
     <!-- Modal Edit Quantity Item -->
     <Teleport to="body">
       <div v-if="isEditItemModalOpen && itemToEdit" class="modal-overlay" @click.self="isEditItemModalOpen = false">
@@ -1029,6 +1170,7 @@ const handlePrintBukti = () => {
 
 .header-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem;
 }
@@ -1787,27 +1929,6 @@ const handlePrintBukti = () => {
 
 .text-danger {
   color: #ef4444;
-}
-
-.read-only-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.2rem 0.65rem;
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: #92400e;
-  background-color: #fef3c7;
-  border: 1px solid #fde68a;
-  border-radius: 9999px;
-}
-
-.read-only-notice {
-  padding: 0.75rem 1rem;
-  background-color: #fffbeb;
-  border: 1px solid #fde68a;
-  border-radius: 8px;
-  color: #92400e;
-  font-size: 0.84rem;
 }
 
 /* Skeletons */

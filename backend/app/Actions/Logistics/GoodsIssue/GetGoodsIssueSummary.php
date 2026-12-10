@@ -4,6 +4,8 @@ namespace App\Actions\Logistics\GoodsIssue;
 
 use App\Actions\Logistics\LogisticsSummary;
 use App\Http\Requests\Logistics\GoodsIssue\ListGoodsIssuesRequest;
+use App\Models\Logistics\GoodsIssueState;
+use Illuminate\Database\Eloquent\Builder;
 
 final class GetGoodsIssueSummary
 {
@@ -16,6 +18,10 @@ final class GetGoodsIssueSummary
     {
         return LogisticsSummary::withSnapshot(function () use ($request): array {
             $filteredQuery = $request->apply($this->queryAction->handle());
+            $filteredQuery->where(static function (Builder $query): void {
+                $query->whereDoesntHave('goodsIssueState')
+                    ->orWhereHas('goodsIssueState', static fn (Builder $state) => $state->where('status', GoodsIssueState::COMPLETED));
+            });
             $filteredIds = (clone $filteredQuery)->reorder()->select('lgs_pengeluaran.id');
 
             $totalDocuments = (clone $filteredQuery)->reorder()->count();

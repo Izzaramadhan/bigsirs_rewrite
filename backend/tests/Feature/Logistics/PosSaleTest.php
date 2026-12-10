@@ -11,6 +11,7 @@ use App\Models\MasterData\MasterPersonIndex;
 use App\Models\MasterData\Medicine;
 use App\Models\MasterData\MedicineCategory;
 use App\Models\MasterData\MedicineUnit;
+use App\Models\MasterData\Position;
 use App\Models\MasterData\Supplier;
 use App\Models\MasterData\Warehouse;
 use App\Models\User;
@@ -298,7 +299,7 @@ it('mengekspor CSV Penjualan Bebas dengan cakupan filter konsisten dan sanitasi 
 it('membatasi perubahan Penjualan Bebas pada draf baru dan menjaga dokumen historis', function () {
     $user = User::factory()->create();
     $fixtures = seedPosSaleFixtures($user);
-    $payload = ['transaction_date' => '2026-12-09', 'customer_name' => 'Pembeli Uji'];
+    $payload = ['transaction_date' => '2026-12-09', 'customer_id' => $fixtures['employee']->id];
 
     $this->postJson(route('v1.logistics.pos-sales.store'), $payload)->assertUnauthorized();
     Auth::signIn($user, menus: [GoodsIssue::MENU_LINK]);
@@ -324,6 +325,55 @@ it('membatasi perubahan Penjualan Bebas pada draf baru dan menjaga dokumen histo
         ->and($fixtures['validStock']->fresh()->qty)->toBe(50);
 });
 
+it('mencari pembeli pegawai aktif dan menyimpan identitas dari referensi tanpa menebak data lama', function () {
+    $user = User::factory()->create();
+    $fixtures = seedPosSaleFixtures($user);
+    [$buyer, $inactive] = Editor::actAs($user->id, static function (): array {
+        $position = Position::create(['kode' => 'JBT-POS-DR', 'jabatan' => 'Dokter', 'status' => ActiveFlag::Active]);
+        $person = MasterPersonIndex::create(['nama' => 'Person Pembeli POS', 'no_hp' => '08123456780']);
+        $buyer = Employee::create(['id_mpi' => $person->id, 'id_jabatan' => $position->id, 'nip' => 'POS001', 'status' => ActiveFlag::Active]);
+        $inactive = Employee::create(['id_mpi' => $person->id, 'nip' => 'POS002', 'status' => ActiveFlag::Inactive]);
+
+        return [$buyer, $inactive];
+    });
+    Auth::signIn($user, menus: [GoodsIssue::POS_SALE_MENU_LINK]);
+
+    $this->getJson(route('v1.lookups.employees', ['search' => 'Person Pembeli', 'is_active' => 1]))
+        ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $buyer->id)
+        ->assertJsonPath('data.0.profession', 'Dokter')->assertJsonPath('data.0.code', 'POS001');
+
+    $store = route('v1.logistics.pos-sales.store');
+    $header = ['transaction_date' => '2026-12-10', 'customer_name' => 'Nama dari klien'];
+    $this->postJson($store, $header)->assertUnprocessable()->assertJsonValidationErrors('customer_id');
+    $this->postJson($store, $header + ['customer_id' => $inactive->id])
+        ->assertUnprocessable()->assertJsonValidationErrors('customer_id');
+    $this->postJson($store, $header + ['customer_id' => 999999])
+        ->assertUnprocessable()->assertJsonValidationErrors('customer_id');
+    $id = $this->postJson($store, $header + ['customer_id' => $buyer->id])->assertCreated()
+        ->assertJsonPath('data.customer_id', $buyer->id)
+        ->assertJsonPath('data.customer.profession', 'Dokter')
+        ->assertJsonPath('data.buyer_name', 'Person Pembeli POS')->json('data.id');
+
+    $sale = GoodsIssue::findOrFail($id);
+    expect($sale->pembeli)->toBe('Person Pembeli POS')
+        ->and($sale->posSaleState?->customer_id)->toBe($buyer->id)
+        ->and($sale->id_pegawai)->not->toBe($buyer->id);
+    $buyer->person?->update(['nama' => 'Nama Pegawai Diperbarui']);
+    $this->getJson(route('v1.logistics.pos-sales.show', $id))->assertOk()
+        ->assertJsonPath('data.customer_id', $buyer->id)->assertJsonPath('data.buyer_name', 'Person Pembeli POS');
+    $this->putJson(route('v1.logistics.pos-sales.update', $id), $header + ['customer_id' => $fixtures['employee']->id])
+        ->assertOk()->assertJsonPath('data.customer_id', $fixtures['employee']->id)
+        ->assertJsonPath('data.buyer_name', 'Apt. Kasir POS');
+
+    $legacy = $fixtures['mainSale'];
+    $this->getJson(route('v1.logistics.pos-sales.show', $legacy->id))
+        ->assertOk()->assertJsonPath('data.customer_id', null)->assertJsonPath('data.buyer_name', $legacy->pembeli);
+    $legacy->posSaleState()->create(['status' => 'draft']);
+    $this->postJson(route('v1.logistics.pos-sales.finalize', $legacy->id), ['payment_method' => 'tunai'])
+        ->assertUnprocessable()->assertJsonValidationErrors('customer_id');
+    expect($fixtures['validStock']->fresh()->qty)->toBe(50);
+});
+
 it('mengubah draf, mencatat harga penjualan, dan membatalkan tanpa mengembalikan stok dua kali', function () {
     $user = User::factory()->create();
     $fixtures = seedPosSaleFixtures($user);
@@ -331,12 +381,12 @@ it('mengubah draf, mencatat harga penjualan, dan membatalkan tanpa mengembalikan
 
     $draft = $this->postJson(route('v1.logistics.pos-sales.store'), [
         'transaction_date' => '2026-12-09',
-        'customer_name' => 'Pembeli Awal',
+        'customer_id' => $fixtures['employee']->id,
     ])->assertCreated()->json('data.id');
     $this->putJson(route('v1.logistics.pos-sales.update', $draft), [
         'transaction_date' => '2026-12-10',
-        'customer_name' => 'Pembeli Baru',
-    ])->assertOk()->assertJsonPath('data.buyer_name', 'Pembeli Baru')->assertJsonPath('data.sale_date', '2026-12-10');
+        'customer_id' => $fixtures['employee']->id,
+    ])->assertOk()->assertJsonPath('data.buyer_name', 'Apt. Kasir POS')->assertJsonPath('data.sale_date', '2026-12-10');
 
     $payment = ['payment_method' => 'tunai'];
     $finalize = route('v1.logistics.pos-sales.finalize', $draft);
@@ -359,7 +409,7 @@ it('mengubah draf, mencatat harga penjualan, dan membatalkan tanpa mengembalikan
     ])->assertCreated()->json('data.id');
     $this->deleteJson(route('v1.logistics.pos-sales.items.destroy', [$draft, $removable]))->assertNoContent();
 
-    $summary = route('v1.logistics.pos-sales.summary', ['search' => 'Pembeli Baru']);
+    $summary = route('v1.logistics.pos-sales.summary', ['buyer_name' => 'Apt. Kasir POS']);
     $this->getJson($summary)->assertOk()->assertJsonPath('data.total_transactions', 0);
     expect($fixtures['validStock']->fresh()->qty)->toBe(50);
 
@@ -393,7 +443,7 @@ it('memeriksa ulang saldo seluruh lot dan membatalkan pengurangan parsial saat f
 
     $draft = $this->postJson(route('v1.logistics.pos-sales.store'), [
         'transaction_date' => '2026-12-09',
-        'customer_name' => 'Pembeli Stok',
+        'customer_id' => $fixtures['employee']->id,
     ])->assertCreated()->json('data.id');
     foreach ([$fixtures['validStock'], $fixtures['branchStock']] as $stock) {
         $this->postJson(route('v1.logistics.pos-sales.items.store', $draft), [

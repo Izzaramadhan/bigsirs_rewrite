@@ -1,5 +1,6 @@
 <script setup>
 import { ref, reactive, watch, computed, onMounted, onUnmounted } from 'vue';
+import goodsIssuesService from '@/services/logistics/goodsIssues.service';
 
 const props = defineProps({
   isOpen: {
@@ -17,6 +18,14 @@ const props = defineProps({
   isSubmitting: {
     type: Boolean,
     default: false
+  },
+  apiError: {
+    type: String,
+    default: ''
+  },
+  apiErrors: {
+    type: Object,
+    default: () => ({})
   }
 });
 
@@ -26,6 +35,11 @@ const errors = ref({});
 const officerContainerRef = ref(null);
 const officerSearch = ref('');
 const isOfficerDropdownOpen = ref(false);
+const remoteOfficers = ref(null);
+const officerLoading = ref(false);
+const officerError = ref('');
+let officerSearchTimer;
+let officerSearchSequence = 0;
 
 const getTodayDate = () => {
   const now = new Date();
@@ -44,25 +58,14 @@ const formData = reactive({
 
 // Normalize officer list to { id, name, nip }
 const normalizedOfficers = computed(() => {
-  return props.officers.map((item, index) => {
-    if (typeof item === 'object' && item !== null) {
-      return {
-        id: item.id || index + 1,
-        name: item.name || item.officerName || 'Petugas ' + (index + 1),
-        nip: item.nip || ''
-      };
-    }
-    return {
-      id: index + 1,
-      name: String(item),
-      nip: ''
-    };
-  });
+  return (remoteOfficers.value ?? props.officers)
+    .filter((item) => item?.id && (item.name || item.officerName))
+    .map((item) => ({ id: item.id, name: item.name || item.officerName, nip: item.nip || item.code || '' }));
 });
 
 const filteredOfficers = computed(() => {
   const q = officerSearch.value.trim().toLowerCase();
-  if (!q) return normalizedOfficers.value;
+  if (!q || remoteOfficers.value !== null) return normalizedOfficers.value;
   return normalizedOfficers.value.filter(
     (o) => o.name.toLowerCase().includes(q) || (o.nip && o.nip.toLowerCase().includes(q))
   );
@@ -85,15 +88,35 @@ const handleOfficerInput = (e) => {
   if (errors.value.officer) {
     delete errors.value.officer;
   }
-  const match = normalizedOfficers.value.find(
-    (o) => o.name.toLowerCase() === val.trim().toLowerCase()
-  );
-  if (match) {
-    formData.officerId = match.id;
-  } else {
-    formData.officerId = '';
-  }
+  formData.officerId = '';
   isOfficerDropdownOpen.value = true;
+  queueOfficerSearch(val);
+};
+
+const resetOfficerSearch = () => {
+  officerSearchSequence++;
+  clearTimeout(officerSearchTimer);
+  remoteOfficers.value = null;
+  officerLoading.value = false;
+  officerError.value = '';
+};
+
+const queueOfficerSearch = (value) => {
+  resetOfficerSearch();
+  const query = value.trim();
+  if (query.length < 2) return;
+  const seq = officerSearchSequence;
+  officerLoading.value = true;
+  officerSearchTimer = setTimeout(async () => {
+    try {
+      const result = await goodsIssuesService.getEmployeesLookup({ search: query, is_active: 1, per_page: 30 });
+      if (seq === officerSearchSequence) remoteOfficers.value = result?.data ?? [];
+    } catch {
+      if (seq === officerSearchSequence) officerError.value = 'Pencarian petugas gagal. Coba lagi.';
+    } finally {
+      if (seq === officerSearchSequence) officerLoading.value = false;
+    }
+  }, 250);
 };
 
 const handleClickOutside = (event) => {
@@ -108,9 +131,11 @@ onMounted(() => {
 
 onUnmounted(() => {
   document.removeEventListener('mousedown', handleClickOutside);
+  resetOfficerSearch();
 });
 
 const initForm = () => {
+  resetOfficerSearch();
   errors.value = {};
   isOfficerDropdownOpen.value = false;
   if (props.issueToEdit) {
@@ -124,12 +149,6 @@ const initForm = () => {
     formData.officerId = props.issueToEdit.officer_id || props.issueToEdit.officerId || '';
     formData.officerName = props.issueToEdit.officer_name || props.issueToEdit.officerName || '';
     officerSearch.value = formData.officerName;
-
-    // If officerId is not set, try to match by name
-    if (!formData.officerId && formData.officerName) {
-      const match = normalizedOfficers.value.find((o) => o.name === formData.officerName);
-      if (match) formData.officerId = match.id;
-    }
 
     formData.notes = props.issueToEdit.notes || (props.issueToEdit.purpose !== 'Kebutuhan Internal' ? props.issueToEdit.purpose : '') || '';
   } else {
@@ -157,6 +176,7 @@ watch(
 );
 
 const handleReset = () => {
+  resetOfficerSearch();
   if (props.issueToEdit) {
     initForm();
   } else {
@@ -175,32 +195,19 @@ const validate = () => {
   if (!formData.date) {
     errs.date = 'Tanggal wajib diisi.';
   }
-  if (!formData.officerName || !formData.officerName.trim()) {
-    errs.officer = 'Nama petugas wajib dipilih atau diisi.';
+  if (!formData.officerId) {
+    errs.officer = 'Pilih petugas dari hasil pencarian.';
   }
   errors.value = errs;
   return Object.keys(errs).length === 0;
 };
 
 const handleSubmit = () => {
-  if (!validate()) return;
-
-  let matchedId = formData.officerId;
-  if (!matchedId && formData.officerName) {
-    const match = normalizedOfficers.value.find(
-      (o) => o.name.toLowerCase() === formData.officerName.trim().toLowerCase()
-    );
-    if (match) {
-      matchedId = match.id;
-    }
-  }
+  if (props.isSubmitting || !validate()) return;
 
   const payload = {
-    date: formData.date,
     issue_date: formData.date,
-    officer_id: matchedId ? Number(matchedId) : null,
-    officer_name: formData.officerName ? formData.officerName.trim() : undefined,
-    notes: formData.notes ? formData.notes.trim() : '',
+    officer_id: Number(formData.officerId),
     purpose: formData.notes ? formData.notes.trim() : 'Kebutuhan Internal'
   };
 
@@ -209,6 +216,8 @@ const handleSubmit = () => {
 };
 
 const handleClose = () => {
+  if (props.isSubmitting) return;
+  resetOfficerSearch();
   isOfficerDropdownOpen.value = false;
   emit('close');
 };
@@ -251,6 +260,7 @@ const handleClose = () => {
         <!-- Modal Form Body -->
         <form @submit.prevent="handleSubmit">
           <div class="modal-body">
+            <p v-if="apiError" class="invalid-feedback" role="alert">{{ apiError }}</p>
             <!-- 1. Tanggal -->
             <div class="form-group">
               <label for="form-input-date" class="form-label">
@@ -264,7 +274,7 @@ const handleClose = () => {
                 :class="{ 'is-invalid': errors.date }"
                 required
               />
-              <span v-if="errors.date" class="invalid-feedback">{{ errors.date }}</span>
+              <span v-if="errors.date || apiErrors.issue_date" class="invalid-feedback">{{ errors.date || apiErrors.issue_date[0] }}</span>
             </div>
 
             <!-- 2. Petugas (Searchable Select matching PosSaleFormModal) -->
@@ -281,6 +291,7 @@ const handleClose = () => {
                   :value="officerSearch"
                   placeholder="Ketik atau pilih nama petugas..."
                   autocomplete="off"
+                  maxlength="100"
                   @input="handleOfficerInput"
                   @focus="isOfficerDropdownOpen = true"
                 />
@@ -301,25 +312,30 @@ const handleClose = () => {
                 v-if="isOfficerDropdownOpen"
                 class="officer-dropdown-menu"
               >
+                <div v-if="officerLoading" role="status" class="dropdown-empty-item">Mencari petugas...</div>
+                <button v-else-if="officerError" type="button" class="dropdown-item" @click="queueOfficerSearch(officerSearch)">
+                  {{ officerError }}
+                </button>
                 <div
-                  v-if="filteredOfficers.length === 0"
+                  v-else-if="filteredOfficers.length === 0"
                   class="dropdown-empty-item text-muted"
                 >
-                  {{ officerSearch ? `Gunakan "${officerSearch}" sebagai petugas` : 'Tidak ada data petugas' }}
+                  Tidak ada petugas yang cocok.
                 </div>
-                <div
+                <button
                   v-for="officer in filteredOfficers"
                   :key="officer.id"
+                  type="button"
                   class="dropdown-item"
                   :class="{ selected: officer.id === formData.officerId }"
                   @click="selectOfficer(officer)"
                 >
                   <span class="officer-name font-semibold text-navy">{{ officer.name }}</span>
                   <span v-if="officer.nip" class="officer-nip text-muted text-xs">({{ officer.nip }})</span>
-                </div>
+                </button>
               </div>
-              <span v-if="errors.officer" class="invalid-feedback">
-                {{ errors.officer }}
+              <span v-if="errors.officer || apiErrors.officer_id" class="invalid-feedback">
+                {{ errors.officer || apiErrors.officer_id[0] }}
               </span>
             </div>
 
@@ -330,7 +346,7 @@ const handleClose = () => {
                   Keperluan
                 </label>
                 <span class="char-counter text-muted">
-                  {{ formData.notes ? formData.notes.length : 0 }} / 1000
+                  {{ formData.notes.length }} / 255
                 </span>
               </div>
               <textarea
@@ -338,9 +354,10 @@ const handleClose = () => {
                 v-model="formData.notes"
                 class="form-textarea"
                 rows="3"
-                maxlength="1000"
+                maxlength="255"
                 placeholder="Masukkan keperluan atau catatan pengeluaran..."
               ></textarea>
+              <span v-if="apiErrors.purpose" class="invalid-feedback">{{ apiErrors.purpose[0] }}</span>
             </div>
           </div>
 
@@ -376,7 +393,7 @@ const handleClose = () => {
                 <polyline points="17 21 17 13 7 13 7 21"></polyline>
                 <polyline points="7 3 7 8 15 8"></polyline>
               </svg>
-              <span>{{ isSubmitting ? 'Menyimpan...' : 'Simpan' }}</span>
+              <span>{{ isSubmitting ? 'Menyimpan...' : 'Simpan Draf' }}</span>
             </button>
           </div>
         </form>
@@ -560,6 +577,10 @@ const handleClose = () => {
 }
 
 .dropdown-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
   padding: 0.65rem 0.85rem;
   display: flex;
   align-items: center;

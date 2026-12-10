@@ -1,4 +1,5 @@
 <script setup>
+import GoodsIssueStatusBadge from './GoodsIssueStatusBadge.vue';
 import { ref, watch } from 'vue';
 import MasterDataPagination from '@/components/master-data/shared/MasterDataPagination.vue';
 import MasterDataEmptyState from '@/components/master-data/shared/MasterDataEmptyState.vue';
@@ -156,6 +157,7 @@ const getPurposeDisplay = (item) => {
             <th class="col-date">Tanggal</th>
             <th class="col-officer">Petugas</th>
             <th class="col-purpose">Keperluan</th>
+            <th scope="col">Status</th>
             <th class="col-actions text-center">Aksi</th>
           </tr>
         </thead>
@@ -168,19 +170,20 @@ const getPurposeDisplay = (item) => {
               <td><div class="skeleton-line skel-date"></div></td>
               <td><div class="skeleton-line skel-officer"></div></td>
               <td><div class="skeleton-line skel-purpose"></div></td>
+              <td><div class="skeleton-line"></div></td>
               <td class="text-center"><div class="skeleton-pill skel-actions"></div></td>
             </tr>
           </template>
 
           <!-- Empty State -->
           <tr v-else-if="items.length === 0">
-            <td colspan="5" class="empty-cell">
+            <td colspan="6" class="empty-cell">
               <MasterDataEmptyState
                 :is-search="Boolean(search)"
                 title="Data pengeluaran barang tidak ditemukan"
                 search-message="Tidak ada data pengeluaran yang cocok dengan kriteria pencarian Anda."
               >
-                <template #action>
+                <template v-if="search" #action>
                   <button type="button" class="btn-primary" @click="emit('reset-filter')">
                     Reset Filter
                   </button>
@@ -222,7 +225,8 @@ const getPurposeDisplay = (item) => {
               </span>
             </td>
 
-            <!-- 5. Aksi (Detail Baca Saja) -->
+            <td><GoodsIssueStatusBadge :value="item.status_label || 'Historis'" /></td>
+
             <td class="col-actions text-center">
               <div class="action-buttons-group">
                 <button

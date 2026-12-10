@@ -105,8 +105,8 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
 
     posSalesService.getEmployeesLookup.mockResolvedValue({
       data: [
-        { id: 70, name: 'Person 45655962', code: 'EMP070' },
-        { id: 12, name: 'Bpk. Rahmat Hidayat', code: 'EMP012' }
+        { id: 70, name: 'Person 45655962', code: 'EMP070', profession: 'Dokter' },
+        { id: 12, name: 'Bpk. Rahmat Hidayat', code: 'EMP012', profession: 'Perawat' }
       ]
     });
 
@@ -193,7 +193,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       const countBefore = composable.sales.value.length;
 
       posSalesService.createPosSale.mockRejectedValueOnce({ response: { status: 405 } });
-      const resCreate = await composable.createSale({ customer_name: 'Pasien Baru' });
+      const resCreate = await composable.createSale({ customer_id: 70 });
       expect(resCreate.success).toBe(false);
       expect(resCreate.message).toContain('Gagal membuat draf');
       expect(composable.sales.value.length).toBe(countBefore);
@@ -389,16 +389,16 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
   });
 
   describe('PosSaleFormModal Component (Simplified 2 Fields)', () => {
-    it('renders Tanggal and Pembeli fields and emits submit with payload', async () => {
-      const customers = [
-        { id: 70, name: 'Person 45655962', code: 'EMP070' },
-        { id: 12, name: 'Bpk. Rahmat Hidayat', code: 'EMP012' }
-      ];
-
+    it('searches employee references, identifies duplicate names and requires an explicit selection', async () => {
+      posSalesService.getEmployeesLookup.mockResolvedValueOnce({
+        data: [
+          { id: 70, name: 'Person Sama', code: 'EMP070', profession: 'Dokter' },
+          { id: 12, name: 'Person Sama', code: 'EMP012', profession: 'Perawat' }
+        ]
+      });
       const wrapper = mount(PosSaleFormModal, {
         props: {
           isOpen: true,
-          customers,
           saleToEdit: null,
           isSubmitting: false
         },
@@ -414,11 +414,28 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(wrapper.text()).toContain('Pembeli');
 
       const customerInput = wrapper.find('#input-pos-sale-customer');
-      await customerInput.setValue('Person 45655962');
+      expect(customerInput.element.value).toBe('');
+      await customerInput.setValue('Person Sama');
       await wrapper.find('form').trigger('submit.prevent');
+      expect(wrapper.emitted('submit')).toBeFalsy();
+      await vi.waitFor(() => expect(wrapper.findAll('[role="option"]')).toHaveLength(2));
 
-      expect(wrapper.emitted('submit')).toBeTruthy();
-      expect(wrapper.emitted('submit')[0][0].customer_name).toBe('Person 45655962');
+      expect(posSalesService.getEmployeesLookup).toHaveBeenCalledWith({
+        search: 'Person Sama', is_active: 1, per_page: 50
+      });
+      expect(wrapper.findAll('[role="option"]')[0].text()).toContain('Dokter');
+      expect(wrapper.findAll('[role="option"]')[1].text()).toContain('NIP EMP012');
+      await customerInput.trigger('keydown', { key: 'ArrowDown' });
+      await customerInput.trigger('keydown', { key: 'ArrowDown' });
+      await customerInput.trigger('keydown', { key: 'Enter' });
+      await wrapper.find('form').trigger('submit');
+
+      expect(wrapper.emitted('submit')[0][0]).toEqual(expect.objectContaining({ customer_id: 12 }));
+      expect(wrapper.emitted('submit')[0][0]).not.toHaveProperty('customer_name');
+      await customerInput.setValue('Person Sama diubah');
+      await wrapper.find('form').trigger('submit');
+      expect(wrapper.emitted('submit')).toHaveLength(1);
+      wrapper.unmount();
     });
   });
 
@@ -432,13 +449,15 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(wrapper.text()).toContain('Penjualan Bebas');
       await wrapper.get('.btn-add-sale').trigger('click');
       await wrapper.get('#input-pos-sale-date').setValue('2026-12-09');
-      await wrapper.get('#input-pos-sale-customer').setValue('Pembeli Uji');
+      await wrapper.get('#input-pos-sale-customer').setValue('Person');
+      await vi.waitFor(() => expect(wrapper.find('[role="option"]').exists()).toBe(true));
+      await wrapper.get('[role="option"]').trigger('click');
       await wrapper.get('form').trigger('submit');
       await flushPromises();
 
       expect(posSalesService.createPosSale).toHaveBeenCalledWith({
         transaction_date: '2026-12-09',
-        customer_name: 'Pembeli Uji'
+        customer_id: 70
       });
       expect(mockPush).toHaveBeenCalledWith({ name: 'logistics.pos.detail', params: { id: 12 } });
     });
@@ -647,6 +666,7 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
         buyer_name: 'Pembeli Uji',
         sale_date: '2026-12-09',
         status: 'draft',
+        customer_id: 70,
         price_is_estimated: false,
         items: [{ id: 7, medicine_name: 'Vitamin Uji', quantity: 2, unit_price: 500, subtotal: 1000 }]
       };

@@ -257,7 +257,7 @@ it('mengekspor CSV Stok Opname dengan cakupan filter sama dan sanitasi formula s
         ->and($content)->not->toContain('BATCH-ALP-01');
 });
 
-it('menahan jalur tulis tambah dan edit baris Stok Opname (405) tanpa mengubah saldo maupun ED batch', function () {
+it('mencegah perubahan saldo langsung tanpa catatan opname', function () {
     $user = User::factory()->create();
     $fixtures = seedOpnameFixtures($user);
     Auth::signIn($user, menus: [StockLog::OPNAME_MENU_LINK]);
@@ -275,4 +275,74 @@ it('menahan jalur tulis tambah dan edit baris Stok Opname (405) tanpa mengubah s
     expect($fixtures['stockSharedB']->fresh()->qty)->toBe(15)
         ->and((float) $fixtures['stockSharedB']->fresh()->harga_jual)->toBe(2600.0)
         ->and($fixtures['detailB']->fresh()->ed)->toBe('2026-01-01');
+});
+
+it('membuat, menampilkan, mengedit dan menerapkan opname dengan audit dan versi yang konsisten', function () {
+    $user = User::factory()->create();
+    $fixtures = seedOpnameFixtures($user);
+    $stock = $fixtures['stockSharedB'];
+    $base = '/api/v1/logistics/stock-opnames/counts';
+    $payload = ['stock_id' => $stock->id, 'system_quantity' => 15, 'counted_quantity' => 12, 'notes' => 'Hasil hitung fisik'];
+
+    $this->getJson($base)->assertUnauthorized();
+    $this->postJson($base, $payload)->assertUnauthorized();
+    $otherUser = User::factory()->create();
+    Auth::signIn($otherUser, menus: [StockMutation::MENU_LINK]);
+    $this->postJson($base, $payload)->assertForbidden();
+
+    Auth::signIn($user, menus: [StockLog::OPNAME_MENU_LINK]);
+    $id = $this->postJson($base, $payload)->assertCreated()
+        ->assertJsonPath('data.status', 'draft')->assertJsonPath('data.version', 1)
+        ->assertJsonPath('data.difference', -3)->json('data.id');
+    $url = $base.'/'.$id;
+
+    Auth::signIn($otherUser, menus: [StockMutation::MENU_LINK]);
+    $this->postJson($url.'/apply', ['version' => 1])->assertForbidden();
+    $this->deleteJson($url)->assertForbidden();
+    Auth::signIn($user, menus: [StockLog::OPNAME_MENU_LINK]);
+
+    $this->postJson($base, $payload)->assertConflict();
+    $this->getJson($base.'?search='.urlencode($fixtures['detailB']->batch))->assertOk()->assertJsonPath('meta.total', 1);
+    $this->getJson($url)->assertOk()->assertJsonPath('data.editor_id', $user->id);
+    $this->putJson($url, [...$payload, 'counted_quantity' => 0, 'version' => 1])
+        ->assertOk()->assertJsonPath('data.counted_quantity', 0)->assertJsonPath('data.version', 2);
+    expect($stock->fresh()->qty)->toBe(15);
+
+    $this->postJson($url.'/apply', ['version' => 1])->assertConflict();
+    $this->postJson($url.'/apply', ['version' => 2])->assertOk()->assertJsonPath('data.status', 'applied');
+    $this->postJson($url.'/apply', ['version' => 2])->assertOk();
+    $this->putJson($url, [...$payload, 'version' => 3])->assertConflict();
+    $this->deleteJson($url)->assertConflict();
+    expect($stock->fresh()->qty)->toBe(0)
+        ->and($stock->fresh()->id_user)->toBe($user->id)
+        ->and($stock->fresh()->harga_jual)->toBe(2600.0)
+        ->and($fixtures['detailB']->fresh()->ed)->toBe('2026-01-01');
+});
+
+it('menolak data atau saldo kedaluwarsa dan mengizinkan penghapusan draf tanpa mengubah stok', function () {
+    $user = User::factory()->create();
+    $fixtures = seedOpnameFixtures($user);
+    $stock = $fixtures['stockSharedB'];
+    $base = '/api/v1/logistics/stock-opnames/counts';
+    Auth::signIn($user, menus: [StockLog::OPNAME_MENU_LINK]);
+    $payload = ['stock_id' => $stock->id, 'system_quantity' => 15, 'counted_quantity' => 10, 'notes' => 'Hitung ulang'];
+
+    $this->postJson($base, [...$payload, 'counted_quantity' => 0.5, 'notes' => ''])
+        ->assertUnprocessable()->assertJsonValidationErrors(['counted_quantity', 'notes']);
+    $this->postJson($base, [...$payload, 'stock_id' => 999999])
+        ->assertUnprocessable()->assertJsonValidationErrors('stock_id');
+    $this->postJson($base, [...$payload, 'system_quantity' => 999])->assertConflict();
+
+    $id = $this->postJson($base, $payload)->assertCreated()->json('data.id');
+    $url = $base.'/'.$id;
+    $stock->update(['qty' => 14]);
+    $this->postJson($url.'/apply', ['version' => 1])->assertConflict();
+    $this->getJson($url)->assertOk()->assertJsonPath('data.current_quantity', 14)->assertJsonPath('data.status', 'draft');
+    $this->putJson($url, [...$payload, 'system_quantity' => 14, 'version' => 1])
+        ->assertOk()->assertJsonPath('data.system_quantity', 14)->assertJsonPath('data.version', 2);
+    $this->deleteJson($url)->assertNoContent();
+    $this->getJson($url)->assertNotFound();
+    $this->getJson($base)->assertOk()->assertJsonPath('meta.total', 0);
+    $this->postJson($base, [...$payload, 'system_quantity' => 14])->assertCreated();
+    expect($stock->fresh()->qty)->toBe(14);
 });

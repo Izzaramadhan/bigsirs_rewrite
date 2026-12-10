@@ -2,38 +2,41 @@
 
 namespace App\Actions\Logistics\PosSale;
 
+use App\Enums\ActiveFlag;
 use App\Models\Logistics\GoodsIssue;
 use App\Models\Logistics\GoodsIssueDetail;
 use App\Models\Logistics\Invoice;
 use App\Models\Logistics\PosSaleState;
 use App\Models\Logistics\StockLog;
+use App\Models\MasterData\Employee;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 final class SavePosSale
 {
-    /** @param array{tanggal: string, pembeli: string} $columns */
-    public function create(array $columns, int $officerId): GoodsIssue
+    public function create(string $date, int $customerId, int $officerId): GoodsIssue
     {
-        return DB::transaction(function () use ($columns, $officerId): GoodsIssue {
-            $sale = GoodsIssue::create($columns + [
+        return DB::transaction(function () use ($date, $customerId, $officerId): GoodsIssue {
+            $sale = GoodsIssue::create([
+                'tanggal' => $date,
+                'pembeli' => $this->buyerName($customerId),
                 'id_pegawai' => $officerId,
                 'flag' => GoodsIssue::FLAG_POS_SALE,
                 'status' => 1,
             ]);
-            $sale->posSaleState()->create(['status' => PosSaleState::DRAFT]);
+            $sale->posSaleState()->create(['status' => PosSaleState::DRAFT, 'customer_id' => $customerId]);
 
             return $sale;
         }, 5);
     }
 
-    /** @param array{tanggal: string, pembeli: string} $columns */
-    public function update(int $id, array $columns): GoodsIssue
+    public function update(int $id, string $date, int $customerId): GoodsIssue
     {
-        return DB::transaction(function () use ($id, $columns): GoodsIssue {
+        return DB::transaction(function () use ($id, $date, $customerId): GoodsIssue {
             $sale = $this->lockDraft($id);
-            $sale->update($columns);
+            $sale->update(['tanggal' => $date, 'pembeli' => $this->buyerName($customerId)]);
+            $sale->posSaleState()->update(['customer_id' => $customerId]);
 
             return $sale;
         }, 5);
@@ -105,6 +108,10 @@ final class SavePosSale
             }
             abort_unless($state?->status === PosSaleState::DRAFT, 409, 'Hanya draf yang dapat diselesaikan.');
 
+            if ($state->customer_id === null) {
+                throw ValidationException::withMessages(['customer_id' => 'Edit draf dan pilih pembeli dari referensi pegawai sebelum menyelesaikan penjualan.']);
+            }
+
             $items = $sale->items()->where('status', 1)->orderBy('id')->lockForUpdate()->get();
             if ($items->isEmpty()) {
                 throw ValidationException::withMessages(['items' => 'Tambahkan setidaknya satu sediaan sebelum menyelesaikan penjualan.']);
@@ -175,6 +182,21 @@ final class SavePosSale
     private function lockSale(int $id): GoodsIssue
     {
         return GoodsIssue::query()->posSale()->where('status', 1)->lockForUpdate()->findOrFail($id);
+    }
+
+    private function buyerName(int $customerId): string
+    {
+        $customer = Employee::query()
+            ->where('status', ActiveFlag::Active->value)
+            ->with('person:id,nama')
+            ->lockForUpdate()
+            ->find($customerId);
+        $name = trim($customer->person->nama ?? '');
+        if ($name === '') {
+            throw ValidationException::withMessages(['customer_id' => 'Pembeli tidak ditemukan atau pegawai sudah tidak aktif.']);
+        }
+
+        return $name;
     }
 
     /**

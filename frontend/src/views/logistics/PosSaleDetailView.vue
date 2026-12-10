@@ -499,14 +499,15 @@ const handlePrintNota = () => {
         Nominal riwayat ini dihitung dari harga stok atau master obat saat ini.
       </div>
       <div v-if="!isReadOnly" class="draft-actions no-print">
-        <p>Harga dan pengurangan stok dicatat saat penjualan diselesaikan.</p>
+        <p v-if="!sale.customer_id">Pilih pembeli dari referensi pegawai melalui Ubah Draf sebelum menyelesaikan penjualan.</p>
+        <p v-else>Harga dan pengurangan stok dicatat saat penjualan diselesaikan.</p>
         <button type="button" class="btn-outline" :disabled="submitting" @click="openHeaderForm">
           Ubah Draf
         </button>
         <button type="button" class="btn-outline" :disabled="submitting" @click="openSaleAction('delete')">
           Hapus Draf
         </button>
-        <button type="button" class="btn-primary" :disabled="submitting || !sale.items?.length" @click="openSaleAction('finalize')">
+        <button type="button" class="btn-primary" :disabled="submitting || !sale.items?.length || !sale.customer_id" @click="openSaleAction('finalize')">
           Selesaikan Penjualan
         </button>
       </div>
@@ -560,6 +561,7 @@ const handlePrintNota = () => {
               <span class="info-separator">:</span>
               <span class="info-value font-semibold text-navy">
                 {{ sale.buyer_name || sale.pembeli || sale.customerName || sale.customer_name || '-' }}
+                <small v-if="sale.customer?.profession" class="block text-muted">{{ sale.customer.profession }}</small>
               </span>
             </div>
           </div>

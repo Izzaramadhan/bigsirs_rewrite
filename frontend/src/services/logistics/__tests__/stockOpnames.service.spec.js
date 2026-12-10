@@ -6,7 +6,7 @@ vi.mock('@/utils/axios', () => ({
   default: {
     get: vi.fn(),
     post: vi.fn(),
-    patch: vi.fn(),
+    put: vi.fn(),
     delete: vi.fn()
   }
 }));
@@ -37,15 +37,27 @@ describe('StockOpnamesService', () => {
     expect(result).toEqual(mockDetail);
   });
 
-  it('calls updateStockOpname with payload using PATCH', async () => {
-    const payload = { expiration_date: '2028-12-31', selling_price: 1200, stock: 450 };
-    axios.patch.mockResolvedValueOnce({ data: { id: 5, ...payload } });
+  it('uses count routes for CRUD and applies only the selected version', async () => {
+    const base = '/logistics/stock-opnames/counts';
+    const payload = { system_quantity: 500, counted_quantity: 450, notes: 'Hasil hitung' };
+    const draft = { id: 5, ...payload, version: 1 };
+    axios.get.mockResolvedValueOnce({ data: { data: [draft] } }).mockResolvedValueOnce({ data: { data: draft } });
+    axios.post.mockResolvedValue({ data: { data: draft } });
+    axios.put.mockResolvedValue({ data: { data: draft } });
 
-    const result = await stockOpnamesService.updateStockOpname(5, payload);
+    expect(await stockOpnamesService.getCounts({ page: 2 })).toEqual({ data: [draft] });
+    expect(await stockOpnamesService.getCount(5)).toEqual(draft);
+    await stockOpnamesService.createCount({ stock_id: 9, ...payload });
+    await stockOpnamesService.updateCount(5, { ...payload, version: 1 });
+    await stockOpnamesService.applyCount(5, 2);
+    await stockOpnamesService.deleteCount(5);
 
-    expect(axios.patch).toHaveBeenCalledWith('/logistics/stock-opnames/5', payload);
-    expect(result.stock).toBe(450);
-    expect(result.selling_price).toBe(1200);
+    expect(axios.get).toHaveBeenCalledWith(base, { params: { page: 2 } });
+    expect(axios.get).toHaveBeenCalledWith(base + '/5');
+    expect(axios.post).toHaveBeenCalledWith(base, { stock_id: 9, ...payload });
+    expect(axios.put).toHaveBeenCalledWith(base + '/5', { ...payload, version: 1 });
+    expect(axios.post).toHaveBeenCalledWith(base + '/5/apply', { version: 2 });
+    expect(axios.delete).toHaveBeenCalledWith(base + '/5');
   });
 
   it('calls getWarehousesLookup', async () => {

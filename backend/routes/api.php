@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\V1\Logistics\InvoiceController;
 use App\Http\Controllers\Api\V1\Logistics\PosSaleController;
 use App\Http\Controllers\Api\V1\Logistics\StockMutationController;
 use App\Http\Controllers\Api\V1\Logistics\StockOpnameController;
+use App\Http\Controllers\Api\V1\Logistics\StockOpnameCountController;
 use App\Http\Controllers\Api\V1\Logistics\WarehouseStockController;
 use App\Http\Controllers\Api\V1\MasterData\ActivityTypeController;
 use App\Http\Controllers\Api\V1\MasterData\ActivityTypeOptionsController;
@@ -706,15 +707,32 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::get('stock-opnames/export', [StockOpnameController::class, 'export'])->name('stock-opnames.export');
                 Route::get('stock-opnames', [StockOpnameController::class, 'index'])->name('stock-opnames.index');
                 Route::get('stock-opnames/{stock_opname}', [StockOpnameController::class, 'show'])->name('stock-opnames.show');
+
+                Route::prefix('stock-opnames/counts')->name('stock-opnames.counts.')->where(['count' => '[0-9]+'])->group(function () {
+                    Route::get('/', [StockOpnameCountController::class, 'index'])->name('index');
+                    Route::post('/', [StockOpnameCountController::class, 'store'])->name('store');
+                    Route::get('{count}', [StockOpnameCountController::class, 'show'])->name('show');
+                    Route::put('{count}', [StockOpnameCountController::class, 'update'])->name('update');
+                    Route::post('{count}/apply', [StockOpnameCountController::class, 'apply'])->name('apply');
+                    Route::delete('{count}', [StockOpnameCountController::class, 'destroy'])->name('destroy');
+                });
             });
         });
 
         Route::middleware('menu:'.GoodsIssue::MENU_LINK)->group(function () {
-            Route::prefix('logistics')->name('logistics.')->where(['goods_issue' => '[0-9]+'])->group(function () {
+            Route::prefix('logistics')->name('logistics.')->where(['goods_issue' => '[0-9]+', 'item' => '[0-9]+'])->group(function () {
                 Route::get('goods-issues/summary', [GoodsIssueController::class, 'summary'])->name('goods-issues.summary');
                 Route::get('goods-issues/export', [GoodsIssueController::class, 'export'])->name('goods-issues.export');
                 Route::get('goods-issues', [GoodsIssueController::class, 'index'])->name('goods-issues.index');
+                Route::post('goods-issues', [GoodsIssueController::class, 'store'])->name('goods-issues.store');
                 Route::get('goods-issues/{goods_issue}', [GoodsIssueController::class, 'show'])->name('goods-issues.show');
+                Route::put('goods-issues/{goods_issue}', [GoodsIssueController::class, 'update'])->name('goods-issues.update');
+                Route::delete('goods-issues/{goods_issue}', [GoodsIssueController::class, 'destroy'])->name('goods-issues.destroy');
+                Route::post('goods-issues/{goods_issue}/finalize', [GoodsIssueController::class, 'finalize'])->name('goods-issues.finalize');
+                Route::post('goods-issues/{goods_issue}/cancel', [GoodsIssueController::class, 'cancel'])->name('goods-issues.cancel');
+                Route::post('goods-issues/{goods_issue}/items', [GoodsIssueController::class, 'addItem'])->name('goods-issues.items.store');
+                Route::put('goods-issues/{goods_issue}/items/{item}', [GoodsIssueController::class, 'updateItem'])->name('goods-issues.items.update');
+                Route::delete('goods-issues/{goods_issue}/items/{item}', [GoodsIssueController::class, 'deleteItem'])->name('goods-issues.items.destroy');
             });
         });
 

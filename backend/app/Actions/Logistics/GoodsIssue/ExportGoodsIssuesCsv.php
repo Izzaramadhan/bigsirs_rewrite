@@ -4,6 +4,7 @@ namespace App\Actions\Logistics\GoodsIssue;
 
 use App\Http\Requests\Logistics\GoodsIssue\ListGoodsIssuesRequest;
 use App\Models\Logistics\GoodsIssueDetail;
+use App\Models\Logistics\GoodsIssueState;
 use App\Support\SimpleXlsxWriter;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -31,6 +32,7 @@ final class ExportGoodsIssuesCsv
                 'Jumlah Item',
                 'Total Kuantitas',
                 'Estimasi Nilai',
+                'Status',
             ]);
 
             foreach ($issues as $index => $issue) {
@@ -58,6 +60,7 @@ final class ExportGoodsIssuesCsv
                     (string) $issue->items->count(),
                     (string) round($totalQty, 2),
                     (string) round($totalValue, 2),
+                    GoodsIssueState::label($issue->goodsIssueState->status ?? GoodsIssueState::HISTORICAL),
                 ]);
             }
 

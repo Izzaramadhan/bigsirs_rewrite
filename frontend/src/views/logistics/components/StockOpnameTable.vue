@@ -1,4 +1,5 @@
 <script setup>
+import BaseButton from '@/components/ui/BaseButton.vue';
 import MasterDataPagination from '@/components/master-data/shared/MasterDataPagination.vue';
 
 const props = defineProps({
@@ -30,7 +31,7 @@ const props = defineProps({
 
 const emit = defineEmits([
   'view',
-  'edit',
+  'count',
   'refresh',
   'export',
   'retry',
@@ -278,7 +279,7 @@ const getExpirationClass = (item) => {
               </span>
             </td>
 
-            <!-- 9. Aksi: Detail Stok (Baca Saja) -->
+            <!-- 9. Aksi -->
             <td class="col-action text-center">
               <div class="action-buttons-group">
                 <button
@@ -293,6 +294,9 @@ const getExpirationClass = (item) => {
                     <circle cx="12" cy="12" r="3"></circle>
                   </svg>
                 </button>
+                <BaseButton size="sm" variant="secondary" @click="emit('count', item)">
+                  Catat Opname
+                </BaseButton>
               </div>
             </td>
           </tr>

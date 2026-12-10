@@ -2,21 +2,25 @@
 
 namespace App\Models\Logistics;
 
+use App\Models\MasterData\Employee;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Table;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * @property int $id_lgs_pengeluaran
+ * @property int|null $customer_id
  * @property string $status
  * @property string|null $payment_method
  * @property string|null $cancel_reason
  * @property CarbonInterface|null $completed_at
  * @property CarbonInterface|null $cancelled_at
+ * @property-read Employee|null $customer
  */
 #[Table('lgs_pos_sale_states', key: 'id_lgs_pengeluaran', keyType: 'int', incrementing: false, timestamps: false)]
-#[Fillable(['id_lgs_pengeluaran', 'status', 'payment_method', 'cancel_reason', 'completed_at', 'cancelled_at'])]
+#[Fillable(['id_lgs_pengeluaran', 'customer_id', 'status', 'payment_method', 'cancel_reason', 'completed_at', 'cancelled_at'])]
 final class PosSaleState extends Model
 {
     public const DRAFT = 'draft';
@@ -31,8 +35,15 @@ final class PosSaleState extends Model
     protected function casts(): array
     {
         return [
+            'customer_id' => 'integer',
             'completed_at' => 'datetime',
             'cancelled_at' => 'datetime',
         ];
+    }
+
+    /** @return BelongsTo<Employee, $this> */
+    public function customer(): BelongsTo
+    {
+        return $this->belongsTo(Employee::class, 'customer_id')->withArchived();
     }
 }

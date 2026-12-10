@@ -3,7 +3,7 @@ import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils';
 import StockOpnameView from '../StockOpnameView.vue';
 import StockOpnameFilters from '../components/StockOpnameFilters.vue';
 import StockOpnameTable from '../components/StockOpnameTable.vue';
-import StockOpnameEditModal from '../components/StockOpnameEditModal.vue';
+import StockOpnameCountModal from '../components/StockOpnameCountModal.vue';
 import StockOpnameRowDetailModal from '../components/StockOpnameRowDetailModal.vue';
 import stockOpnamesService from '@/services/logistics/stockOpnames.service';
 
@@ -13,7 +13,12 @@ vi.mock('@/services/logistics/stockOpnames.service', () => ({
   default: {
     getStockOpnames: vi.fn(),
     getStockOpname: vi.fn(),
-    updateStockOpname: vi.fn(),
+    getCounts: vi.fn(),
+    getCount: vi.fn(),
+    createCount: vi.fn(),
+    updateCount: vi.fn(),
+    deleteCount: vi.fn(),
+    applyCount: vi.fn(),
     getWarehousesLookup: vi.fn(),
     exportCsv: vi.fn()
   }
@@ -77,20 +82,14 @@ describe('Stock Opname Direct Logistics Tests', () => {
     });
   });
 
-  it('renders header correctly with breadcrumbs and title without any add or start button', async () => {
+  it('renders the stock view with a per-batch count action and history navigation', async () => {
     const wrapper = mount(StockOpnameView);
     await flushPromises();
 
-    expect(wrapper.find('.page-title').text()).toBe('Data Stok Opname');
-    expect(wrapper.find('.breadcrumbs').text()).toContain('Logistik');
-    expect(wrapper.find('.breadcrumbs').text()).toContain('Stok Opname');
-    expect(wrapper.text()).toContain('Kelola dan sesuaikan stok sediaan pada setiap gudang logistik.');
-
-    // Assert NO add or start session button exists
-    expect(wrapper.find('.btn-add').exists()).toBe(false);
-    expect(wrapper.find('.btn-start-session').exists()).toBe(false);
-    expect(wrapper.text()).not.toContain('Mulai Stok Opname');
-    expect(wrapper.text()).not.toContain('Tambah Sesi');
+    expect(wrapper.find('.page-title').text()).toBe('Stok Opname');
+    expect(wrapper.find('.breadcrumbs').text()).toContain('Logistik Farmasi');
+    expect(wrapper.text()).toContain('Catat Opname');
+    expect(wrapper.text()).toContain('Riwayat Opname');
   });
 
   it('fetches real warehouse stocks and warehouses on mount', async () => {
@@ -215,124 +214,67 @@ describe('Stock Opname Direct Logistics Tests', () => {
     );
   });
 
-  it('edit modal opens with only the 4 specified fields and readonly warehouse', async () => {
-    const wrapper = mount(StockOpnameEditModal, {
-      props: {
-        isOpen: true,
-        item: mockStocksList[0],
-        isSubmitting: false,
-        apiErrors: {}
-      },
-      global: {
-        stubs: {
-          Teleport: true
-        }
-      }
-    });
+  it('creates, reads, updates, applies and removes count drafts through the page', async () => {
+    const draft = {
+      id: 9, stock_id: 1, medicine_name: 'Alprazolam 0', batch_number: '0987654321',
+      status: 'draft', current_quantity: 500, system_quantity: 500, counted_quantity: 0,
+      difference: -500, notes: 'Hitung fisik', version: 1
+    };
+    const list = (data) => ({ data, meta: { current_page: 1, last_page: 1, per_page: 15, total: data.length } });
+    stockOpnamesService.getCounts.mockResolvedValue(list([draft]));
+    stockOpnamesService.getCount.mockResolvedValue(draft);
+    stockOpnamesService.createCount.mockResolvedValue(draft);
 
-    expect(wrapper.find('.modal-title').text()).toBe('Edit Stok Opname');
-
-    // 1. Gudang
-    const whInput = wrapper.find('#edit-warehouse');
-    expect(whInput.exists()).toBe(true);
-    expect(whInput.attributes('disabled')).toBeDefined();
-    expect(whInput.element.value).toBe('Gudang Utama');
-
-    // 2. Tanggal Kadaluarsa
-    const expInput = wrapper.find('#edit-exp-date');
-    expect(expInput.exists()).toBe(true);
-    expect(expInput.element.value).toBe('2022-10-20');
-
-    // 3. Harga Jual
-    const priceInput = wrapper.find('#edit-selling-price');
-    expect(priceInput.exists()).toBe(true);
-    expect(priceInput.element.value).toBe('1000');
-
-    // 4. Stok Sediaan
-    const stockInput = wrapper.find('#edit-stock');
-    expect(stockInput.exists()).toBe(true);
-    expect(stockInput.element.value).toBe('500');
-
-    // Previous stock helper text
-    expect(wrapper.find('.stock-helper').text()).toContain('Stok sebelumnya: 500 Tablet');
-
-    // Exactly 4 form inputs
-    const formInputs = wrapper.findAll('.form-control');
-    expect(formInputs.length).toBe(4);
-  });
-
-  it('edit modal rejects negative stock on submit', async () => {
-    const wrapper = mount(StockOpnameEditModal, {
-      props: {
-        isOpen: true,
-        item: mockStocksList[0],
-        isSubmitting: false
-      },
-      global: {
-        stubs: {
-          Teleport: true
-        }
-      }
-    });
-
-    await wrapper.find('#edit-stock').setValue(-10);
-    await wrapper.find('form').trigger('submit.prevent');
-
-    expect(wrapper.text()).toContain('Stok sediaan tidak boleh bernilai negatif.');
-    expect(wrapper.emitted('submit')).toBeFalsy();
-  });
-
-  it('edit modal accepts zero stock and submits valid payload', async () => {
-    const wrapper = mount(StockOpnameEditModal, {
-      props: {
-        isOpen: true,
-        item: mockStocksList[0],
-        isSubmitting: false
-      },
-      global: {
-        stubs: {
-          Teleport: true
-        }
-      }
-    });
-
-    await wrapper.find('#edit-stock').setValue(0);
-    await wrapper.find('form').trigger('submit.prevent');
-
-    expect(wrapper.emitted('submit')).toBeTruthy();
-    expect(wrapper.emitted('submit')[0][0]).toEqual({
-      expiration_date: '2022-10-20',
-      selling_price: 1000,
-      stock: 0
-    });
-  });
-
-  it('modal disables submit button while submitting to prevent double submit', async () => {
-    const wrapper = mount(StockOpnameEditModal, {
-      props: {
-        isOpen: true,
-        item: mockStocksList[0],
-        isSubmitting: true
-      },
-      global: {
-        stubs: {
-          Teleport: true
-        }
-      }
-    });
-
-    const submitBtn = wrapper.find('button[type="submit"]');
-    expect(submitBtn.attributes('disabled')).toBeDefined();
-    expect(submitBtn.text()).toContain('Menyimpan...');
-  });
-
-  it('renders read-only Mode Baca Saja notice and hides edit action button on StockOpnameView', async () => {
-    const wrapper = mount(StockOpnameView);
+    const wrapper = mount(StockOpnameView, { global: { stubs: { Teleport: true } } });
+    const button = (label) => wrapper.findAll('button').find((entry) => entry.text() === label);
     await flushPromises();
 
-    expect(wrapper.text()).toContain('Mode Baca Saja');
-    expect(wrapper.find('.btn-edit-action').exists()).toBe(false);
-    expect(wrapper.findComponent(StockOpnameEditModal).exists()).toBe(false);
+    await button('Catat Opname').trigger('click');
+    await flushPromises();
+    await wrapper.get('#opname-counted-quantity').setValue(0);
+    await wrapper.get('#opname-count-notes').setValue('Hitung fisik');
+    await wrapper.get('#stock-opname-count-form').trigger('submit');
+    await flushPromises();
+    expect(stockOpnamesService.createCount).toHaveBeenCalledWith({
+      stock_id: 1, system_quantity: 500, counted_quantity: 0, notes: 'Hitung fisik'
+    });
+    expect(stockOpnamesService.applyCount).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('Draf Tersimpan');
+
+    await button('Detail').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[role="dialog"]').text()).toContain('Hitung fisik');
+    await wrapper.get('[role="dialog"] [aria-label="Tutup"]').trigger('click');
+
+    await button('Edit').trigger('click');
+    await flushPromises();
+    await wrapper.get('#opname-counted-quantity').setValue(42);
+    const edited = { ...draft, counted_quantity: 42, difference: -458, version: 2 };
+    stockOpnamesService.updateCount.mockResolvedValue(edited);
+    stockOpnamesService.getCounts.mockResolvedValue(list([edited]));
+    await wrapper.get('#stock-opname-count-form').trigger('submit');
+    await flushPromises();
+    expect(stockOpnamesService.updateCount).toHaveBeenCalledWith(9, expect.objectContaining({
+      counted_quantity: 42, version: 1
+    }));
+
+    await button('Terapkan').trigger('click');
+    expect(wrapper.get('[role="dialog"]').text()).toContain('dari 500 menjadi 42');
+    stockOpnamesService.applyCount.mockResolvedValue({ ...edited, status: 'applied' });
+    stockOpnamesService.getCounts.mockResolvedValue(list([{ ...edited, status: 'applied' }, { ...draft, id: 10 }]));
+    await button('Terapkan Opname').trigger('click');
+    await flushPromises();
+    expect(stockOpnamesService.applyCount).toHaveBeenCalledWith(9, 2);
+    expect(stockOpnamesService.getStockOpnames).toHaveBeenCalledTimes(2);
+
+    await button('Hapus').trigger('click');
+    stockOpnamesService.deleteCount.mockResolvedValue(undefined);
+    stockOpnamesService.getCounts.mockResolvedValue(list([{ ...edited, status: 'applied' }]));
+    await button('Hapus Draf').trigger('click');
+    await flushPromises();
+    expect(stockOpnamesService.deleteCount).toHaveBeenCalledWith(10);
+    expect(button('Edit')).toBeUndefined();
+    expect(button('Hapus')).toBeUndefined();
   });
 
   it('fetches fresh server detail on Detail, exports CSV with active filters, and handles error/retry', async () => {
@@ -373,21 +315,23 @@ describe('Stock Opname Direct Logistics Tests', () => {
     });
   });
 
-  it('rejects fractional stock in edit modal and renders error retry banner in table', async () => {
-    const modal = mount(StockOpnameEditModal, {
+  it('rejects fractional counts and requires a recount when the system balance changes', async () => {
+    const modal = mount(StockOpnameCountModal, {
       props: {
-        isOpen: true,
-        item: mockStocksList[0],
-        isSubmitting: false
+        mode: 'edit',
+        record: { system_quantity: 500, current_quantity: 501, counted_quantity: 18, notes: 'Hitung' }
       },
       global: { stubs: { Teleport: true } }
     });
 
-    await modal.find('#edit-stock').setValue(12.5);
-    await modal.find('form').trigger('submit.prevent');
-    expect(modal.text()).toContain('bilangan bulat');
-    expect(modal.emitted('submit')).toBeFalsy();
+    expect(modal.text()).toContain('Hitung ulang stok fisik');
+    expect(modal.get('#opname-counted-quantity').element.value).toBe('');
+    await modal.get('#opname-counted-quantity').setValue(12.5);
+    await modal.get('form').trigger('submit');
+    expect(modal.emitted('save')).toBeFalsy();
+  });
 
+  it('renders error retry banner in table', async () => {
     const table = mount(StockOpnameTable, {
       props: {
         items: [],

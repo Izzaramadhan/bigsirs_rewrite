@@ -6,7 +6,6 @@ export function useStockOpnames() {
   const warehouses = ref([]);
 
   const loading = ref(false);
-  const submitting = ref(false);
   const exporting = ref(false);
   const detailLoading = ref(false);
   const error = ref(null);
@@ -207,34 +206,6 @@ export function useStockOpnames() {
   };
 
   /**
-   * Update stock via Edit modal
-   */
-  const updateStock = async (id, payload) => {
-    submitting.value = true;
-    error.value = null;
-
-    try {
-      const res = await stockOpnamesService.updateStockOpname(id, payload);
-      await fetchStockOpnames();
-      return {
-        success: true,
-        data: res.data || res,
-        message: res.message || 'Stok opname berhasil diperbarui.'
-      };
-    } catch (err) {
-      const apiErrors = err.response?.data?.errors;
-      const message = err.response?.data?.message || err.message || 'Gagal memperbarui stok sediaan.';
-      return {
-        success: false,
-        message,
-        errors: apiErrors || {}
-      };
-    } finally {
-      submitting.value = false;
-    }
-  };
-
-  /**
    * Export stock opnames to CSV using active filters
    */
   const exportStocksCsv = async () => {
@@ -266,7 +237,6 @@ export function useStockOpnames() {
     paginatedOpnames,
     warehouses,
     loading,
-    submitting,
     exporting,
     detailLoading,
     error,
@@ -283,7 +253,6 @@ export function useStockOpnames() {
     resetFilters,
     setPage,
     setPerPage,
-    updateStock,
     exportStocksCsv
   };
 }

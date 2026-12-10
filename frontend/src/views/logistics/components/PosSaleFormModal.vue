@@ -1,183 +1,127 @@
 <script setup>
-import { ref, reactive, watch, computed } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { useLookupOptions } from '@/composables/useLookupOptions';
+import posSalesService from '@/services/logistics/posSales.service';
 
 const props = defineProps({
-  isOpen: {
-    type: Boolean,
-    required: true
-  },
-  saleToEdit: {
-    type: Object,
-    default: null
-  },
-  customers: {
-    type: Array,
-    default: () => []
-  },
-  isSubmitting: {
-    type: Boolean,
-    default: false
-  },
-  apiErrors: {
-    type: Object,
-    default: () => ({})
-  },
-  errorMessage: {
-    type: String,
-    default: ''
-  }
+  isOpen: { type: Boolean, required: true },
+  saleToEdit: { type: Object, default: null },
+  isSubmitting: { type: Boolean, default: false },
+  apiErrors: { type: Object, default: () => ({}) },
+  errorMessage: { type: String, default: '' }
 });
 
 const emit = defineEmits(['close', 'submit']);
-
 const errors = ref({});
-
-const getTodayDate = () => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
-const formData = reactive({
-  date: getTodayDate(),
-  customerId: '',
-  customerName: ''
-});
-
-// Normalized customer list to { id, name, code }
-const normalizedCustomers = computed(() => {
-  return props.customers.map((item, index) => {
-    if (typeof item === 'object' && item !== null) {
-      return {
-        id: item.id || index + 1,
-        name: item.name || item.customerName || item.pembeli || 'Pembeli ' + (index + 1),
-        code: item.code || ''
-      };
-    }
-    return {
-      id: index + 1,
-      name: String(item),
-      code: ''
-    };
-  });
-});
-
+const formData = reactive({ date: '', customerId: null });
 const customerSearch = ref('');
+const customerProfession = ref('');
 const isCustomerDropdownOpen = ref(false);
+const searchPending = ref(false);
+const activeIndex = ref(-1);
+let searchTimer;
 
-const filteredCustomers = computed(() => {
-  const q = customerSearch.value.trim().toLowerCase();
-  if (!q) return normalizedCustomers.value;
-  return normalizedCustomers.value.filter(
-    (c) => c.name.toLowerCase().includes(q) || (c.code && c.code.toLowerCase().includes(q))
-  );
+const { options, loading, error, search, reset } = useLookupOptions(async ({ search: term }) => {
+  const result = await posSalesService.getEmployeesLookup({ search: term, is_active: 1, per_page: 50 });
+  return (result.data ?? []).filter((employee) => employee.id && employee.name?.trim());
 });
 
-const selectCustomer = (c) => {
-  formData.customerId = c.id;
-  formData.customerName = c.name;
-  customerSearch.value = c.name;
-  isCustomerDropdownOpen.value = false;
-  if (errors.value.customerName) {
-    errors.value.customerName = '';
-  }
-};
+const customerError = computed(() => errors.value.customer || props.apiErrors.customer_id?.[0]);
+const activeOption = computed(() => isCustomerDropdownOpen.value ? options.value[activeIndex.value] : null);
+const optionId = (id) => 'pos-customer-option-' + id;
 
-const handleCustomerInput = (e) => {
-  const val = e.target.value;
-  customerSearch.value = val;
-  formData.customerName = val;
-  // If exact match
-  const match = normalizedCustomers.value.find((c) => c.name.toLowerCase() === val.trim().toLowerCase());
-  if (match) {
-    formData.customerId = match.id;
-  } else {
-    formData.customerId = '';
-  }
+const getTodayDate = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Jakarta' }).format(new Date());
+
+function resetLookup() {
+  clearTimeout(searchTimer);
+  searchPending.value = false;
+  isCustomerDropdownOpen.value = false;
+  activeIndex.value = -1;
+  reset();
+}
+
+function handleCustomerInput(event) {
+  resetLookup();
+  customerSearch.value = event.target.value;
+  formData.customerId = null;
+  customerProfession.value = '';
+  errors.value.customer = '';
   isCustomerDropdownOpen.value = true;
-};
+  if (customerSearch.value.trim().length < 2) return;
 
-const initForm = () => {
+  searchPending.value = true;
+  searchTimer = setTimeout(() => {
+    searchPending.value = false;
+    search(customerSearch.value);
+  }, 250);
+}
+
+function selectCustomer(employee) {
+  formData.customerId = employee.id;
+  customerSearch.value = employee.name;
+  customerProfession.value = employee.profession || '';
+  errors.value.customer = '';
+  resetLookup();
+}
+
+function handleCustomerFocus() {
+  if (formData.customerId) return;
+  isCustomerDropdownOpen.value = true;
+  if (customerSearch.value.trim().length >= 2 && !searchPending.value && !loading.value && !options.value.length && !error.value) {
+    search(customerSearch.value);
+  }
+}
+
+function handleCustomerBlur(event) {
+  if (!event.currentTarget.contains(event.relatedTarget)) {
+    isCustomerDropdownOpen.value = false;
+    activeIndex.value = -1;
+  }
+}
+
+function handleCustomerKeys(event) {
+  if (event.key === 'Escape' && isCustomerDropdownOpen.value) {
+    event.preventDefault();
+    isCustomerDropdownOpen.value = false;
+    activeIndex.value = -1;
+  } else if (event.key === 'Enter' && activeOption.value) {
+    event.preventDefault();
+    selectCustomer(activeOption.value);
+  } else if (['ArrowDown', 'ArrowUp'].includes(event.key) && options.value.length) {
+    event.preventDefault();
+    isCustomerDropdownOpen.value = true;
+    const last = options.value.length - 1;
+    activeIndex.value = event.key === 'ArrowDown'
+      ? Math.min(activeIndex.value + 1, last)
+      : (activeIndex.value < 0 ? last : Math.max(activeIndex.value - 1, 0));
+    nextTick(() => document.getElementById(optionId(activeOption.value?.id))?.scrollIntoView?.({ block: 'nearest' }));
+  }
+}
+
+watch(() => props.isOpen, (open) => {
+  resetLookup();
+  if (!open) return;
   errors.value = {};
-  if (props.saleToEdit) {
-    let rawDate = props.saleToEdit.sale_date || props.saleToEdit.date || props.saleToEdit.transaction_date || '';
-    if (rawDate && rawDate.includes('T')) {
-      rawDate = rawDate.split('T')[0];
-    } else if (rawDate && rawDate.includes(' ')) {
-      rawDate = rawDate.split(' ')[0];
-    }
-    formData.date = rawDate || getTodayDate();
-    formData.customerId = props.saleToEdit.customerId || props.saleToEdit.customer_id || '';
-    formData.customerName = props.saleToEdit.buyer_name || props.saleToEdit.pembeli || props.saleToEdit.customer_name || '';
-    customerSearch.value = formData.customerName;
+  formData.date = props.saleToEdit?.sale_date?.slice(0, 10) || getTodayDate();
+  formData.customerId = props.saleToEdit?.customer_id ?? null;
+  customerSearch.value = props.saleToEdit?.buyer_name || '';
+  customerProfession.value = props.saleToEdit?.customer?.profession || '';
+}, { immediate: true });
 
-    // If customerId is not set, try to match by name
-    if (!formData.customerId && formData.customerName) {
-      const match = normalizedCustomers.value.find((c) => c.name === formData.customerName);
-      if (match) formData.customerId = match.id;
-    }
-  } else {
-    formData.date = getTodayDate();
-    const defaultCust = normalizedCustomers.value[0];
-    if (defaultCust) {
-      formData.customerId = defaultCust.id;
-      formData.customerName = defaultCust.name;
-      customerSearch.value = defaultCust.name;
-    } else {
-      formData.customerId = '';
-      formData.customerName = '';
-      customerSearch.value = '';
-    }
-  }
-};
+onBeforeUnmount(() => clearTimeout(searchTimer));
 
-watch(
-  () => props.isOpen,
-  (open) => {
-    if (open) initForm();
-  },
-  { immediate: true }
-);
-
-watch(
-  () => props.customers,
-  () => {
-    if (props.isOpen && !formData.customerId && normalizedCustomers.value.length > 0) {
-      formData.customerId = normalizedCustomers.value[0].id;
-      formData.customerName = normalizedCustomers.value[0].name;
-      customerSearch.value = normalizedCustomers.value[0].name;
-    }
-  }
-);
-
-const validate = () => {
-  const newErrors = {};
-  if (!formData.date) {
-    newErrors.date = 'Tanggal transaksi wajib diisi.';
-  }
-  if (!formData.customerName || formData.customerName.trim() === '') {
-    newErrors.customerName = 'Nama pembeli wajib dipilih atau diisi.';
-  }
-  errors.value = newErrors;
-  return Object.keys(newErrors).length === 0;
-};
-
-const handleSubmit = () => {
-  if (!validate()) return;
-
-  emit('submit', {
-    transaction_date: formData.date,
-    customer_name: formData.customerName.trim()
-  });
-};
-
-const handleClose = () => {
+function handleSubmit() {
   if (props.isSubmitting) return;
-  isCustomerDropdownOpen.value = false;
-  emit('close');
-};
+  errors.value = {};
+  if (!formData.date) errors.value.date = 'Tanggal transaksi wajib diisi.';
+  if (!formData.customerId) errors.value.customer = 'Pilih pembeli dari hasil pencarian pegawai.';
+  if (Object.keys(errors.value).length) return;
+  emit('submit', { transaction_date: formData.date, customer_id: formData.customerId });
+}
+
+function handleClose() {
+  if (!props.isSubmitting) emit('close');
+}
 </script>
 
 <template>
@@ -238,62 +182,67 @@ const handleClose = () => {
               </span>
             </div>
 
-            <!-- 2. Pembeli (Searchable Select) -->
-            <div class="form-group relative">
+            <div class="form-group" @focusout="handleCustomerBlur">
               <label for="input-pos-sale-customer" class="form-label">
                 Pembeli <span class="text-danger">*</span>
               </label>
-              <div class="searchable-customer-wrapper">
-                <input
-                  id="input-pos-sale-customer"
-                  type="text"
-                  class="form-control"
-                  :class="{ 'is-invalid': errors.customerName || apiErrors.customer_name }"
-                  :value="customerSearch"
-                  placeholder="Nama pembeli"
-                  autocomplete="off"
-                  maxlength="100"
-                  required
-                  @input="handleCustomerInput"
-                  @focus="isCustomerDropdownOpen = true"
-                />
-                <button
-                  v-if="customers.length"
-                  type="button"
-                  class="dropdown-toggle-btn"
-                  aria-label="Pilih pembeli"
-                  @click="isCustomerDropdownOpen = !isCustomerDropdownOpen"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <polyline points="6 9 12 15 18 9"></polyline>
-                  </svg>
-                </button>
-              </div>
-
-              <!-- Customer Dropdown List -->
-              <div
-                v-if="isCustomerDropdownOpen && customers.length"
-                class="customer-dropdown-menu"
-              >
-                <div
-                  v-if="filteredCustomers.length === 0"
-                  class="dropdown-empty-item text-muted"
-                >
-                  Gunakan "{{ customerSearch }}" sebagai pembeli umum
+              <input
+                id="input-pos-sale-customer"
+                type="text"
+                role="combobox"
+                class="form-control"
+                :class="{ 'is-invalid': customerError }"
+                :value="customerSearch"
+                :aria-expanded="isCustomerDropdownOpen"
+                :aria-controls="isCustomerDropdownOpen ? 'pos-customer-options' : undefined"
+                :aria-activedescendant="activeOption ? optionId(activeOption.id) : undefined"
+                :aria-invalid="Boolean(customerError)"
+                :aria-describedby="customerError ? 'pos-customer-error' : 'pos-customer-help'"
+                aria-autocomplete="list"
+                placeholder="Cari nama atau NIP pegawai"
+                autocomplete="off"
+                maxlength="100"
+                :disabled="isSubmitting"
+                required
+                @input="handleCustomerInput"
+                @focus="handleCustomerFocus"
+                @keydown="handleCustomerKeys"
+              />
+              <div v-if="isCustomerDropdownOpen" class="customer-dropdown-menu">
+                <p v-if="customerSearch.trim().length < 2" class="dropdown-empty-item" role="status">
+                  Ketik minimal 2 karakter untuk mencari.
+                </p>
+                <p v-else-if="searchPending || loading" class="dropdown-empty-item" role="status">
+                  Mencari pegawai...
+                </p>
+                <div v-else-if="error" class="dropdown-empty-item" role="alert">
+                  Referensi pembeli gagal dimuat.
+                  <button type="button" class="lookup-retry" @click="search(customerSearch)">Coba Lagi</button>
                 </div>
-                <div
-                  v-for="c in filteredCustomers"
-                  :key="c.id"
-                  class="dropdown-item"
-                  :class="{ selected: c.id === formData.customerId }"
-                  @click="selectCustomer(c)"
-                >
-                  <span class="cust-name font-semibold text-navy">{{ c.name }}</span>
-                  <span v-if="c.code" class="cust-code text-muted text-xs">({{ c.code }})</span>
-                </div>
+                <p v-else-if="!options.length" class="dropdown-empty-item" role="status">
+                  Pegawai aktif tidak ditemukan.
+                </p>
+                <ul id="pos-customer-options" class="customer-options" role="listbox" aria-label="Hasil pencarian pembeli">
+                  <li
+                    v-for="(employee, index) in options"
+                    :id="optionId(employee.id)"
+                    :key="employee.id"
+                    role="option"
+                    :aria-selected="index === activeIndex"
+                    class="dropdown-item"
+                    @pointerdown.prevent
+                    @click="selectCustomer(employee)"
+                  >
+                    <span class="cust-name">{{ employee.name }}</span>
+                    <span class="cust-meta">
+                      {{ employee.profession || 'Jabatan belum tercatat' }}<template v-if="employee.code"> ? NIP {{ employee.code }}</template>
+                    </span>
+                  </li>
+                </ul>
               </div>
-              <span v-if="errors.customerName || apiErrors.customer_name" class="invalid-feedback">
-                {{ errors.customerName || apiErrors.customer_name?.[0] }}
+              <span v-if="customerError" id="pos-customer-error" class="invalid-feedback" role="alert">{{ customerError }}</span>
+              <span v-else id="pos-customer-help" class="cust-meta">
+                {{ formData.customerId ? (customerProfession || 'Pembeli terhubung ke data pegawai.') : 'Pilih pembeli dari daftar pegawai aktif.' }}
               </span>
             </div>
           </div>
@@ -345,10 +294,11 @@ const handleClose = () => {
   border-radius: 12px;
   width: 100%;
   max-width: 480px;
+  max-height: calc(100dvh - 2.5rem);
   box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
   display: flex;
   flex-direction: column;
-  overflow: visible;
+  overflow-y: auto;
   animation: modalScale 0.2s ease-out;
 }
 
@@ -447,66 +397,53 @@ const handleClose = () => {
   color: #334155;
 }
 
-.searchable-customer-wrapper {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.dropdown-toggle-btn {
-  position: absolute;
-  right: 0.5rem;
-  background: transparent;
-  border: none;
-  color: #64748b;
-  cursor: pointer;
-  padding: 0.25rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.dropdown-toggle-btn svg {
-  width: 16px;
-  height: 16px;
-}
-
 .customer-dropdown-menu {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  right: 0;
-  margin-top: 4px;
-  max-height: 200px;
+  max-height: 12rem;
   overflow-y: auto;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
+  background: var(--color-card-bg, #ffffff);
+  border: 1px solid var(--color-border, #cbd5e1);
   border-radius: 8px;
-  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
-  z-index: 1050;
+}
+
+.customer-options {
+  padding: 0;
+  margin: 0;
+  list-style: none;
 }
 
 .dropdown-item {
-  padding: 0.65rem 0.85rem;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  padding: 0.6rem 0.85rem;
+  display: grid;
+  gap: 0.2rem;
   cursor: pointer;
-  transition: background 0.15s ease;
 }
 
-.dropdown-item:hover {
-  background-color: #f1f5f9;
+.dropdown-item:hover,
+.dropdown-item[aria-selected='true'] {
+  background: var(--color-primary-light, #dff7f4);
 }
 
-.dropdown-item.selected {
-  background-color: #f0fdf4;
-  color: #087f78;
+.cust-name {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.cust-meta,
+.dropdown-empty-item {
+  font-size: 0.8rem;
+  color: var(--color-text-secondary, #64748b);
 }
 
 .dropdown-empty-item {
-  padding: 0.75rem 1rem;
-  font-size: 0.85rem;
+  margin: 0;
+  padding: 0.6rem 0.85rem;
+}
+
+.lookup-retry {
+  margin-left: 0.25rem;
+  color: var(--color-primary, #087f78);
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 .form-control {

@@ -4,7 +4,6 @@ import posSalesService from '@/services/logistics/posSales.service';
 export function usePosSales() {
   const sales = ref([]);
   const warehouses = ref([]);
-  const customers = ref([]);
 
   const loading = ref(false);
   const submitting = ref(false);
@@ -168,23 +167,6 @@ export function usePosSales() {
     } catch (err) {
       formOptionsError.value =
         err?.response?.data?.message || err?.message || 'Gagal memuat daftar gudang.';
-    }
-  };
-
-  // Search active employee buyer options
-  const fetchCustomers = async (search = '') => {
-    try {
-      const res = await posSalesService.getEmployeesLookup({
-        search: search || undefined,
-        is_active: 1,
-        per_page: 50
-      });
-      const list = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-      customers.value = list;
-      return list;
-    } catch {
-      customers.value = [];
-      return [];
     }
   };
 
@@ -356,7 +338,6 @@ export function usePosSales() {
   return {
     sales,
     warehouses,
-    customers,
     loading,
     submitting,
     exporting,
@@ -371,7 +352,6 @@ export function usePosSales() {
     paginatedSales,
     paginationInfo,
     fetchSales,
-    fetchCustomers,
     fetchAvailableStocks,
     getPosSale,
     fetchSummary,

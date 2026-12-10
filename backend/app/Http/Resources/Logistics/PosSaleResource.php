@@ -19,6 +19,7 @@ final class PosSaleResource extends JsonResource
         $person = $employee !== null && $employee->relationLoaded('person') ? $employee->person : null;
         $editor = $sale->relationLoaded('editor') ? $sale->editor : null;
         $state = $sale->relationLoaded('posSaleState') ? $sale->posSaleState : null;
+        $customer = $state !== null && $state->relationLoaded('customer') ? $state->customer : null;
         $estimated = $state === null;
 
         $officerName = $person !== null && trim((string) $person->nama) !== ''
@@ -58,6 +59,11 @@ final class PosSaleResource extends JsonResource
             'sale_date' => $dateStr,
             'formatted_date' => $sale->formattedDate(),
             'buyer_name' => $buyerName,
+            'customer_id' => $state?->customer_id,
+            'customer' => $this->when($customer !== null, static fn () => [
+                'code' => $customer?->nip,
+                'profession' => $customer?->position?->jabatan,
+            ]),
             'pembeli' => $buyerName,
             'officer_id' => $sale->id_pegawai,
             'officer_name' => $officerName,

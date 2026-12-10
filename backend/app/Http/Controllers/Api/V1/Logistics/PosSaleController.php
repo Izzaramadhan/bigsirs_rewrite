@@ -41,7 +41,7 @@ final class PosSaleController
     {
         abort_if(! $posSale->isPosSale() || $posSale->status !== 1, 404);
 
-        $posSale->load(QueryPosSales::relations());
+        $posSale->load([...QueryPosSales::relations(), 'posSaleState.customer.position']);
 
         return PosSaleResource::make($posSale);
     }
@@ -54,14 +54,18 @@ final class PosSaleController
     public function store(SavePosSaleRequest $request, SavePosSale $save): JsonResponse
     {
         $user = $request->user();
-        $sale = $save->create($request->toColumns(), $user instanceof User ? ($user->id_pegawai ?? 0) : 0);
+        $sale = $save->create(
+            (string) $request->validated('transaction_date'),
+            $request->integer('customer_id'),
+            $user instanceof User ? ($user->id_pegawai ?? 0) : 0,
+        );
 
         return $this->show($sale)->response()->setStatusCode(201);
     }
 
     public function update(SavePosSaleRequest $request, GoodsIssue $posSale, SavePosSale $save): PosSaleResource
     {
-        return $this->show($save->update($posSale->id, $request->toColumns()));
+        return $this->show($save->update($posSale->id, (string) $request->validated('transaction_date'), $request->integer('customer_id')));
     }
 
     public function destroy(GoodsIssue $posSale, SavePosSale $save): Response

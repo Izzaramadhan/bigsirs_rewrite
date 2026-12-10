@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import GoodsIssueView from '../GoodsIssueView.vue';
 import GoodsIssueTable from '../components/GoodsIssueTable.vue';
 import GoodsIssueFormModal from '../components/GoodsIssueFormModal.vue';
@@ -277,7 +277,7 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       to: 3
     };
 
-    it('renders exactly 5 columns matching the legacy structure: No., Tanggal, Petugas, Keperluan, Aksi', () => {
+    it('renders document status in the list', () => {
       const wrapper = mount(GoodsIssueTable, {
         props: {
           items: itemsMock,
@@ -288,12 +288,13 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       });
 
       const ths = wrapper.findAll('thead th');
-      expect(ths.length).toBe(5);
+      expect(ths.length).toBe(6);
       expect(ths[0].text()).toContain('No.');
       expect(ths[1].text()).toContain('Tanggal');
       expect(ths[2].text()).toContain('Petugas');
       expect(ths[3].text()).toContain('Keperluan');
-      expect(ths[4].text()).toContain('Aksi');
+      expect(ths[4].text()).toContain('Status');
+      expect(ths[5].text()).toContain('Aksi');
     });
 
     it('renders row data with pagination row numbers and correct formatting', () => {
@@ -434,12 +435,13 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       expect(wrapper.find('button.btn-primary').exists()).toBe(true);
 
       // Submit form
-      await wrapper.find('input#form-input-officer').setValue('Person 45655962');
+      await wrapper.find('input#form-input-officer').trigger('focus');
+      await wrapper.get('button.dropdown-item').trigger('click');
       await wrapper.find('textarea.form-textarea').setValue('Baksos');
       await wrapper.find('form').trigger('submit.prevent');
       expect(wrapper.emitted('submit')).toBeTruthy();
-      expect(wrapper.emitted('submit')[0][0].notes).toBe('Baksos');
-      expect(wrapper.emitted('submit')[0][0].officer_name).toBe('Person 45655962');
+      expect(wrapper.emitted('submit')[0][0].purpose).toBe('Baksos');
+      expect(wrapper.emitted('submit')[0][0].officer_id).toBe(1);
     });
   });
 
@@ -466,7 +468,8 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
   });
 
   describe('GoodsIssueView Integration', () => {
-    it('mounts GoodsIssueView in read-only mode without Tambah Pengeluaran write button', () => {
+    it('creates a draft then opens the document detail for adding items', async () => {
+      goodsIssuesService.createGoodsIssue.mockResolvedValueOnce({ data: { id: 19, status: 'draft' } });
       const wrapper = mount(GoodsIssueView, {
         global: {
           stubs: {
@@ -475,18 +478,21 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
         }
       });
 
-      // Breadcrumb, title, badge, and read-only indicator
+      await flushPromises();
       expect(wrapper.text()).toContain('Logistik');
       expect(wrapper.text()).toContain('Pengeluaran Barang');
-      expect(wrapper.text()).toContain('SIMRS-LOG');
-      expect(wrapper.text()).toContain('Mode Baca Saja');
-
-      // No summary cards, filter cards, or unsupported write buttons
-      expect(wrapper.text()).not.toContain('PENGELUARAN HARI INI');
-      expect(wrapper.text()).not.toContain('Filter Pengeluaran Nonpenjualan');
-      expect(wrapper.text()).not.toContain('Export Excel');
-      expect(wrapper.text()).not.toContain('Cetak Rekap Bulanan');
-      expect(wrapper.text()).not.toContain('Tambah Pengeluaran');
+      await wrapper.findAll('button').find((button) => button.text() === 'Tambah Pengeluaran').trigger('click');
+      const modal = wrapper.getComponent(GoodsIssueFormModal);
+      await modal.get('#form-input-date').setValue('2026-12-09');
+      await modal.get('#form-input-officer').trigger('focus');
+      await modal.get('button.dropdown-item').trigger('click');
+      await modal.get('#form-input-notes').setValue('Distribusi Internal');
+      await modal.get('form').trigger('submit');
+      await flushPromises();
+      expect(goodsIssuesService.createGoodsIssue).toHaveBeenCalledWith({
+        issue_date: '2026-12-09', officer_id: 1, purpose: 'Distribusi Internal'
+      });
+      expect(mockPush).toHaveBeenCalledWith({ name: 'logistics.goods-issues.detail', params: { id: 19 } });
     });
 
     it('navigates to detail page on view emit from table', async () => {
@@ -796,7 +802,7 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       await new Promise((r) => setTimeout(r, 20));
 
       expect(wrapper.text()).toContain('Data Detail Pengeluaran');
-      expect(wrapper.text()).toContain('Mode Baca Saja');
+      expect(wrapper.text()).toContain('Historis');
       expect(wrapper.text()).toContain('INFO');
       expect(wrapper.text()).toContain('DETAIL LIST DATA');
       expect(wrapper.find('.form-card').exists()).toBe(false);
@@ -816,6 +822,53 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       expect(wrapper.text()).toContain('Print Bukti Pengeluaran Nonaktif (Estimasi)');
       expect(wrapper.find('.detail-table .btn-edit').exists()).toBe(false);
       expect(wrapper.find('.detail-table .btn-delete').exists()).toBe(false);
+    });
+
+    it('edits a draft, adds a stock batch, finalizes and cancels through detail actions', async () => {
+      const draft = {
+        id: 1, status: 'draft', status_label: 'Draf', issue_date: '2026-12-09',
+        officer_id: 1, officer_name: 'Person 45655962', purpose: 'Internal', items: []
+      };
+      const withItem = { ...draft, items: [{ id: 50, medicine_name: 'Vitamin C', quantity: 2, unit_price: 500 }] };
+      goodsIssuesService.getGoodsIssue.mockResolvedValue({ data: draft });
+      const wrapper = mount(GoodsIssueDetailView, { global: { stubs: { teleport: true, RouterLink: true } } });
+      const button = (label) => wrapper.findAll('button').find((entry) => entry.text() === label);
+      await flushPromises();
+      expect(button('Finalisasi').attributes('disabled')).toBeDefined();
+      await button('Edit Draf').trigger('click');
+      const modal = wrapper.getComponent(GoodsIssueFormModal);
+      await modal.get('#form-input-notes').setValue('Distribusi Internal');
+      goodsIssuesService.updateGoodsIssue.mockResolvedValue({ data: { ...draft, purpose: 'Distribusi Internal' } });
+      await modal.get('form').trigger('submit');
+      await flushPromises();
+      expect(goodsIssuesService.updateGoodsIssue).toHaveBeenCalledWith(1, expect.objectContaining({ purpose: 'Distribusi Internal' }));
+
+      wrapper.getComponent(GoodsIssueStockSelect).vm.$emit('select', { stock_id: 81, available_stock: 10 });
+      await wrapper.vm.$nextTick();
+      await wrapper.get('#detail-input-qty').setValue(2);
+      goodsIssuesService.addItem.mockResolvedValue({ data: withItem.items[0] });
+      goodsIssuesService.getGoodsIssue.mockResolvedValue({ data: withItem });
+      await wrapper.get('.form-card form').trigger('submit');
+      await flushPromises();
+      expect(goodsIssuesService.addItem).toHaveBeenCalledWith(1, { warehouse_id: 1, warehouse_stock_id: 81, quantity: 2 });
+
+      const completed = { ...withItem, status: 'completed', status_label: 'Selesai' };
+      goodsIssuesService.finalizeGoodsIssue.mockResolvedValue({ data: completed });
+      await button('Finalisasi').trigger('click');
+      await button('Finalisasi Pengeluaran').trigger('click');
+      await flushPromises();
+      expect(goodsIssuesService.finalizeGoodsIssue).toHaveBeenCalledWith(1);
+      expect(wrapper.find('.form-card').exists()).toBe(false);
+
+      await button('Batalkan Pengeluaran').trigger('click');
+      await wrapper.get('#goods-issue-cancel-reason').setValue('Pengeluaran ganda');
+      goodsIssuesService.cancelGoodsIssue.mockResolvedValue({
+        data: { ...completed, status: 'cancelled', status_label: 'Dibatalkan', cancel_reason: 'Pengeluaran ganda' }
+      });
+      await wrapper.get('#goods-issue-cancel-form').trigger('submit');
+      await flushPromises();
+      expect(goodsIssuesService.cancelGoodsIssue).toHaveBeenCalledWith(1, 'Pengeluaran ganda');
+      expect(wrapper.text()).toContain('Pengeluaran ganda');
     });
 
     it('shows error banner and retries loading goods issue detail when Coba Lagi is clicked', async () => {

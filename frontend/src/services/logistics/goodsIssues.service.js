@@ -72,7 +72,7 @@ class GoodsIssueService {
   }
 
   /**
-   * Create new goods issue (draft or finalized)
+   * Create a goods issue draft
    */
   async createGoodsIssue(payload) {
     const response = await axios.post('/logistics/goods-issues', payload);

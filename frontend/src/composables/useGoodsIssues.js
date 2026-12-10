@@ -1,7 +1,7 @@
 import { ref, reactive, computed, onMounted, getCurrentInstance } from 'vue';
 import goodsIssuesService from '@/services/logistics/goodsIssues.service';
 
-export function useGoodsIssues() {
+export function useGoodsIssues({ initialize = true } = {}) {
   const issues = ref([]);
   const warehouses = ref([]);
   const officers = ref([]);
@@ -289,16 +289,10 @@ export function useGoodsIssues() {
   };
 
   // Create Issue
-  const createIssue = async (payload, isDraft = false) => {
+  const createIssue = async (payload) => {
     submitting.value = true;
     try {
-      const body = {
-        ...payload,
-        is_draft: isDraft,
-        isDraft: isDraft
-      };
-      const res = await goodsIssuesService.createGoodsIssue(body);
-      await Promise.all([fetchIssues(), fetchSummary()]);
+      const res = await goodsIssuesService.createGoodsIssue(payload);
       return { success: true, data: res.data || res };
     } catch (err) {
       const msg = err.response?.data?.message || 'Gagal menyimpan pengeluaran barang';
@@ -310,16 +304,10 @@ export function useGoodsIssues() {
   };
 
   // Update Draft Issue
-  const updateIssue = async (id, payload, isDraft = false) => {
+  const updateIssue = async (id, payload) => {
     submitting.value = true;
     try {
-      const body = {
-        ...payload,
-        is_draft: isDraft,
-        isDraft: isDraft
-      };
-      const res = await goodsIssuesService.updateGoodsIssue(id, body);
-      await Promise.all([fetchIssues(), fetchSummary()]);
+      const res = await goodsIssuesService.updateGoodsIssue(id, payload);
       return { success: true, data: res.data || res };
     } catch (err) {
       const msg = err.response?.data?.message || 'Gagal memperbarui draft pengeluaran barang';
@@ -335,12 +323,12 @@ export function useGoodsIssues() {
     submitting.value = true;
     try {
       const res = await goodsIssuesService.finalizeGoodsIssue(id);
-      await Promise.all([fetchIssues(), fetchSummary()]);
       return { success: true, data: res.data || res };
     } catch (err) {
       return {
         success: false,
-        message: err.response?.data?.message || 'Gagal memfinalisasi pengeluaran barang'
+        message: Object.values(err.response?.data?.errors || {})[0]?.[0]
+          || err.response?.data?.message || 'Gagal memfinalisasi pengeluaran barang'
       };
     } finally {
       submitting.value = false;
@@ -352,7 +340,6 @@ export function useGoodsIssues() {
     submitting.value = true;
     try {
       await goodsIssuesService.deleteGoodsIssue(id);
-      await Promise.all([fetchIssues(), fetchSummary()]);
       return { success: true };
     } catch (err) {
       return {
@@ -446,12 +433,12 @@ export function useGoodsIssues() {
     submitting.value = true;
     try {
       const res = await goodsIssuesService.cancelGoodsIssue(id, reason);
-      await Promise.all([fetchIssues(), fetchSummary()]);
       return { success: true, data: res.data || res };
     } catch (err) {
       return {
         success: false,
-        message: err.response?.data?.message || 'Gagal membatalkan transaksi pengeluaran barang'
+        message: Object.values(err.response?.data?.errors || {})[0]?.[0]
+          || err.response?.data?.message || 'Gagal membatalkan transaksi pengeluaran barang'
       };
     } finally {
       submitting.value = false;
@@ -491,7 +478,7 @@ export function useGoodsIssues() {
   };
 
   // Initialize on mount if called inside component setup
-  if (getCurrentInstance()) {
+  if (initialize && getCurrentInstance()) {
     onMounted(async () => {
       await Promise.all([
         fetchFormOptions(),

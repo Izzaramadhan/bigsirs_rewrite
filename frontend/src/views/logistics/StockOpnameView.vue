@@ -1,7 +1,14 @@
 <script setup>
 import { ref, onMounted } from 'vue';
+import { useStockOpnameCounts } from '@/composables/useStockOpnameCounts';
 import { useStockOpnames } from '@/composables/useStockOpnames';
+import stockOpnamesService from '@/services/logistics/stockOpnames.service';
 import AppToast from '@/components/common/AppToast.vue';
+import BaseButton from '@/components/ui/BaseButton.vue';
+import BaseConfirmDialog from '@/components/ui/BaseConfirmDialog.vue';
+import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
+import StockOpnameCountHistory from './components/StockOpnameCountHistory.vue';
+import StockOpnameCountModal from './components/StockOpnameCountModal.vue';
 import StockOpnameFilters from './components/StockOpnameFilters.vue';
 import StockOpnameTable from './components/StockOpnameTable.vue';
 import StockOpnameRowDetailModal from './components/StockOpnameRowDetailModal.vue';
@@ -26,6 +33,16 @@ const {
   setPerPage,
   exportStocksCsv
 } = useStockOpnames();
+
+const {
+  counts, pagination: countsPagination, loading: countsLoading, error: countsError,
+  search: countsSearch, saving, fetchCounts, mutate
+} = useStockOpnameCounts();
+
+const showHistory = ref(false);
+const countModal = ref(null);
+const confirmation = ref(null);
+const formKey = ref(0);
 
 // Modals State
 const isDetailModalOpen = ref(false);
@@ -104,6 +121,73 @@ const handleExport = async () => {
     });
   }
 };
+
+function openHistory() {
+  showHistory.value = true;
+  return fetchCounts();
+}
+
+async function openCountModal(mode, id) {
+  countModal.value = { mode, id, record: null, loading: true, error: '', errors: {}, reload: false };
+  const modal = countModal.value;
+  formKey.value++;
+  try {
+    const record = mode === 'create'
+      ? await stockOpnamesService.getStockOpname(id)
+      : await stockOpnamesService.getCount(id);
+    if (modal !== countModal.value) return;
+    modal.record = record;
+    if (mode === 'edit' && record.status !== 'draft') modal.mode = 'detail';
+    formKey.value++;
+  } catch (err) {
+    modal.error = err.response?.data?.message || 'Gagal memuat detail opname.';
+    modal.reload = true;
+  } finally {
+    modal.loading = false;
+  }
+}
+
+async function saveCount(payload) {
+  const modal = countModal.value;
+  const isNew = modal.mode === 'create';
+  const result = await mutate(() => isNew
+    ? stockOpnamesService.createCount({ ...payload, stock_id: modal.id })
+    : stockOpnamesService.updateCount(modal.id, { ...payload, version: modal.record.version }));
+  if (!result.success) {
+    modal.error = result.message;
+    modal.errors = result.errors;
+    modal.reload = result.conflict;
+    return;
+  }
+
+  countModal.value = null;
+  showToast({ title: 'Draf Tersimpan', message: 'Periksa hasil hitung di Riwayat Opname sebelum menerapkannya.' });
+  if (isNew) {
+    countsSearch.value = '';
+    await openHistory();
+  } else {
+    await fetchCounts(countsPagination.value?.current_page);
+  }
+}
+
+async function confirmCountAction() {
+  const { type, row } = confirmation.value;
+  const apply = type === 'apply';
+  const result = await mutate(() => apply
+    ? stockOpnamesService.applyCount(row.id, row.version)
+    : stockOpnamesService.deleteCount(row.id));
+  confirmation.value = null;
+
+  if (result.success) {
+    showToast(apply
+      ? { title: 'Opname Diterapkan', message: 'Saldo batch telah diperbarui sesuai hasil hitung.' }
+      : { title: 'Draf Dihapus', message: 'Catatan draf dihapus dari daftar.' });
+    if (apply) await fetchStockOpnames();
+  } else {
+    showToast({ type: 'error', title: 'Opname Gagal Diproses', message: result.message });
+  }
+  await fetchCounts(countsPagination.value?.current_page);
+}
 </script>
 
 <template>
@@ -117,56 +201,65 @@ const handleExport = async () => {
       @close="closeToast"
     />
 
-    <!-- 1. Header Halaman -->
-    <div class="page-header">
-      <div class="header-content">
-        <div class="breadcrumbs">
-          <span>Logistik</span>
-          <span class="separator">></span>
-          <span class="current">Stok Opname</span>
-        </div>
-        <div class="title-row">
-          <h1 class="page-title">Data Stok Opname</h1>
-          <span class="module-badge">
-            <span class="bullet-dot">•</span> SIMRS-LOG
-          </span>
-          <span class="read-only-pill">Mode Baca Saja</span>
-        </div>
-        <p class="page-subtitle">
-          Kelola dan sesuaikan stok sediaan pada setiap gudang logistik.
-        </p>
-      </div>
-    </div>
-
-    <div class="read-only-notice" role="status">
-      <strong>Mode Baca Saja:</strong> Daftar saldo stok, filter, detail baris, dan ekspor CSV aktif. Koreksi saldo &amp; pencatatan riwayat opname ditahan sampai tabel riwayat opname tersedia pada skema target.
-    </div>
-
-    <!-- 2. Section Filter & Pencarian -->
-    <StockOpnameFilters
-      :filters="filters"
-      :warehouses="warehouses"
-      :loading="loading"
-      @apply="applyFilters"
-      @reset="resetFilters"
+    <MasterDataPageHeader
+      title="Stok Opname"
+      subtitle="Catat hasil hitung fisik dan sesuaikan saldo sediaan per batch di gudang."
+      :breadcrumbs="[
+        { label: 'Logistik Farmasi', active: false },
+        { label: 'Stok Opname', active: true }
+      ]"
     />
 
-    <!-- 3. Tabel Saldo Stok Sediaan -->
-    <StockOpnameTable
-      :items="stocks"
-      :pagination-info="paginationInfo"
-      :loading="loading"
-      :exporting="exporting"
-      :error="error"
-      :has-active-filters="hasActiveFilters"
-      @view="handleOpenDetail"
-      @refresh="handleRefresh"
-      @export="handleExport"
-      @retry="fetchStockOpnames"
-      @page-change="setPage"
-      @per-page-change="setPerPage"
-      @reset-filter="resetFilters"
+    <nav aria-label="Tampilan stok opname" class="flex flex-wrap gap-2">
+      <BaseButton :variant="showHistory ? 'secondary' : 'primary'" :aria-pressed="!showHistory" @click="showHistory = false">
+        Saldo Stok
+      </BaseButton>
+      <BaseButton :variant="showHistory ? 'primary' : 'secondary'" :aria-pressed="showHistory" @click="openHistory">
+        Riwayat Opname
+      </BaseButton>
+    </nav>
+
+    <StockOpnameCountHistory
+      v-if="showHistory"
+      v-model:search="countsSearch"
+      :items="counts"
+      :pagination="countsPagination"
+      :loading="countsLoading"
+      :error="countsError"
+      :saving="saving"
+      @search="fetchCounts()"
+      @page-change="fetchCounts"
+      @view="openCountModal('detail', $event.id)"
+      @edit="openCountModal('edit', $event.id)"
+      @delete="confirmation = { type: 'delete', row: $event }"
+      @apply="confirmation = { type: 'apply', row: $event }"
+      @show-stock="showHistory = false"
     />
+    <div v-else class="page-content">
+      <StockOpnameFilters
+        :filters="filters"
+        :warehouses="warehouses"
+        :loading="loading"
+        @apply="applyFilters"
+        @reset="resetFilters"
+      />
+      <StockOpnameTable
+        :items="stocks"
+        :pagination-info="paginationInfo"
+        :loading="loading"
+        :exporting="exporting"
+        :error="error"
+        :has-active-filters="hasActiveFilters"
+        @view="handleOpenDetail"
+        @count="openCountModal('create', $event.id)"
+        @refresh="handleRefresh"
+        @export="handleExport"
+        @retry="fetchStockOpnames"
+        @page-change="setPage"
+        @per-page-change="setPerPage"
+        @reset-filter="resetFilters"
+      />
+    </div>
 
     <!-- 4. Modal Detail Stok Sediaan -->
     <StockOpnameRowDetailModal
@@ -177,98 +270,32 @@ const handleExport = async () => {
       @close="handleCloseDetail"
       @retry="selectedStockId && loadFreshDetailFor(selectedStockId)"
     />
+    <StockOpnameCountModal
+      v-if="countModal"
+      :key="formKey"
+      :mode="countModal.mode"
+      :record="countModal.record"
+      :loading="countModal.loading"
+      :error="countModal.error"
+      :errors="countModal.errors"
+      :reload="countModal.reload"
+      :saving="saving"
+      @close="countModal = null"
+      @reload="openCountModal(countModal.mode, countModal.id)"
+      @save="saveCount"
+    />
+    <BaseConfirmDialog
+      v-if="confirmation"
+      :open="true"
+      :title="confirmation.type === 'apply' ? 'Terapkan Opname?' : 'Hapus Draf Opname?'"
+      :message="confirmation.type === 'apply'
+        ? 'Saldo batch akan berubah dari ' + confirmation.row.system_quantity + ' menjadi ' + confirmation.row.counted_quantity + '.'
+        : 'Draf untuk batch ' + (confirmation.row.batch_number || 'ini') + ' akan dihapus dari daftar.'"
+      :confirm-text="confirmation.type === 'apply' ? 'Terapkan Opname' : 'Hapus Draf'"
+      :tone="confirmation.type === 'apply' ? 'primary' : 'danger'"
+      :loading="saving"
+      @close="confirmation = null"
+      @confirm="confirmCountAction"
+    />
   </div>
 </template>
-
-<style scoped>
-.stock-opname-page {
-  padding: 1.5rem 2rem 3rem;
-  background-color: #f8fafc;
-  min-height: 100vh;
-}
-
-.page-header {
-  margin-bottom: 1.75rem;
-}
-
-.breadcrumbs {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.8125rem;
-  color: #64748b;
-  margin-bottom: 0.5rem;
-}
-
-.breadcrumbs .separator {
-  color: #94a3b8;
-  font-weight: 600;
-}
-
-.breadcrumbs .current {
-  color: #0d9488;
-  font-weight: 600;
-}
-
-.title-row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin-bottom: 0.25rem;
-}
-
-.page-title {
-  font-size: 1.5rem;
-  font-weight: 700;
-  color: #0f172a;
-  letter-spacing: -0.02em;
-  margin: 0;
-}
-
-.module-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.2rem 0.625rem;
-  font-size: 0.6875rem;
-  font-weight: 700;
-  color: #0d9488;
-  background-color: #f0fdfa;
-  border: 1px solid #ccfbf1;
-  border-radius: 9999px;
-  letter-spacing: 0.04em;
-}
-
-.bullet-dot {
-  font-size: 0.875rem;
-  line-height: 1;
-}
-
-.page-subtitle {
-  font-size: 0.875rem;
-  color: #64748b;
-  margin: 0;
-}
-
-.read-only-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.2rem 0.65rem;
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: #92400e;
-  background-color: #fef3c7;
-  border: 1px solid #fde68a;
-  border-radius: 9999px;
-}
-
-.read-only-notice {
-  margin-bottom: 1.25rem;
-  padding: 0.75rem 1rem;
-  background-color: #fffbeb;
-  border: 1px solid #fde68a;
-  border-radius: 8px;
-  color: #92400e;
-  font-size: 0.84rem;
-}
-</style>

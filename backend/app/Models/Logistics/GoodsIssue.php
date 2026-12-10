@@ -35,6 +35,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property-read User|null $editor
  * @property-read Collection<int, GoodsIssueDetail> $items
  * @property-read PosSaleState|null $posSaleState
+ * @property-read GoodsIssueState|null $goodsIssueState
  */
 #[Table('lgs_pengeluaran', timestamps: false)]
 #[Fillable([
@@ -139,6 +140,12 @@ final class GoodsIssue extends Model implements MarksDeletedRows
     public function posSaleState(): HasOne
     {
         return $this->hasOne(PosSaleState::class, 'id_lgs_pengeluaran');
+    }
+
+    /** @return HasOne<GoodsIssueState, $this> */
+    public function goodsIssueState(): HasOne
+    {
+        return $this->hasOne(GoodsIssueState::class, 'id_lgs_pengeluaran');
     }
 
     public function formattedDate(): string

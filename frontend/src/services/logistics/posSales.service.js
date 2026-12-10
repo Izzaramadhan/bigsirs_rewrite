@@ -73,14 +73,6 @@ class PosSalesService {
   }
 
   /**
-   * Search master pembeli (customers / employees)
-   */
-  async getCustomers(params = {}) {
-    const response = await axios.get('/logistics/pos-sales/customers', { params });
-    return response.data;
-  }
-
-  /**
    * Fetch active warehouses lookup
    */
   async getWarehousesLookup(params = {}) {

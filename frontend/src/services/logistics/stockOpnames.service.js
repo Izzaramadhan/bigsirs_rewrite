@@ -1,5 +1,7 @@
 import axios from '@/utils/axios';
 
+const COUNTS_URL = '/logistics/stock-opnames/counts';
+
 class StockOpnameService {
   /**
    * Get paginated direct warehouse stocks with filters
@@ -19,14 +21,33 @@ class StockOpnameService {
     return response.data?.data ?? response.data;
   }
 
-  /**
-   * Update warehouse stock (expiration_date, selling_price, stock)
-   * @param {number|string} id - Stock ID
-   * @param {Object} payload - Update data { expiration_date, selling_price, stock }
-   */
-  async updateStockOpname(id, payload) {
-    const response = await axios.patch(`/logistics/stock-opnames/${id}`, payload);
+  async getCounts(params = {}) {
+    const response = await axios.get(COUNTS_URL, { params });
     return response.data;
+  }
+
+  async getCount(id) {
+    const response = await axios.get(COUNTS_URL + '/' + id);
+    return response.data.data;
+  }
+
+  async createCount(payload) {
+    const response = await axios.post(COUNTS_URL, payload);
+    return response.data.data;
+  }
+
+  async updateCount(id, payload) {
+    const response = await axios.put(COUNTS_URL + '/' + id, payload);
+    return response.data.data;
+  }
+
+  async applyCount(id, version) {
+    const response = await axios.post(COUNTS_URL + '/' + id + '/apply', { version });
+    return response.data.data;
+  }
+
+  async deleteCount(id) {
+    await axios.delete(COUNTS_URL + '/' + id);
   }
 
   /**
