@@ -1,139 +1,172 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { useBilling } from '../useBilling';
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useBilling } from '../useBilling'
+import { billingService } from '@/services/billing/billing.service'
+import lookupService from '@/services/lookup.service'
+import {
+  BILLING_READ_ONLY_MESSAGE,
+  summarizeBillingItems,
+} from '@/composables/billing/billing.helpers'
 
-describe('useBilling composable', () => {
-  let billing;
+vi.mock('@/services/billing/billing.service', () => ({
+  billingService: {
+    list: vi.fn(),
+    get: vi.fn(),
+  },
+}))
 
+vi.mock('@/services/lookup.service', () => ({
+  default: {
+    getPolyclinics: vi.fn(),
+  },
+}))
+
+describe('useBilling composable (Tahap Baca API)', () => {
   beforeEach(() => {
-    billing = useBilling();
-  });
+    vi.clearAllMocks()
+  })
 
-  it('initializes with 248 billing records and exact statistical distribution', () => {
-    expect(billing.billingList.value.length).toBe(248);
-    expect(billing.statistics.value.waiting).toBe(18);
-    expect(billing.statistics.value.inhealthClaims).toBe(4);
-    expect(billing.statistics.value.bpjsClaims).toBe(14);
-    expect(billing.statistics.value.ready).toBe(24);
-    expect(billing.statistics.value.elderlyReady).toBe(6);
-    expect(billing.statistics.value.cashEdcReady).toBe(18);
-    expect(billing.statistics.value.paid).toBe(193);
-    expect(billing.statistics.value.pending).toBe(9);
-    expect(billing.statistics.value.totalExcess).toBe(3420000);
-    expect(billing.statistics.value.todayIncome).toBe(48250000);
-  });
+  it('memuat daftar tagihan terverifikasi & metadata paginasi dari API', async () => {
+    billingService.list.mockResolvedValue({
+      data: [
+        {
+          id: 11,
+          visit_id: 11,
+          billing_id: 501,
+          queue_number: 'A-001',
+          patient_name: 'Budi Santoso',
+          medical_record_number: '00-01-23-45',
+          gender: 'L',
+          birth_date: '1990-05-12',
+          polyclinic: 'Poliklinik Umum',
+          doctor: 'dr. Ahmad Pratama, Sp.PD',
+          guarantor_type: 'UMUM',
+          exam_status: 'Sudah Dilayani',
+          pharmacy_status: 'Sudah Diterima',
+          status: 'Dibayar Sebagian',
+          verified_subtotal: 125000,
+          recorded_discount: 5000,
+          paid_amount: 50000,
+          remaining_balance: 70000,
+          unpriced_item_count: 0,
+          read_only_mode: true,
+          payment_enabled: false,
+        },
+      ],
+      meta: {
+        current_page: 1,
+        last_page: 2,
+        per_page: 10,
+        total: 12,
+        from: 1,
+        to: 10,
+        read_only_mode: true,
+        payment_enabled: false,
+      },
+    })
 
-  it('provides accurate quick filter counts', () => {
-    expect(billing.quickFilterCounts.value.all).toBe(248);
-    expect(billing.quickFilterCounts.value.ready_cashier).toBe(24);
-    expect(billing.quickFilterCounts.value.verify_bpjs).toBe(18);
-    expect(billing.quickFilterCounts.value.general_today).toBe(57);
-    expect(billing.quickFilterCounts.value.tariff_adjustment).toBe(3);
-  });
+    const billing = useBilling()
+    const res = await billing.fetchBillings()
 
-  it('searches tagihan by patient name', () => {
-    billing.searchQuery.value = 'Ahmad Pratama';
-    expect(billing.filteredRecords.value.length).toBeGreaterThanOrEqual(1);
-    expect(billing.filteredRecords.value[0].patient_name).toContain('Ahmad Pratama');
-  });
+    expect(res.ok).toBe(true)
+    expect(billing.items.value).toHaveLength(1)
+    expect(billing.items.value[0].visit_id).toBe(11)
+    expect(billing.meta.total).toBe(12)
+    expect(billing.meta.lastPage).toBe(2)
+    expect(billing.pageVerifiedSubtotal.value).toBe(125000)
+    expect(billing.pageRemainingBalance.value).toBe(70000)
+    expect(billing.readOnlyMode.value).toBe(true)
+    expect(billing.paymentEnabled.value).toBe(false)
+    expect(billing.loadError.value).toBe('')
+  })
 
-  it('searches tagihan by No. RM', () => {
-    billing.searchQuery.value = 'RM-000241';
-    expect(billing.filteredRecords.value.length).toBe(1);
-    expect(billing.filteredRecords.value[0].medical_record_number).toBe('RM-000241');
-  });
+  it('mengirim parameter filter & reset filter ke endpoint backend', async () => {
+    billingService.list.mockResolvedValue({
+      data: [],
+      meta: { current_page: 1, last_page: 1, per_page: 10, total: 0, from: 0, to: 0 },
+    })
 
-  it('searches tagihan by NIK', () => {
-    billing.searchQuery.value = '3174012004860001';
-    expect(billing.filteredRecords.value.length).toBe(1);
-    expect(billing.filteredRecords.value[0].patient_name).toBe('Ahmad Pratama');
-  });
+    const billing = useBilling()
+    await billing.applyFilters({
+      search: 'Budi',
+      polyclinic: 'Poliklinik Umum',
+      guarantor: 'BPJS Kesehatan',
+      status: 'Lunas',
+      customStartDate: '2026-12-01',
+      customEndDate: '2026-12-10',
+    })
 
-  it('searches tagihan by Nomor Tagihan (Invoice)', () => {
-    billing.searchQuery.value = 'INV-RJ-20260912-0001';
-    expect(billing.filteredRecords.value.length).toBe(1);
-    expect(billing.filteredRecords.value[0].invoice_number).toBe('INV-RJ-20260912-0001');
-  });
+    expect(billingService.list).toHaveBeenCalledWith(
+      expect.objectContaining({
+        q: 'Budi',
+        polyclinic: 'Poliklinik Umum',
+        guarantor: 'BPJS Kesehatan',
+        status: 'Lunas',
+        date_from: '2026-12-01',
+        date_to: '2026-12-10',
+      }),
+      expect.any(Object),
+    )
 
-  it('filters by polyclinic', () => {
-    billing.filters.polyclinic = 'Poli Penyakit Dalam';
-    expect(billing.filteredRecords.value.every((b) => b.polyclinic === 'Poli Penyakit Dalam')).toBe(true);
-  });
+    await billing.resetFilters()
+    expect(billing.filters.search).toBe('')
+    expect(billing.filters.status).toBe('Semua')
+    expect(billing.filters.polyclinic).toBe('Semua Poliklinik')
+  })
 
-  it('filters by status tagihan', () => {
-    billing.filters.status = 'Siap Dibayar';
-    expect(billing.filteredRecords.value.length).toBe(24);
-    expect(billing.filteredRecords.value.every((b) => b.status === 'Siap Dibayar')).toBe(true);
-  });
+  it('menghormati penolakan 404 detail kunjungan tanpa fallback ke data dummy', async () => {
+    billingService.get.mockRejectedValue({
+      response: {
+        status: 404,
+        data: { message: 'Data tagihan kunjungan tidak ditemukan.' },
+      },
+    })
 
-  it('applies quick filter segmented chips', () => {
-    billing.setQuickFilter('ready_cashier');
-    expect(billing.filteredRecords.value.length).toBe(24);
-    expect(billing.filteredRecords.value.every((b) => b.status === 'Siap Dibayar')).toBe(true);
+    const billing = useBilling()
+    const res = await billing.fetchBillingDetail(999999)
 
-    billing.setQuickFilter('verify_bpjs');
-    expect(billing.filteredRecords.value.length).toBe(18);
+    expect(res.success).toBe(false)
+    expect(res.status).toBe(404)
+    expect(res.message).toContain('tidak ditemukan')
+  })
 
-    billing.setQuickFilter('all');
-    expect(billing.filteredRecords.value.length).toBe(248);
-  });
+  it('menjaga aksi pembayaran dan verifikasi tetap terkunci pada mode baca saja', () => {
+    const billing = useBilling()
+    const payRes = billing.processPayment(11)
+    const verifyRes = billing.verifyBill(11)
 
-  it('calculates page subtotal dynamically for currently visible page', () => {
-    billing.setPerPage(10);
-    const visible10 = billing.paginatedRecords.value;
-    const expectedSum = visible10.reduce((acc, curr) => acc + curr.total_amount, 0);
-    expect(billing.pageSubtotal.value).toBe(expectedSum);
-  });
+    expect(payRes).toEqual({
+      success: false,
+      disabled: true,
+      readOnly: true,
+      message: BILLING_READ_ONLY_MESSAGE,
+    })
+    expect(verifyRes.disabled).toBe(true)
+  })
 
-  it('handles row selection checkboxes', () => {
-    const firstBill = billing.paginatedRecords.value[0];
-    expect(billing.isRowSelected(firstBill.id)).toBe(false);
+  it('memuat daftar poliklinik aktif dari lookup tanpa fallback mock', async () => {
+    lookupService.getPolyclinics.mockResolvedValue([
+      { id: 1, name: 'Poliklinik Umum' },
+      { id: 2, name: 'Poliklinik Gigi' },
+    ])
 
-    billing.toggleSelectRow(firstBill.id);
-    expect(billing.isRowSelected(firstBill.id)).toBe(true);
+    const billing = useBilling()
+    await billing.loadPolyclinics()
 
-    billing.toggleSelectAll(true);
-    expect(billing.areAllVisibleSelected.value).toBe(true);
+    expect(billing.polyclinics.value).toEqual(['Poliklinik Umum', 'Poliklinik Gigi'])
+    expect(billing.polyclinicsError.value).toBe('')
+  })
 
-    billing.toggleSelectAll(false);
-    expect(billing.areAllVisibleSelected.value).toBe(false);
-  });
+  it('merekonsiliasi item bertarif dan menghitung item belum bertarif dengan benar', () => {
+    const summary = summarizeBillingItems([
+      { qty: 2, price: 40000, discount: 5000, subtotal: 75000, pricing_status: 'verified', is_verified_price: true },
+      { qty: 1, price: null, discount: 0, subtotal: null, pricing_status: 'unpriced', is_verified_price: false },
+    ])
 
-  it('simulates cashier payment and status transition to Lunas', () => {
-    const target = billing.billingList.value.find((b) => b.status === 'Siap Dibayar');
-    expect(target).toBeDefined();
-
-    const res = billing.processPayment(target.id, {
-      amount: target.remaining_balance,
-      method: 'Tunai'
-    });
-
-    expect(res.success).toBe(true);
-    expect(target.status).toBe('Lunas');
-    expect(target.remaining_balance).toBe(0);
-    expect(target.payment_method).toBe('Tunai');
-  });
-
-  it('simulates claim verification and status transition to Siap Dibayar', () => {
-    const target = billing.billingList.value.find((b) => b.status === 'Menunggu Verifikasi');
-    expect(target).toBeDefined();
-
-    const res = billing.verifyBill(target.id);
-    expect(res.success).toBe(true);
-    expect(target.status).toBe('Siap Dibayar');
-    expect(target.sep_status).toBe('SEP Terverifikasi');
-  });
-
-  it('resets all filters back to default', () => {
-    billing.searchQuery.value = 'Soedirman';
-    billing.filters.status = 'Lunas';
-    billing.setQuickFilter('general_today');
-    billing.pagination.currentPage = 2;
-
-    billing.resetFilters();
-
-    expect(billing.searchQuery.value).toBe('');
-    expect(billing.filters.status).toBe('Semua');
-    expect(billing.activeQuickFilter.value).toBe('all');
-    expect(billing.pagination.currentPage).toBe(1);
-  });
-});
+    expect(summary).toEqual({
+      verifiedSubtotal: 75000,
+      unpricedCount: 1,
+      verifiedCount: 1,
+      totalItems: 2,
+    })
+  })
+})

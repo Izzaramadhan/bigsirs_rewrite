@@ -1,12 +1,12 @@
 <script setup>
-import { ref } from 'vue';
-import { useRouter } from 'vue-router';
-import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
-import AppToast from '@/components/common/AppToast.vue';
-import ExaminationDailyListCard from './components/ExaminationDailyListCard.vue';
-import { useExaminations } from '@/composables/useExaminations';
+import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue'
+import AppToast from '@/components/common/AppToast.vue'
+import ExaminationDailyListCard from './components/ExaminationDailyListCard.vue'
+import { useExaminations } from '@/composables/useExaminations'
 
-const router = useRouter();
+const router = useRouter()
 
 const {
   searchQuery,
@@ -14,83 +14,99 @@ const {
   pagination,
   sort,
   loading,
+  loadError,
+  updatingId,
   paginatedExaminations,
   paginationInfo,
-  mockPolyclinics,
+  polyclinicOptions,
+  loadPolyclinicOptions,
+  fetchExaminations,
   applyFilters,
   resetFilters,
   setSort,
   setPage,
   setPerPage,
   startExamination,
-  replayQueueAudio
-} = useExaminations();
+} = useExaminations()
 
-// Toast notification state
 const toast = ref({
   show: false,
   type: 'success',
   title: '',
-  message: ''
-});
+  message: '',
+})
 
 const showToast = ({ type = 'success', title, message }) => {
-  toast.value = {
-    show: true,
-    type,
-    title,
-    message
-  };
-};
+  toast.value = { show: true, type, title, message }
+}
 
 const closeToast = () => {
-  toast.value.show = false;
-};
+  toast.value.show = false
+}
 
-// Filter actions
-const handleApplySearch = () => {
-  applyFilters();
-  showToast({
-    type: 'success',
-    title: 'Data Kunjungan Ditampilkan',
-    message: `Ditemukan ${paginationInfo.value.total} kunjungan pasien sesuai kriteria filter.`
-  });
-};
+onMounted(() => {
+  loadPolyclinicOptions()
+  fetchExaminations()
+})
 
-const handleResetFilter = () => {
-  resetFilters();
-  showToast({
-    type: 'info',
-    title: 'Filter Direset',
-    message: 'Kriteria pencarian, periode tanggal admisi, dan poliklinik telah dikembalikan ke kondisi awal.'
-  });
-};
+const handleApplySearch = async () => {
+  const res = await applyFilters()
+  if (res?.ok) {
+    showToast({
+      type: 'success',
+      title: 'Data Kunjungan Ditampilkan',
+      message: `Ditemukan ${paginationInfo.value.total} kunjungan pasien sesuai kriteria filter.`,
+    })
+  } else if (res?.error) {
+    showToast({
+      type: 'error',
+      title: 'Gagal Memuat Data',
+      message: res.error,
+    })
+  }
+}
 
-// Table Row Action 1 (+): Mulai Pemeriksaan & Buka Halaman Pemeriksaan Pasien
-const handleStartRme = (patient) => {
-  if (patient.status === 'Menunggu' || patient.status === 'Dipanggil') {
-    startExamination(patient.id);
+const handleResetFilter = async () => {
+  const res = await resetFilters()
+  if (res?.ok) {
+    showToast({
+      type: 'info',
+      title: 'Filter Direset',
+      message: 'Kriteria pencarian, periode tanggal admisi, dan poliklinik telah dikembalikan ke kondisi awal.',
+    })
+  }
+}
+
+const handleStartRme = async (patient) => {
+  if (!patient) return
+  const visitId = patient.visit_id || patient.id
+  if (patient.status === 'Menunggu') {
+    const res = await startExamination(visitId)
+    if (!res?.ok) {
+      if (!res?.inFlight) {
+        showToast({
+          type: 'error',
+          title: 'Gagal Memulai Pemeriksaan',
+          message: res?.error || 'Status kunjungan tidak dapat diperbarui.',
+        })
+      }
+      return
+    }
   }
   router.push({
     name: 'clinical.examination-patient',
-    params: { id: patient.id }
-  });
-};
+    params: { id: visitId },
+  })
+}
 
-// Table Row Action 2 (Speaker): Panggil Antrean Pasien
 const handleCallPatient = (patient) => {
-  if (patient.status === 'Menunggu') {
-    patient.status = 'Dipanggil';
-  }
-  const res = replayQueueAudio(patient);
-  if (res.success && res.patient) {
-    showToast({
-      type: 'success',
-      title: 'Memanggil Pasien',
-      message: `Nomor antrean ${res.queueNumber} (${res.patientName}) dipanggil ke ${res.polyclinic} (${res.room}).`
-    });
-  }
-};
+  if (!patient) return
+  showToast({
+    type: 'info',
+    title: 'Memanggil Antrean Pasien',
+    message: `Nomor antrean ${patient.queue_number || '—'} (${patient.patient_name}) dipanggil ke ${patient.polyclinic}.`,
+  })
+}
 </script>
 
 <template>
@@ -132,15 +148,18 @@ const handleCallPatient = (patient) => {
         :from="paginationInfo.from"
         :to="paginationInfo.to"
         :filters="filters"
-        :polyclinics="mockPolyclinics"
+        :polyclinics="polyclinicOptions"
         :sort-key="sort.key"
         :sort-direction="sort.direction"
         :loading="loading"
+        :load-error="loadError"
+        :updating-id="updatingId"
         @update:perPage="setPerPage"
         @page-change="setPage"
         @sort="setSort"
         @search="handleApplySearch"
         @reset="handleResetFilter"
+        @retry="fetchExaminations"
         @start-rme="handleStartRme"
         @call-patient="handleCallPatient"
       />

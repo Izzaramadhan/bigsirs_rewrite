@@ -1,5 +1,4 @@
 <script setup>
-import { ref } from 'vue';
 import ClinicalSelect from './ClinicalSelect.vue';
 
 const props = defineProps({
@@ -14,12 +13,30 @@ const props = defineProps({
   nursing: {
     type: Object,
     required: true
+  },
+  nurses: {
+    type: Array,
+    default: () => []
+  },
+  saving: {
+    type: Boolean,
+    default: false
+  },
+  disabled: {
+    type: Boolean,
+    default: false
+  },
+  canSave: {
+    type: Boolean,
+    default: true
+  },
+  unavailableReason: {
+    type: String,
+    default: ''
   }
 });
 
 const emit = defineEmits(['save']);
-
-const fileInputRef = ref(null);
 
 const bloodTypes = ['A', 'B', 'AB', 'O', '- (Belum Tahu)'];
 const smokingOptions = ['Tidak', 'Ya', 'Mantan Perokok'];
@@ -35,19 +52,8 @@ const syncBloodPressure = () => {
   }
 };
 
-const handleFileChange = (event) => {
-  const file = event.target?.files?.[0];
-  props.nursing.external_file_name = file ? file.name : '';
-};
-
-const clearFile = () => {
-  props.nursing.external_file_name = '';
-  if (fileInputRef.value) {
-    fileInputRef.value.value = '';
-  }
-};
-
 const handleSave = () => {
+  if (props.disabled || !props.canSave || props.saving) return;
   syncBloodPressure();
   emit('save');
 };
@@ -55,6 +61,10 @@ const handleSave = () => {
 
 <template>
   <div class="perawat-assessment-wrap">
+    <div v-if="!canSave || disabled" class="perawat-status-notice">
+      {{ unavailableReason || 'Form Asesmen Awal Perawat dinonaktifkan karena kunjungan sudah selesai atau data pegawai perawat tidak tersedia.' }}
+    </div>
+
     <!-- Panel 1: TEKANAN DARAH & VITAL SIGN -->
     <div class="perawat-panel">
       <div class="perawat-panel-header">
@@ -217,8 +227,23 @@ const handleSave = () => {
       </div>
 
       <div class="perawat-panel-body">
-        <!-- Row 1: Keluhan Utama + Status Merokok -->
+        <!-- Row 1: Perawat Pemeriksa + Keluhan Utama + Status Merokok -->
         <div class="awal-top-grid">
+          <div class="awal-field-row">
+            <label class="cw-label" for="nurse-staff-id">Perawat Pemeriksa :</label>
+            <select
+              id="nurse-staff-id"
+              v-model="nursing.nurse_id"
+              class="cw-select"
+              :disabled="disabled || saving || !canSave"
+            >
+              <option :value="null">== Pilih Perawat ==</option>
+              <option v-for="nurse in nurses" :key="nurse.id" :value="nurse.id">
+                {{ nurse.name }} ({{ nurse.positionName || 'Perawat' }})
+              </option>
+            </select>
+          </div>
+
           <div class="awal-field-row awal-field-row--top">
             <label class="cw-label" for="nurse-complaint">Keluhan Utama :</label>
             <textarea
@@ -281,40 +306,21 @@ const handleSave = () => {
       </div>
 
       <div class="perawat-panel-body">
-        <div class="external-file-box">
-          <input
-            id="nurse-external-file"
-            ref="fileInputRef"
-            type="file"
-            class="sr-file-input"
-            @change="handleFileChange"
-          />
-          <label for="nurse-external-file" class="btn-pick-file">Pilih File</label>
-          <span class="file-status-text">
-            {{ nursing.external_file_name || 'Tidak ada file yang dipilih' }}
-          </span>
-          <button
-            v-if="nursing.external_file_name"
-            type="button"
-            class="btn-clear-file"
-            title="Hapus file"
-            @click="clearFile"
-          >
-            &times;
-          </button>
-        </div>
+        <p class="external-unavailable-note">
+          Unggah berkas pemeriksaan eksternal belum diaktifkan pada Tahap 1.
+        </p>
       </div>
     </div>
 
     <!-- Centered Save Button Footer -->
     <div class="perawat-submit-footer">
-      <button type="button" class="cw-btn-primary btn-save-clinical btn-save-perawat" @click="handleSave">
+      <button type="button" class="cw-btn-primary btn-save-clinical btn-save-perawat" :disabled="disabled || !canSave || saving" @click="handleSave">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
           <polyline points="17 21 17 13 7 13 7 21"></polyline>
           <polyline points="7 3 7 8 15 8"></polyline>
         </svg>
-        <span>Simpan</span>
+        <span>{{ saving ? 'Menyimpan...' : 'Simpan' }}</span>
       </button>
     </div>
   </div>
@@ -325,6 +331,18 @@ const handleSave = () => {
   display: flex;
   flex-direction: column;
   gap: 1.1rem;
+}
+
+.perawat-status-notice,
+.external-unavailable-note {
+  padding: 0.7rem 1rem;
+  border-radius: 8px;
+  border: 1px solid #fde68a;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 0.82rem;
+  font-weight: 500;
+  margin: 0;
 }
 
 .perawat-panel {

@@ -53,6 +53,14 @@ const props = defineProps({
   loading: {
     type: Boolean,
     default: false
+  },
+  loadError: {
+    type: String,
+    default: ''
+  },
+  updatingId: {
+    type: [Number, String],
+    default: null
   }
 });
 
@@ -63,6 +71,7 @@ const emit = defineEmits([
   'sort',
   'search',
   'reset',
+  'retry',
   'start-rme',
   'call-patient'
 ]);
@@ -397,6 +406,18 @@ const pageNumbers = computed(() => {
             </tr>
           </template>
 
+          <tr v-else-if="loadError">
+            <td colspan="7" class="empty-cell">
+              <div class="empty-wrapper">
+                <h3 class="empty-title">Gagal memuat daftar pemeriksaan dari server.</h3>
+                <p class="empty-desc">{{ loadError }}</p>
+                <button type="button" class="btn-primary btn-empty-reset" @click="emit('retry')">
+                  Muat Ulang
+                </button>
+              </div>
+            </td>
+          </tr>
+
           <tr v-else-if="examinations.length === 0">
             <td colspan="7" class="empty-cell">
               <div class="empty-wrapper">
@@ -443,15 +464,20 @@ const pageNumbers = computed(() => {
                   <div class="patient-name-row">
                     <span class="patient-name">{{ item.patient_name }}</span>
                     <span
-                      v-if="item.status === 'Sedang Diperiksa' || item.status === 'Dipanggil'"
                       class="status-mini-pill"
-                      :class="item.status === 'Dipanggil' ? 'pill-called' : 'pill-exam'"
+                      :class="
+                        item.status === 'Selesai'
+                          ? 'pill-done'
+                          : item.status === 'Sedang Diperiksa'
+                            ? 'pill-exam'
+                            : 'pill-called'
+                      "
                     >
                       {{ item.status }}
                     </span>
                   </div>
                   <span class="patient-meta-italic">
-                    {{ item.medical_record_number }} | {{ item.gender }} | {{ formatBirthDateDMY(item.birth_date) }} | {{ formatGuarantor(item.guarantor_type) }}
+                    {{ item.medical_record_number }} | {{ item.gender_label || item.gender || '—' }} | {{ formatBirthDateDMY(item.birth_date) }} | {{ formatGuarantor(item.guarantor_type) }}
                   </span>
                 </div>
               </td>
@@ -472,6 +498,7 @@ const pageNumbers = computed(() => {
                   <button
                     type="button"
                     class="btn-action-square btn-action-exam"
+                    :disabled="updatingId === item.id || loading"
                     title="Mulai Pemeriksaan / RME"
                     aria-label="Mulai Pemeriksaan"
                     @click="emit('start-rme', item)"

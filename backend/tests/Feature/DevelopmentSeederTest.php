@@ -1,6 +1,11 @@
 <?php
 
 use App\Models\Access\GroupMenu;
+use App\Models\Admission\Admission;
+use App\Models\Admission\Queue;
+use App\Models\Admission\Visit;
+use App\Models\Billing\Billing;
+use App\Models\Examination\ClinicalExamination;
 use App\Models\Logistics\GoodsIssue;
 use App\Models\Logistics\Invoice;
 use App\Models\Logistics\StockLog;
@@ -64,6 +69,7 @@ use App\Models\MasterData\TariffTypeComponent;
 use App\Models\MasterData\Village;
 use App\Models\MasterData\Ward;
 use App\Models\MasterData\Warehouse;
+use App\Models\Registration\Patient;
 use App\Models\User;
 use Database\Seeders\DevelopmentSeeder;
 
@@ -74,7 +80,7 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
     $this->seed(DevelopmentSeeder::class);
 
     expect(User::query()->count())->toBe(1)
-        ->and(GroupMenu::query()->count())->toBe(51)
+        ->and(GroupMenu::query()->count())->toBe(55)
         ->and(Polyclinic::query()->count())->toBe(4)
         ->and(Province::query()->count())->toBe(1)
         ->and(Regency::query()->count())->toBe(2)
@@ -133,7 +139,11 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->and(Room::query()->count())->toBe(4)
         ->and(Bed::query()->count())->toBe(4)
         ->and(Icd10Code::query()->count())->toBe(4)
-        ->and(FollowUpHandling::query()->count())->toBe(5);
+        ->and(FollowUpHandling::query()->count())->toBe(5)
+        ->and(Patient::query()->count())->toBe(2)
+        ->and(Admission::query()->count())->toBe(1)
+        ->and(Visit::query()->count())->toBe(1)
+        ->and(Queue::query()->count())->toBe(1);
 
     Polyclinic::query()->where('kode', 'DEMO-UMUM')->firstOrFail()->delete();
     $this->seed(DevelopmentSeeder::class);
@@ -141,7 +151,11 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->and(Polyclinic::query()->withDeleted()->count())->toBe(4);
 
     $this->postJson(route('v1.auth.login'), ['username' => 'admin', 'password' => 'admin123'])
-        ->assertOk()->assertJsonFragment(['link' => Polyclinic::MENU_LINK])
+        ->assertOk()->assertJsonFragment(['link' => Patient::MENU_LINK])
+        ->assertJsonFragment(['link' => Admission::MENU_LINK])
+        ->assertJsonFragment(['link' => ClinicalExamination::MENU_LINK])
+        ->assertJsonFragment(['link' => Billing::MENU_LINK])
+        ->assertJsonFragment(['link' => Polyclinic::MENU_LINK])
         ->assertJsonFragment(['link' => Regency::MENU_LINK])
         ->assertJsonFragment(['link' => District::MENU_LINK])
         ->assertJsonFragment(['link' => Village::MENU_LINK])

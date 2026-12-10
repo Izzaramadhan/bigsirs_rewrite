@@ -34,6 +34,10 @@ const props = defineProps({
     type: String,
     default: 'all'
   },
+  guarantors: {
+    type: Array,
+    default: () => []
+  },
   sortKey: {
     type: String,
     default: ''
@@ -45,6 +49,10 @@ const props = defineProps({
   loading: {
     type: Boolean,
     default: false
+  },
+  error: {
+    type: String,
+    default: ''
   }
 });
 
@@ -56,7 +64,8 @@ const emit = defineEmits([
   'edit-admission',
   'delete-admission',
   'print-document',
-  'reset-filter'
+  'reset-filter',
+  'retry'
 ]);
 
 const perPageOptions = [10, 25, 50, 100];
@@ -244,9 +253,13 @@ onUnmounted(() => {
             @change="emit('update:guarantorFilter', $event.target.value)"
           >
             <option value="all">Semua Jenis Asuransi</option>
-            <option value="UMUM">UMUM</option>
-            <option value="BPJS Kesehatan">BPJS Kesehatan</option>
-            <option value="Asuransi Swasta">Asuransi Swasta</option>
+            <option
+              v-for="g in guarantors"
+              :key="g.id"
+              :value="String(g.id)"
+            >
+              {{ g.name }}
+            </option>
           </select>
           <svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="6 9 12 15 18 9"></polyline>
@@ -278,7 +291,7 @@ onUnmounted(() => {
 
       <div v-if="guarantorFilter !== 'all'" class="active-filter-info">
         <span class="active-filter-pill">
-          Asuransi: <strong>{{ guarantorFilter }}</strong>
+          Asuransi: <strong>{{ guarantors.find((g) => String(g.id) === String(guarantorFilter))?.name || guarantorFilter }}</strong>
           <button
             type="button"
             class="btn-clear-filter"
@@ -374,6 +387,19 @@ onUnmounted(() => {
               <td class="text-center"><div class="skel-bone bone-btn"></div></td>
             </tr>
           </template>
+
+          <!-- Error State -->
+          <tr v-else-if="error">
+            <td colspan="6" class="empty-cell">
+              <div class="empty-wrapper">
+                <h3 class="empty-title">Gagal memuat data admisi.</h3>
+                <p class="empty-desc">{{ error }}</p>
+                <button type="button" class="btn-primary btn-reset-empty" @click="emit('retry')">
+                  Coba Lagi
+                </button>
+              </div>
+            </td>
+          </tr>
 
           <!-- Empty State -->
           <tr v-else-if="admissions.length === 0">

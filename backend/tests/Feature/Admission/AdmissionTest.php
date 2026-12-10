@@ -1,0 +1,472 @@
+<?php
+
+use App\Enums\ActiveFlag;
+use App\Enums\GuarantorType;
+use App\Enums\PolyclinicServiceType;
+use App\Models\Admission\Admission;
+use App\Models\Admission\Queue;
+use App\Models\Admission\Visit;
+use App\Models\MasterData\Doctor;
+use App\Models\MasterData\DoctorSchedule;
+use App\Models\MasterData\Guarantor;
+use App\Models\MasterData\MasterPersonIndex;
+use App\Models\MasterData\Polyclinic;
+use App\Models\MasterData\ReferralSource;
+use App\Models\MasterData\Specialization;
+use App\Models\Registration\Patient;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Tests\Support\Auth;
+
+beforeEach(function () {
+    $this->staff = User::factory()->create();
+
+    $this->umum = Guarantor::create([
+        'jenis_asuransi' => 'UMUM',
+        'pemerintah' => false,
+        'type' => GuarantorType::Umum,
+        'id_inacbg' => '',
+        'kode' => 'UMUM',
+        'status' => 1,
+    ]);
+    $this->bpjs = Guarantor::create([
+        'jenis_asuransi' => 'BPJS KESEHATAN',
+        'pemerintah' => true,
+        'type' => GuarantorType::Bpjs,
+        'id_inacbg' => '3',
+        'kode' => 'JKN',
+        'status' => 1,
+    ]);
+    $this->inactiveGuarantor = Guarantor::create([
+        'jenis_asuransi' => 'Asuransi Nonaktif',
+        'pemerintah' => false,
+        'type' => GuarantorType::Private,
+        'id_inacbg' => '',
+        'kode' => 'OFF',
+        'status' => 0,
+    ]);
+
+    $this->polyUmum = Polyclinic::create([
+        'kode' => 'POLI-UMUM',
+        'nama' => 'Poliklinik Umum',
+        'jenis' => PolyclinicServiceType::RawatJalan,
+        'tampil' => true,
+        'status' => ActiveFlag::Active,
+    ]);
+    $this->polyGigi = Polyclinic::create([
+        'kode' => 'POLI-GIGI',
+        'nama' => 'Poliklinik Gigi',
+        'jenis' => PolyclinicServiceType::RawatJalan,
+        'tampil' => true,
+        'status' => ActiveFlag::Active,
+    ]);
+    $this->polyEmpty = Polyclinic::create([
+        'kode' => 'POLI-KOSONG',
+        'nama' => 'Poliklinik Tanpa Dokter',
+        'jenis' => PolyclinicServiceType::RawatJalan,
+        'tampil' => true,
+        'status' => ActiveFlag::Active,
+    ]);
+
+    $spec = Specialization::create(['kode' => 'SP-UM', 'nama_spesialisasi' => 'Dokter Umum', 'title' => 'dr.', 'status' => ActiveFlag::Active]);
+
+    $docPersonA = MasterPersonIndex::create([
+        'nama' => 'dr. Ahmad Pratama',
+        'gender' => 'L',
+        'no_hp' => '081200000001',
+        'jenis_person' => 'dokter',
+        'status' => ActiveFlag::Active,
+    ]);
+    $this->doctorA = Doctor::create([
+        'id_mpi' => $docPersonA->id,
+        'id_spesialisasi' => $spec->id,
+        'no_str' => 'STR-001',
+        'sip' => 'SIP-001',
+        'kode_dpjp' => 'DPJP01',
+        'status' => ActiveFlag::Active,
+    ]);
+
+    $docPersonB = MasterPersonIndex::create([
+        'nama' => 'dr. Sinta Dewi',
+        'gender' => 'P',
+        'no_hp' => '081200000002',
+        'jenis_person' => 'dokter',
+        'status' => ActiveFlag::Active,
+    ]);
+    $this->doctorB = Doctor::create([
+        'id_mpi' => $docPersonB->id,
+        'id_spesialisasi' => $spec->id,
+        'no_str' => 'STR-002',
+        'sip' => 'SIP-002',
+        'kode_dpjp' => 'DPJP02',
+        'status' => ActiveFlag::Active,
+    ]);
+
+    // 2026-12-14 is Monday (index_hari = 1), 2026-12-15 is Tuesday (index_hari = 2)
+    DoctorSchedule::create([
+        'id_dokter' => $this->doctorA->id,
+        'id_poliklinik' => $this->polyUmum->id,
+        'hari_praktik' => 'Senin',
+        'index_hari' => 1,
+        'jam_mulai' => '08:00:00',
+        'jam_selesai' => '12:00:00',
+        'libur' => false,
+        'status' => ActiveFlag::Active,
+    ]);
+    DoctorSchedule::create([
+        'id_dokter' => $this->doctorB->id,
+        'id_poliklinik' => $this->polyGigi->id,
+        'hari_praktik' => 'Selasa',
+        'index_hari' => 2,
+        'jam_mulai' => '09:00:00',
+        'jam_selesai' => '14:00:00',
+        'libur' => false,
+        'status' => ActiveFlag::Active,
+    ]);
+
+    $this->refDs = ReferralSource::create(['kode' => 'DS', 'nama' => 'Datang Sendiri', 'status' => 1]);
+    $this->refFktp = ReferralSource::create(['kode' => 'FKTP', 'nama' => 'FKT Primer', 'status' => 1, 'is_inacbg' => 1, 'kode_inacbg' => 'gp']);
+
+    $patientPersonA = MasterPersonIndex::create([
+        'no_ktp' => '3471011205860001',
+        'nama' => 'Bambang Setyadi',
+        'tgl_lahir' => '1986-05-12',
+        'gender' => 'L',
+        'alamat' => 'Jl. Malioboro No. 12',
+        'no_hp' => '081227788991',
+        'nama_keluarga_dekat' => 'Sri Wahyuni',
+        'hubungan_keluarga_dekat' => 'Istri',
+        'nohp_keluarga_dekat' => '081227788992',
+        'alamat_keluarga_dekat' => 'Jl. Malioboro No. 12',
+        'jenis_person' => 'pasien',
+        'status' => ActiveFlag::Active,
+    ]);
+    $this->patientA = Patient::create([
+        'id_mpi' => $patientPersonA->id,
+        'no_rm' => '000001',
+        'id_jenis_asuransi' => $this->bpjs->id,
+        'no_bpjs' => '0001234567890',
+        'status' => ActiveFlag::Active,
+    ]);
+
+    $patientPersonB = MasterPersonIndex::create([
+        'no_ktp' => '3471011205860002',
+        'nama' => 'Dewi Lestari',
+        'tgl_lahir' => '1992-09-18',
+        'gender' => 'P',
+        'alamat' => 'Jl. Kaliurang Km 7',
+        'no_hp' => '081390011223',
+        'jenis_person' => 'pasien',
+        'status' => ActiveFlag::Active,
+    ]);
+    $this->patientB = Patient::create([
+        'id_mpi' => $patientPersonB->id,
+        'no_rm' => '000002',
+        'id_jenis_asuransi' => $this->umum->id,
+        'no_bpjs' => '',
+        'status' => ActiveFlag::Active,
+    ]);
+});
+
+function admissionPayload(array $overrides = []): array
+{
+    return array_replace_recursive([
+        'visit_type' => 'rawat-jalan',
+        'case_type' => 'pemeriksaan kasus baru',
+        'admission_date' => '2026-12-14',
+        'admission_time' => '08:30:00',
+        'notes' => 'Keluhan demam dan batuk',
+        'kode_booking' => 'BK20261214001',
+        'emergency_contact' => [
+            'name' => 'Sri Wahyuni',
+            'relationship' => 'Istri',
+            'phone' => '081227788992',
+            'address' => 'Jl. Malioboro No. 12',
+        ],
+    ], $overrides);
+}
+
+it('melindungi endpoint admisi dan membatasi izin lookup hanya untuk menu pemakai sah tanpa membuka CRUD master data', function () {
+    $this->getJson(route('v1.admissions.index'))->assertUnauthorized();
+    $this->postJson(route('v1.admissions.store'), [])->assertUnauthorized();
+    $this->getJson(route('v1.lookups.referral-sources'))->assertUnauthorized();
+
+    Auth::signIn($this->staff, menus: ['masterdata/poliklinik/']);
+    $this->getJson(route('v1.admissions.index'))->assertForbidden();
+    $this->getJson(route('v1.lookups.referral-sources'))->assertForbidden();
+
+    Auth::signIn($this->staff, menus: [Admission::MENU_LINK]);
+    $this->getJson(route('v1.admissions.index'))->assertOk();
+    $this->getJson(route('v1.patients.search', ['q' => 'Bambang']))->assertOk();
+    $this->getJson(route('v1.patients.show', ['patient' => $this->patientA->id]))->assertOk();
+    $this->getJson(route('v1.lookups.polyclinics'))->assertOk();
+    $this->getJson(route('v1.lookups.doctors', ['polyclinic_id' => $this->polyUmum->id, 'date' => '2026-12-14']))->assertOk();
+    $this->getJson(route('v1.lookups.guarantors'))->assertOk();
+    $this->getJson(route('v1.lookups.referral-sources'))->assertOk();
+
+    // Izin admisi/ tidak memberi hak membuat pasien maupun CRUD master data
+    $this->getJson(route('v1.patients.index'))->assertForbidden();
+    $this->postJson(route('v1.patients.store'), [])->assertForbidden();
+    $this->getJson(route('v1.master-data.polyclinics.index'))->assertForbidden();
+    $this->postJson(route('v1.master-data.doctors.store'), [])->assertForbidden();
+    $this->postJson(route('v1.master-data.guarantors.store'), [])->assertForbidden();
+});
+
+it('menyaring lookup dokter per poliklinik dan hari praktik serta membedakan kondisi A dan B', function () {
+    Auth::signIn($this->staff, menus: [Admission::MENU_LINK]);
+
+    // Kondisi A: poliklinik tanpa dokter terdaftar
+    $this->getJson(route('v1.lookups.doctors', ['polyclinic_id' => $this->polyEmpty->id, 'date' => '2026-12-14']))
+        ->assertOk()
+        ->assertJsonCount(0, 'data')
+        ->assertJsonPath('meta.has_assigned_doctors', false)
+        ->assertJsonPath('meta.total_assigned_doctors', 0);
+
+    // Kondisi B: ada dokter di poli umum (Senin), tetapi tanggal Selasa tidak ada praktik
+    $this->getJson(route('v1.lookups.doctors', ['polyclinic_id' => $this->polyUmum->id, 'date' => '2026-12-15']))
+        ->assertOk()
+        ->assertJsonCount(0, 'data')
+        ->assertJsonPath('meta.has_assigned_doctors', true)
+        ->assertJsonPath('meta.available_on_schedule', 0);
+
+    // Jadwal sesuai (Poli Umum pada Senin 2026-12-14)
+    $this->getJson(route('v1.lookups.doctors', ['polyclinic_id' => $this->polyUmum->id, 'date' => '14-12-2026']))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $this->doctorA->id)
+        ->assertJsonPath('meta.available_on_schedule', 1);
+});
+
+it('membuat trx_admisi, trx_visit, dan trx_antrian atomik, mengatur ruang lingkup nomor antrean, dan mencegah duplikasi saat retry', function () {
+    Auth::signIn($this->staff, menus: [Admission::MENU_LINK]);
+
+    $payload = admissionPayload([
+        'patient_id' => $this->patientA->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->bpjs->id,
+        'insurance_number' => '0001234567890',
+        'referral_source_id' => $this->refFktp->id,
+        'referral_name' => 'Puskesmas Jetis',
+        'idempotency_key' => 'idem-adm-001',
+    ]);
+
+    $first = $this->postJson(route('v1.admissions.store'), $payload)
+        ->assertCreated()
+        ->assertJsonPath('data.queue_number', '001')
+        ->assertJsonPath('data.patient_id', $this->patientA->id)
+        ->assertJsonPath('data.polyclinic_id', $this->polyUmum->id)
+        ->assertJsonPath('data.doctor_id', $this->doctorA->id)
+        ->assertJsonPath('data.referral_name', 'Puskesmas Jetis');
+
+    $admId = (int) $first->json('data.id');
+    $visitId = (int) $first->json('data.visit_id');
+    expect($admId)->toBeGreaterThan(0)
+        ->and($visitId)->toBeGreaterThan(0);
+
+    // Retry dengan idempotency key dan payload sama mengembalikan admisi yang sama (200) tanpa menambah visit/antrian
+    $this->postJson(route('v1.admissions.store'), $payload)
+        ->assertOk()
+        ->assertJsonPath('data.id', $admId)
+        ->assertJsonPath('data.visit_id', $visitId)
+        ->assertJsonPath('data.queue_number', '001');
+
+    // Payload berbeda memakai kunci yang sama ditolak 422
+    $this->postJson(route('v1.admissions.store'), array_replace($payload, ['notes' => 'Berbeda']))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['idempotency_key']);
+
+    // Pasien kedua di poli & tanggal yang sama mendapat antrian 002 (guarantor UMUM membersihkan no_bpjs & DS membersihkan asal_rujukan)
+    $second = $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientB->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+        'insurance_number' => '0009999999',
+        'referral_source_id' => $this->refDs->id,
+        'referral_name' => 'Seharusnya dibersihkan',
+    ]))->assertCreated()
+        ->assertJsonPath('data.queue_number', '002')
+        ->assertJsonPath('data.insurance_number', null)
+        ->assertJsonPath('data.referral_name', null);
+
+    // Cek audit id_user tercatat di ketiga tabel
+    $this->assertDatabaseHas('trx_admisi', ['id' => $admId, 'id_user' => $this->staff->id]);
+    $this->assertDatabaseHas('trx_visit', ['id' => $visitId, 'id_admisi' => $admId, 'id_user' => $this->staff->id]);
+    $this->assertDatabaseHas('trx_antrian', ['id_admisi' => $admId, 'id_visit' => $visitId, 'no_antrian' => '001', 'id_user' => $this->staff->id]);
+
+    // Rollback atomik jika penulisan antrian gagal
+    Queue::creating(static function (): void {
+        throw new RuntimeException('Simulated queue failure');
+    });
+
+    $personC = MasterPersonIndex::create([
+        'no_ktp' => '3471011205860099',
+        'nama' => 'Rollback Test',
+        'gender' => 'L',
+        'no_hp' => '081200000099',
+        'jenis_person' => 'pasien',
+        'status' => ActiveFlag::Active,
+    ]);
+    $patientC = Patient::create([
+        'id_mpi' => $personC->id,
+        'no_rm' => '000099',
+        'id_jenis_asuransi' => $this->umum->id,
+        'status' => ActiveFlag::Active,
+    ]);
+
+    try {
+        $this->withoutExceptionHandling()
+            ->postJson(route('v1.admissions.store'), admissionPayload([
+                'patient_id' => $patientC->id,
+                'polyclinic_id' => $this->polyUmum->id,
+                'doctor_id' => $this->doctorA->id,
+                'guarantor_id' => $this->umum->id,
+            ]));
+        $this->fail('Seharusnya gagal membuat antrian');
+    } catch (RuntimeException) {
+        // expected
+    } finally {
+        Queue::flushEventListeners();
+    }
+
+    expect(Admission::query()->count())->toBe(2)
+        ->and(Visit::query()->count())->toBe(2)
+        ->and(Queue::query()->count())->toBe(2);
+
+    // Endpoint preview next-queue mencerminkan nomor selanjutnya ('003')
+    $this->getJson(route('v1.admissions.next-queue', ['polyclinic_id' => $this->polyUmum->id, 'date' => '2026-12-14']))
+        ->assertOk()
+        ->assertJsonPath('data.next_queue_number', '003');
+});
+
+it('mencegah kunjungan ganda aktif, tagihan belum lunas, dokter di luar jadwal, serta mengembalikan 404 untuk ID admisi tidak valid', function () {
+    Auth::signIn($this->staff, menus: [Admission::MENU_LINK]);
+
+    // Dokter bukan jadwal pada tanggal tsb ditolak 422
+    $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientA->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorB->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-14',
+    ]))->assertUnprocessable()->assertJsonValidationErrors(['doctor_id']);
+
+    // Buat admisi pertama untuk patientA (status lunas = 'belum bayar')
+    $created = $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientA->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+    ]))->assertCreated();
+
+    // Patient detail menandai has_unpaid_bills = true
+    $this->getJson(route('v1.patients.show', ['patient' => $this->patientA->id]))
+        ->assertOk()
+        ->assertJsonPath('data.has_unpaid_bills', true);
+
+    // Kunjungan ganda pada poli & tanggal yang sama ditolak 422
+    $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientA->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+    ]))->assertUnprocessable()->assertJsonValidationErrors(['polyclinic_id']);
+
+    // Kunjungan ke poli lain saat tagihan belum lunas juga ditolak 422
+    $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientA->id,
+        'polyclinic_id' => $this->polyGigi->id,
+        'doctor_id' => $this->doctorB->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-15',
+    ]))->assertUnprocessable()->assertJsonValidationErrors(['patient_id']);
+
+    // Setelah kunjungan pertama dilunasi, pendaftaran berikutnya di hari berbeda diperbolehkan
+    DB::table('trx_visit')
+        ->where('id', (int) $created->json('data.visit_id'))
+        ->update(['cek_lunas_visit' => 'sudah bayar']);
+
+    $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientA->id,
+        'polyclinic_id' => $this->polyGigi->id,
+        'doctor_id' => $this->doctorB->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-15',
+    ]))->assertCreated();
+
+    // Detail dengan ID salah harus 404 (tidak fallback ke data lain)
+    $this->getJson(route('v1.admissions.show', ['admission' => 999999]))->assertNotFound();
+});
+
+it('memperbarui admisi dan visit yang sama tanpa membuat kunjungan baru serta menerapkan kunci pelayanan dan pembatalan', function () {
+    Auth::signIn($this->staff, menus: [Admission::MENU_LINK]);
+
+    $created = $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientA->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-14',
+    ]))->assertCreated();
+
+    $admId = (int) $created->json('data.id');
+    $visitId = (int) $created->json('data.visit_id');
+
+    // Edit ke Poli Gigi + Dokter B pada Selasa 2026-12-15 memperbarui visit yang sama dan memberi antrian baru di poli tujuan
+    $updated = $this->putJson(route('v1.admissions.update', ['admission' => $admId]), admissionPayload([
+        'visit_id' => $visitId,
+        'polyclinic_id' => $this->polyGigi->id,
+        'doctor_id' => $this->doctorB->id,
+        'guarantor_id' => $this->bpjs->id,
+        'insurance_number' => '0009998887771',
+        'referral_source_id' => $this->refFktp->id,
+        'referral_name' => 'Klinik Harapan',
+        'admission_date' => '2026-12-15',
+        'notes' => 'Diubah ke poli gigi',
+    ]))->assertOk()
+        ->assertJsonPath('data.id', $admId)
+        ->assertJsonPath('data.visit_id', $visitId)
+        ->assertJsonPath('data.polyclinic_id', $this->polyGigi->id)
+        ->assertJsonPath('data.doctor_id', $this->doctorB->id)
+        ->assertJsonPath('data.queue_number', '001');
+
+    expect(Visit::query()->where('id_admisi', $admId)->count())->toBe(1)
+        ->and($updated->json('data.visit_id'))->toBe($visitId);
+
+    // Simulasi visit sudah masuk pelayanan ('Proses') -> ganti poliklinik ditolak 422
+    DB::table('trx_visit')->where('id', $visitId)->update(['status_dilayani' => 'Proses']);
+
+    $this->putJson(route('v1.admissions.update', ['admission' => $admId]), admissionPayload([
+        'visit_id' => $visitId,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->bpjs->id,
+        'admission_date' => '2026-12-14',
+    ]))->assertUnprocessable()->assertJsonValidationErrors(['polyclinic_id']);
+
+    // Pembatalan juga ditolak saat visit sudah Proses/Ya
+    $this->postJson(route('v1.admissions.cancel', ['admission' => $admId]), ['reason' => 'Batal'])
+        ->assertUnprocessable();
+
+    // Kembalikan status ke 'Tidak' lalu batalkan admisi -> arsipkan admisi, visit, dan antrian
+    DB::table('trx_visit')->where('id', $visitId)->update(['status_dilayani' => 'Tidak']);
+    $this->deleteJson(route('v1.admissions.destroy', ['admission' => $admId]), ['reason' => 'Pasien batal datang'])
+        ->assertNoContent();
+
+    $this->getJson(route('v1.admissions.show', ['admission' => $admId]))->assertNotFound();
+    $this->assertDatabaseHas('trx_admisi', ['id' => $admId, 'status' => '0', 'alasan_aps' => 'Pasien batal datang']);
+    $this->assertDatabaseHas('trx_visit', ['id' => $visitId, 'status' => 0]);
+
+    // Setelah dibatalkan, pasien dapat didaftarkan ulang tanpa terblokir kunjungan/tagihan lama
+    $recreated = $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientA->id,
+        'polyclinic_id' => $this->polyGigi->id,
+        'doctor_id' => $this->doctorB->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-15',
+    ]))->assertCreated();
+
+    // Antrian tidak mendaur ulang nomor antrian yang pernah dibatalkan pada tanggal & poli sama ('002')
+    $recreated->assertJsonPath('data.queue_number', '002');
+});

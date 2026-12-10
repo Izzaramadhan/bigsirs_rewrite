@@ -1,0 +1,262 @@
+import { formatRupiah, formatBillingDate } from '@/utils/billingFormatters'
+import { normalizeApiError } from '@/utils/http-error'
+
+export { formatRupiah, formatBillingDate }
+
+export const BILLING_PER_PAGE_OPTIONS = [10, 25, 50, 100]
+
+export const BILLING_STATUS_OPTIONS = [
+  'Belum Bayar',
+  'Lunas',
+  'Dibayar Sebagian',
+  'Menunggu Verifikasi',
+]
+
+export const BILLING_GUARANTOR_OPTIONS = [
+  { value: 'Pasien Umum', label: 'UMUM' },
+  { value: 'BPJS Kesehatan', label: 'BPJS Kesehatan' },
+  { value: 'Mandiri Inhealth', label: 'Mandiri Inhealth' },
+  { value: 'Asuransi Lainnya', label: 'Asuransi Swasta Lainnya' },
+]
+
+export const BILLING_ORDER_TABS = [
+  { key: 'orders', label: 'Semua Order' },
+  { key: 'tindakan', label: 'Tindakan', jenisMatch: ['TDK', 'TND'] },
+  { key: 'resep', label: 'Resep', jenisMatch: ['OBT', 'RCK', 'RSP'] },
+  { key: 'laboratorium', label: 'Laboratorium', jenisMatch: ['LAB'] },
+  { key: 'radiologi', label: 'Radiologi', jenisMatch: ['RAD'] },
+  { key: 'ambulance', label: 'Ambulance', jenisMatch: ['AMB'] },
+]
+
+export const BILLING_READ_ONLY_MESSAGE =
+  'Endpoint pembayaran, penambahan/pengubahan diskon item, dan verifikasi klaim belum diaktifkan (mode baca saja).'
+
+const LONG_MONTH_NAMES = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+]
+
+export function formatDateLong(isoDate, { emptyText = '—', padDay = true } = {}) {
+  if (!isoDate) return emptyText
+  const parts = String(isoDate).slice(0, 10).split('-')
+  if (parts.length !== 3) return String(isoDate)
+  const [year, monthStr, dayStr] = parts
+  const monthIdx = Number(monthStr) - 1
+  const day = padDay ? dayStr.padStart(2, '0') : String(Number(dayStr))
+  return `${day} ${LONG_MONTH_NAMES[monthIdx] || monthStr} ${year}`
+}
+
+export function verifiedBillingPriceOrNull(val) {
+  if (val === null || val === undefined || val === '') return null
+  const num = Number(val)
+  return Number.isFinite(num) && num >= 0 ? Math.round(num) : null
+}
+
+export function formatBillingTimeWithSeconds(timeStr) {
+  if (!timeStr) return '00:00:00'
+  const clean = String(timeStr).replace(/\s*WIB/i, '').trim()
+  if (/^\d{2}:\d{2}$/.test(clean)) return `${clean}:00`
+  return clean || '00:00:00'
+}
+
+export function formatGuarantorShort(val) {
+  if (!val) return '—'
+  const lower = String(val).toLowerCase()
+  if (lower.includes('inhealth')) return 'Mandiri Inhealth'
+  if (lower.includes('umum') || lower.includes('tunai') || lower.includes('mandiri')) return 'UMUM'
+  return String(val)
+}
+
+export function getBillingBadgeClass(tone) {
+  switch (tone) {
+    case 'success':
+      return 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+    case 'warning':
+      return 'bg-amber-50 text-amber-800 border border-amber-200'
+    case 'danger':
+      return 'bg-rose-50 text-rose-700 border border-rose-200'
+    case 'primary':
+      return 'bg-primary-subtle text-primary-strong border border-primary/20'
+    default:
+      return 'bg-canvas text-fg-muted border border-line'
+  }
+}
+
+export function getBillingPaymentTone(status) {
+  if (status === 'Lunas') return 'success'
+  if (status === 'Dibayar Sebagian') return 'warning'
+  if (status === 'Menunggu Verifikasi') return 'warning'
+  if (status === 'Dibatalkan') return 'neutral'
+  return 'danger'
+}
+
+export function getBillingExamTone(status) {
+  if (status === 'Sudah Dilayani' || status === 'Selesai Dilayani') return 'success'
+  if (status === 'Sedang Diperiksa' || status === 'Sedang Dilayani') return 'primary'
+  return 'danger'
+}
+
+export function getBillingPharmacyTone(status) {
+  if (status === 'Sudah Diterima' || status === 'Resep Selesai') return 'success'
+  if (status === 'Menunggu Obat') return 'warning'
+  return 'danger'
+}
+
+export function isOrderItemUnpriced(item) {
+  return (
+    item?.pricing_status === 'unpriced' ||
+    item?.is_verified_price === false ||
+    verifiedBillingPriceOrNull(item?.price) === null
+  )
+}
+
+export function computeOrderLineTotal(item) {
+  if (isOrderItemUnpriced(item)) return null
+  const qty = Math.max(1, Number(item.qty) || 1)
+  const price = verifiedBillingPriceOrNull(item.price)
+  if (price === null) return null
+  if (item.subtotal !== null && item.subtotal !== undefined && item.pricing_status === 'verified') {
+    const serverSub = verifiedBillingPriceOrNull(item.subtotal)
+    if (serverSub !== null) return serverSub
+  }
+  const discPct = Math.min(100, Math.max(0, Number(item.discount_percent) || 0))
+  const flatDisc = Math.max(0, Number(item.discount) || 0)
+  return Math.max(0, Math.round(qty * price * (1 - discPct / 100)) - flatDisc)
+}
+
+export function summarizeBillingItems(items = []) {
+  const list = Array.isArray(items) ? items : []
+  let verifiedSubtotal = 0
+  let unpricedCount = 0
+  let verifiedCount = 0
+
+  for (const item of list) {
+    const lineTotal = computeOrderLineTotal(item)
+    if (lineTotal === null) {
+      unpricedCount += 1
+    } else {
+      verifiedCount += 1
+      verifiedSubtotal += lineTotal
+    }
+  }
+
+  return {
+    verifiedSubtotal,
+    unpricedCount,
+    verifiedCount,
+    totalItems: list.length,
+  }
+}
+
+export function buildBillingListParams({
+  page = 1,
+  perPage = 10,
+  search = '',
+  sortKey = '',
+  sortDirection = 'asc',
+  filters = {},
+} = {}) {
+  const params = {
+    page,
+    per_page: perPage,
+  }
+
+  const cleanSearch = String(search || '').trim().replace(/\s+/g, ' ')
+  if (cleanSearch) params.q = cleanSearch
+
+  if (filters.customStartDate) params.date_from = filters.customStartDate
+  if (filters.customEndDate) params.date_to = filters.customEndDate
+
+  if (filters.polyclinic && filters.polyclinic !== 'Semua Poliklinik' && filters.polyclinic !== 'all') {
+    params.polyclinic = filters.polyclinic
+  }
+  if (filters.guarantor && filters.guarantor !== 'Semua Jenis Penjamin' && filters.guarantor !== 'all') {
+    params.guarantor = filters.guarantor
+  }
+  if (filters.status && filters.status !== 'Semua' && filters.status !== 'all') {
+    params.status = filters.status
+  }
+
+  if (sortKey) {
+    params.sort = sortKey
+    params.direction = sortDirection === 'desc' ? 'desc' : 'asc'
+  }
+
+  return params
+}
+
+export function normalizeBillingRecord(raw = {}) {
+  const verifiedSubtotal = verifiedBillingPriceOrNull(raw.verified_subtotal ?? raw.total_amount) ?? 0
+  const recordedDiscount = verifiedBillingPriceOrNull(raw.recorded_discount ?? raw.discount) ?? 0
+  const paidAmount = verifiedBillingPriceOrNull(raw.paid_amount) ?? 0
+  const serverRemaining = verifiedBillingPriceOrNull(raw.remaining_balance)
+  const paymentEnabled = Boolean(raw.payment_enabled === true && raw.read_only_mode === false)
+  const items = Array.isArray(raw.items) ? raw.items.map((item) => ({ ...item })) : undefined
+
+  return {
+    ...raw,
+    id: raw.id ?? raw.visit_id,
+    visit_id: raw.visit_id ?? raw.id,
+    queue_number: raw.queue_number || raw.visit_number || '—',
+    patient_name: raw.patient_name || '—',
+    medical_record_number: raw.medical_record_number || '—',
+    polyclinic: raw.polyclinic || '—',
+    doctor: raw.doctor || '—',
+    guarantor_type: raw.guarantor_type || 'UMUM',
+    guarantor_detail: raw.guarantor_detail || raw.guarantor_type || 'UMUM',
+    status: raw.status || 'Belum Bayar',
+    verified_subtotal: verifiedSubtotal,
+    total_amount: verifiedSubtotal,
+    recorded_discount: recordedDiscount,
+    paid_amount: paidAmount,
+    remaining_balance:
+      serverRemaining ?? Math.max(0, verifiedSubtotal - recordedDiscount - paidAmount),
+    unpriced_item_count: Math.max(0, Number(raw.unpriced_item_count) || 0),
+    read_only_mode: !paymentEnabled,
+    payment_enabled: paymentEnabled,
+    ...(items ? { items } : {}),
+  }
+}
+
+export function extractValidBillingDetail(
+  response,
+  fallbackMessage = 'Data tagihan kunjungan tidak ditemukan di database.',
+) {
+  const payload =
+    response?.data && typeof response.data === 'object' && !Array.isArray(response.data)
+      ? response.data
+      : response
+
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) || (!payload.visit_id && !payload.id)) {
+    throw new Error(fallbackMessage)
+  }
+
+  return normalizeBillingRecord(payload)
+}
+
+export function normalizePolyclinicLookup(res) {
+  const list = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : []
+  return Array.from(
+    new Set(
+      list
+        .map((p) => (typeof p === 'string' ? p : p?.name || p?.nama || p?.nama_poliklinik))
+        .filter(Boolean),
+    ),
+  )
+}
+
+export function classifyBillingApiError(err, fallback = 'Gagal memuat data billing dari server.') {
+  const status = err?.response?.status
+  if (!err?.response) {
+    if (err?.message && err.message.includes('kunjungan')) return err.message
+    return 'Gagal terhubung ke server backend saat memuat data billing.'
+  }
+  if (status === 401 || status === 403) {
+    return err.response?.data?.message || 'Sesi tidak sah atau akses data billing ditolak.'
+  }
+  if (status === 404) {
+    return err.response?.data?.message || 'Data tagihan kunjungan tidak ditemukan di database.'
+  }
+  const normalized = normalizeApiError(err, fallback)
+  return normalized.message || err.message || fallback
+}

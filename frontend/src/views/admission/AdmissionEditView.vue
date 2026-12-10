@@ -1,290 +1,349 @@
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
-import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
-import AppToast from '@/components/common/AppToast.vue';
-import { useAdmissions } from '@/composables/useAdmissions';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue'
+import AppToast from '@/components/common/AppToast.vue'
+import {
+  ADMISSION_CASE_TYPE_OPTIONS,
+  ADMISSION_VISIT_TYPE_OPTIONS,
+  classifyAdmissionApiError,
+  filterRawatJalanPolyclinics,
+  formatApiDateTimeToDisplay,
+  interpretDoctorLookupResult,
+  isBpjsGuarantor,
+  isDatangSendiriReferral,
+  isSelfPayGuarantor,
+  splitAdmissionDateTimeToApi,
+} from '@/composables/admission/admission.helpers'
+import { useAdmissions } from '@/composables/useAdmissions'
+import lookupService from '@/services/lookup.service'
+import { formatDateIndo } from '@/utils/patientFormatters'
 
-const route = useRoute();
-const router = useRouter();
+const route = useRoute()
+const router = useRouter()
 
 const {
-  admissionsList,
-  mockPolyclinics,
-  mockDoctors,
-  getAdmissionById,
-  saveSessionAdmissionEdit
-} = useAdmissions();
+  saving: isSubmitting,
+  guarantors,
+  fetchGuarantors,
+  fetchAdmissionDetail,
+  updateAdmissionRecord,
+} = useAdmissions()
 
-const longMonthNames = [
-  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
-];
+const isLoading = ref(true)
+const loadError = ref('')
+const submitError = ref('')
+const canChangeClinic = ref(true)
+const isServiceLocked = ref(false)
+const cannotChangeReason = ref('')
 
-const formatDateLong = (isoDate) => {
-  if (!isoDate) return '—';
-  const parts = String(isoDate).split('-');
-  if (parts.length !== 3) return isoDate;
-  const year = parts[0];
-  const monthIdx = Number(parts[1]) - 1;
-  const day = Number(parts[2]);
-  return `${day} ${longMonthNames[monthIdx] || parts[1]} ${year}`;
-};
+const polyclinics = ref([])
+const referralSources = ref([])
+const doctors = ref([])
+const doctorState = ref('idle')
+const doctorPlaceholder = ref('Pilih Dokter')
 
-const formatDateDMY = (isoDate) => {
-  if (!isoDate) return '';
-  const parts = String(isoDate).split('-');
-  if (parts.length !== 3) return isoDate;
-  return `${parts[2]}-${parts[1]}-${parts[0]}`;
-};
+let doctorSeq = 0
+let redirectTimer = null
 
-const formatTimeHMS = (timeStr) => {
-  if (!timeStr) return '08:00:00';
-  const clean = String(timeStr).replace(/\s*WIB/i, '').trim();
-  if (/^\d{2}:\d{2}$/.test(clean)) return `${clean}:00`;
-  return clean;
-};
-
-const normalizeGuarantor = (val) => {
-  if (!val) return 'UMUM';
-  const lower = String(val).toLowerCase();
-  if (lower.includes('umum') || lower.includes('mandiri') || lower.includes('tunai')) {
-    return 'UMUM';
-  }
-  return val;
-};
-
-const polyclinicOptions = computed(() => {
-  const base = new Set([
-    ...mockPolyclinics,
-    'Poliklinik Obstetri dan Ginekologi'
-  ]);
-  if (form.value.polyclinic) base.add(form.value.polyclinic);
-  return Array.from(base);
-});
-
-const doctorOptions = computed(() => {
-  const base = new Set(mockDoctors);
-  if (form.value.doctor) base.add(form.value.doctor);
-  return Array.from(base);
-});
+onBeforeUnmount(() => {
+  clearTimeout(redirectTimer)
+})
 
 const patientSummary = ref({
   id: null,
-  queue_number: '-',
-  medical_record_number: '-',
-  patient_name: '-',
-  gender: 'L',
-  birth_place: 'Yogyakarta',
+  visit_id: null,
+  queue_number: '—',
+  medical_record_number: '—',
+  patient_name: '—',
+  gender: '—',
   birth_date: '',
-  address: '-'
-});
+  address: '—',
+})
 
 const form = ref({
+  visit_id: null,
   admission_datetime: '',
-  guarantor_type: 'UMUM',
+  guarantor_id: '',
   insurance_number: '',
-  nik: '',
-  referral_source: 'FKT Primer',
+  referral_source_id: '',
   referral_name: '',
-
-  visit_type: 'Rawat Jalan',
-  polyclinic: '',
-  case_type: 'Pemeriksaan Kasus Baru',
-  doctor: '',
-
+  visit_type: 'rawat-jalan',
+  polyclinic_id: '',
+  case_type: ADMISSION_CASE_TYPE_OPTIONS[0].value,
+  doctor_id: '',
+  notes: '',
+  kode_booking: '',
   family_name: '',
   family_relationship: '',
   family_phone: '',
-  family_address: ''
-});
+  family_address: '',
+})
 
-const errors = ref({});
-const isSubmitting = ref(false);
+const errors = ref({})
 
 const toast = ref({
   show: false,
   type: 'success',
   title: '',
-  message: ''
-});
+  message: '',
+})
 
 const showToast = ({ type = 'success', title, message }) => {
-  toast.value = { show: true, type, title, message };
-};
+  toast.value = { show: true, type, title, message }
+}
 
 const closeToast = () => {
-  toast.value.show = false;
-};
+  toast.value.show = false
+}
 
-const loadRecord = () => {
-  const targetId = route.params.id;
-  const record = getAdmissionById(targetId) || admissionsList.value[0];
-  if (!record) return;
+const selectedGuarantorObj = computed(
+  () => guarantors.value.find((g) => String(g.id) === String(form.value.guarantor_id)) || null,
+)
 
-  patientSummary.value = {
-    id: record.id,
-    queue_number: record.queue_number || '-',
-    medical_record_number: record.medical_record_number || '-',
-    patient_name: record.patient_name || '-',
-    gender: record.gender || 'L',
-    birth_place: record.birth_place || 'Yogyakarta',
-    birth_date: record.birth_date || '',
-    address: record.address || '-'
-  };
+const isSelfPay = computed(() => {
+  if (!form.value.guarantor_id) return true
+  if (!selectedGuarantorObj.value) return false
+  return isSelfPayGuarantor(selectedGuarantorObj.value)
+})
 
-  const datePart = formatDateDMY(record.admission_date);
-  const timePart = formatTimeHMS(record.admission_time);
-  const normalizedGuarantor = normalizeGuarantor(record.guarantor_type);
+const isBpjs = computed(() => isBpjsGuarantor(selectedGuarantorObj.value))
 
-  form.value = {
-    admission_datetime: datePart ? `${datePart} ${timePart}` : timePart,
-    guarantor_type: normalizedGuarantor,
-    insurance_number: normalizedGuarantor === 'UMUM' ? '' : (record.insurance_number || record.guarantor_detail || ''),
-    nik: record.nik || '',
-    referral_source: record.referral_source || 'FKT Primer',
-    referral_name: record.referral_name || '',
+const selectedReferralObj = computed(
+  () => referralSources.value.find((r) => String(r.id) === String(form.value.referral_source_id)) || null,
+)
 
-    visit_type: record.visit_type || 'Rawat Jalan',
-    polyclinic: record.polyclinic || '',
-    case_type: record.case_type || 'Pemeriksaan Kasus Baru',
-    doctor: record.doctor || '',
+const isReferralNameDisabled = computed(() => {
+  if (!form.value.referral_source_id) return true
+  return isDatangSendiriReferral(selectedReferralObj.value)
+})
 
-    family_name: record.emergency_contact?.name || '',
-    family_relationship: record.emergency_contact?.relationship || 'Saudara',
-    family_phone: record.emergency_contact?.phone || '',
-    family_address: record.emergency_contact?.address || ''
-  };
-};
-
-watch(
-  () => form.value.guarantor_type,
-  (val) => {
-    if (val === 'UMUM') {
-      form.value.insurance_number = '';
-    }
+async function loadDoctorsForClinic(polyclinicId, datetimeValue) {
+  const seq = ++doctorSeq
+  if (!polyclinicId) {
+    doctors.value = []
+    doctorState.value = 'idle'
+    doctorPlaceholder.value = 'Pilih Poliklinik terlebih dahulu'
+    return
   }
-);
 
-watch(() => route.params.id, loadRecord);
+  const { admission_date } = splitAdmissionDateTimeToApi(datetimeValue)
+  doctorState.value = 'loading'
+  doctorPlaceholder.value = 'Memuat daftar dokter...'
+  try {
+    const collection = await lookupService.getDoctorsByPolyclinic(Number(polyclinicId), {
+      date: admission_date,
+    })
+    if (seq !== doctorSeq) return
+    const interpreted = interpretDoctorLookupResult(collection)
+    doctors.value = interpreted.doctors
+    doctorState.value = interpreted.state
+    doctorPlaceholder.value = interpreted.placeholder
+  } catch {
+    if (seq !== doctorSeq) return
+    doctors.value = []
+    doctorState.value = 'error'
+    doctorPlaceholder.value = 'Gagal Memuat Dokter'
+  }
+}
+
+function handleClinicChange() {
+  if (!canChangeClinic.value) return
+  form.value.doctor_id = ''
+  errors.value = { ...errors.value, polyclinic_id: '', doctor_id: '' }
+  loadDoctorsForClinic(form.value.polyclinic_id, form.value.admission_datetime)
+}
+
+function handleDateTimeChange() {
+  if (form.value.polyclinic_id) {
+    loadDoctorsForClinic(form.value.polyclinic_id, form.value.admission_datetime)
+  }
+}
+
+function handleGuarantorChange() {
+  errors.value = { ...errors.value, guarantor_id: '', insurance_number: '' }
+}
+
+function handleReferralChange() {
+  errors.value = { ...errors.value, referral_source_id: '', referral_name: '' }
+  if (isReferralNameDisabled.value) {
+    form.value.referral_name = ''
+  }
+}
+
+async function loadRecord() {
+  isLoading.value = true
+  loadError.value = ''
+  submitError.value = ''
+  errors.value = {}
+
+  const targetId = route.params.id
+  try {
+    const [record, polyList, refList] = await Promise.all([
+      fetchAdmissionDetail(targetId),
+      lookupService.getPolyclinics({ is_active: true, per_page: 100 }),
+      lookupService.getReferralSources({ is_active: true }),
+      guarantors.value.length === 0 ? fetchGuarantors() : Promise.resolve(),
+    ])
+
+    polyclinics.value = filterRawatJalanPolyclinics(polyList)
+    if (record.polyclinic?.id && !polyclinics.value.some((p) => Number(p.id) === Number(record.polyclinic.id))) {
+      polyclinics.value = [record.polyclinic, ...polyclinics.value]
+    }
+    referralSources.value = Array.isArray(refList) ? refList : []
+
+    patientSummary.value = {
+      id: record.id,
+      visit_id: record.visit_id || null,
+      queue_number: record.queue_number || '—',
+      medical_record_number: record.medical_record_number || '—',
+      patient_name: record.patient_name || '—',
+      gender: record.gender || '—',
+      birth_date: record.birth_date || '',
+      address: record.address || '—',
+    }
+
+    canChangeClinic.value = record.can_change_clinic !== false && !record.is_service_locked
+    isServiceLocked.value = Boolean(record.is_service_locked)
+    cannotChangeReason.value = record.cannot_change_reason || ''
+
+    const combinedDt =
+      record.admission_date && record.admission_date !== '—'
+        ? `${record.admission_date} ${record.admission_time && record.admission_time !== '—' ? record.admission_time : '00:00:00'}`
+        : ''
+
+    form.value = {
+      visit_id: record.visit_id || null,
+      admission_datetime: formatApiDateTimeToDisplay(combinedDt),
+      guarantor_id: record.guarantor_id ? String(record.guarantor_id) : '',
+      insurance_number: record.insurance_number || '',
+      referral_source_id: record.referral_source_id ? String(record.referral_source_id) : '',
+      referral_name: record.referral_name || '',
+      visit_type: record.visit_type || 'rawat-jalan',
+      polyclinic_id: record.polyclinic_id ? String(record.polyclinic_id) : '',
+      case_type: record.case_type || ADMISSION_CASE_TYPE_OPTIONS[0].value,
+      doctor_id: record.doctor_id ? String(record.doctor_id) : '',
+      notes: record.notes || '',
+      kode_booking: record.kode_booking || '',
+      family_name: record.emergency_contact?.name || '',
+      family_relationship: record.emergency_contact?.relationship || '',
+      family_phone: record.emergency_contact?.phone || '',
+      family_address: record.emergency_contact?.address || '',
+    }
+
+    if (form.value.polyclinic_id) {
+      await loadDoctorsForClinic(form.value.polyclinic_id, form.value.admission_datetime)
+    }
+  } catch (err) {
+    loadError.value = classifyAdmissionApiError(err, 'Data admisi tidak ditemukan di server.')
+    showToast({
+      type: 'error',
+      title: 'Gagal Memuat Admisi',
+      message: loadError.value,
+    })
+  } finally {
+    isLoading.value = false
+  }
+}
+
+watch(() => route.params.id, loadRecord)
 
 onMounted(() => {
-  loadRecord();
-});
+  loadRecord()
+})
 
 const validateForm = () => {
-  const newErrors = {};
+  const newErrors = {}
 
-  if (!form.value.admission_datetime.trim()) {
-    newErrors.admission_datetime = 'Waktu Admisi wajib diisi.';
+  if (!String(form.value.admission_datetime || '').trim()) {
+    newErrors.admission_datetime = 'Waktu Admisi wajib diisi.'
   }
-  if (!form.value.guarantor_type) {
-    newErrors.guarantor_type = 'Jenis Asuransi wajib dipilih.';
+  if (!form.value.guarantor_id) {
+    newErrors.guarantor_id = 'Jenis Asuransi wajib dipilih.'
   }
-  if (!form.value.referral_source) {
-    newErrors.referral_source = 'Asal Rujukan wajib dipilih.';
+  if (isBpjs.value && !String(form.value.insurance_number || '').trim()) {
+    newErrors.insurance_number = 'Nomor kartu BPJS wajib diisi.'
   }
-  if (form.value.referral_source && form.value.referral_source !== 'Datang Sendiri' && !form.value.referral_name.trim()) {
-    newErrors.referral_name = 'Nama Asal Rujukan wajib diisi.';
+  if (!isReferralNameDisabled.value && !String(form.value.referral_name || '').trim()) {
+    newErrors.referral_name = 'Nama Asal Rujukan wajib diisi.'
   }
-  if (form.value.nik && !/^\d{16}$/.test(form.value.nik.trim())) {
-    newErrors.nik = 'NIK / No. KIA harus 16 digit angka.';
+  if (!form.value.polyclinic_id) {
+    newErrors.polyclinic_id = 'Klinik wajib dipilih.'
   }
-  if (!form.value.visit_type) {
-    newErrors.visit_type = 'Jenis Visit wajib dipilih.';
-  }
-  if (!form.value.polyclinic) {
-    newErrors.polyclinic = 'Klinik wajib dipilih.';
-  }
-  if (!form.value.case_type) {
-    newErrors.case_type = 'Kasus wajib dipilih.';
-  }
-  if (!form.value.doctor) {
-    newErrors.doctor = 'Dokter Klinik wajib dipilih.';
+  if (!form.value.doctor_id) {
+    newErrors.doctor_id = 'Dokter Klinik wajib dipilih.'
   }
 
-  errors.value = newErrors;
-  return Object.keys(newErrors).length === 0;
-};
+  errors.value = newErrors
+  return Object.keys(newErrors).length === 0
+}
 
-const parseAdmissionDateTime = (str, fallbackDate, fallbackTime) => {
-  const clean = String(str || '').trim();
-  const match = clean.match(/^(\d{2})-(\d{2})-(\d{4})\s+(\d{2}:\d{2})(?::\d{2})?$/);
-  if (match) {
-    return {
-      admission_date: `${match[3]}-${match[2]}-${match[1]}`,
-      admission_time: `${match[4]} WIB`
-    };
-  }
-  return {
-    admission_date: fallbackDate,
-    admission_time: fallbackTime
-  };
-};
+const handleUpdate = async () => {
+  if (isSubmitting.value) return
+  submitError.value = ''
 
-const handleUpdate = () => {
   if (!validateForm()) {
     showToast({
       type: 'warning',
       title: 'Validasi Form',
-      message: 'Mohon lengkapi kolom wajib yang ditandai bintang (*).'
-    });
-    return;
+      message: 'Mohon lengkapi kolom wajib yang ditandai bintang (*).',
+    })
+    return
   }
 
-  isSubmitting.value = true;
-  const currentRecord = getAdmissionById(patientSummary.value.id) || admissionsList.value[0];
-  const parsedTime = parseAdmissionDateTime(
-    form.value.admission_datetime,
-    currentRecord?.admission_date,
-    currentRecord?.admission_time
-  );
-
+  const { admission_date, admission_time } = splitAdmissionDateTimeToApi(form.value.admission_datetime)
   const payload = {
-    admission_date: parsedTime.admission_date,
-    admission_time: parsedTime.admission_time,
-    guarantor_type: form.value.guarantor_type,
-    guarantor_detail: form.value.guarantor_type === 'UMUM'
-      ? 'Mandiri / Pribadi'
-      : (form.value.insurance_number || form.value.guarantor_type),
-    insurance_number: form.value.insurance_number,
-    nik: form.value.nik.trim(),
-    referral_source: form.value.referral_source,
-    referral_name: form.value.referral_name.trim(),
+    visit_id: form.value.visit_id || undefined,
+    guarantor_id: Number(form.value.guarantor_id),
+    insurance_number: isSelfPay.value ? null : (String(form.value.insurance_number || '').trim() || null),
+    referral_source_id: form.value.referral_source_id ? Number(form.value.referral_source_id) : null,
+    referral_name: isReferralNameDisabled.value ? null : (String(form.value.referral_name || '').trim() || null),
     visit_type: form.value.visit_type,
-    polyclinic: form.value.polyclinic,
+    polyclinic_id: Number(form.value.polyclinic_id),
     case_type: form.value.case_type,
-    doctor: form.value.doctor,
+    doctor_id: Number(form.value.doctor_id),
+    admission_date,
+    admission_time,
+    notes: String(form.value.notes || '').trim() || null,
+    kode_booking: String(form.value.kode_booking || '').trim() || null,
     emergency_contact: {
-      name: form.value.family_name.trim(),
-      relationship: form.value.family_relationship.trim(),
-      phone: form.value.family_phone.trim(),
-      address: form.value.family_address.trim()
-    }
-  };
+      name: String(form.value.family_name || '').trim(),
+      relationship: String(form.value.family_relationship || '').trim(),
+      phone: String(form.value.family_phone || '').trim(),
+      address: String(form.value.family_address || '').trim(),
+    },
+  }
 
-  saveSessionAdmissionEdit(patientSummary.value.id, payload);
-  isSubmitting.value = false;
+  const res = await updateAdmissionRecord(route.params.id, payload, { refresh: false })
+  if (!res.ok) {
+    errors.value = res.error?.fieldErrors || {}
+    submitError.value = res.error?.message || 'Gagal memperbarui data admisi.'
+    showToast({
+      type: 'error',
+      title: res.error?.isValidation ? 'Validasi Gagal' : 'Gagal Memperbarui Admisi',
+      message: submitError.value,
+    })
+    return
+  }
 
   showToast({
     type: 'success',
     title: 'Data Admisi Diperbarui',
-    message: `Data admisi ${patientSummary.value.patient_name} berhasil diperbarui.`
-  });
+    message: `Data admisi ${patientSummary.value.patient_name} berhasil diperbarui.`,
+  })
 
-  setTimeout(() => {
-    router.push('/admisi');
-  }, 550);
-};
+  redirectTimer = setTimeout(() => {
+    router.push('/admisi')
+  }, 550)
+}
 
 const handleCancel = () => {
-  router.push('/admisi');
-};
+  router.push('/admisi')
+}
 </script>
 
 <template>
   <div class="page-container admission-edit-page">
-    <!-- Toast Notification -->
     <AppToast
       :show="toast.show"
       :type="toast.type"
@@ -293,7 +352,6 @@ const handleCancel = () => {
       @close="closeToast"
     />
 
-    <!-- Page Header -->
     <MasterDataPageHeader
       title="Edit Data Admisi"
       subtitle="Perbarui rincian data admisi pasien, kunjungan poliklinik, asal rujukan, dan data keluarga terdekat."
@@ -318,9 +376,20 @@ const handleCancel = () => {
       </template>
     </MasterDataPageHeader>
 
-    <!-- Main Page Content -->
-    <div class="page-content">
-      <!-- Card 1: DATA PASIEN -->
+    <div v-if="isLoading" class="card" style="padding: 2.5rem; text-align: center;">
+      Memuat data detail admisi...
+    </div>
+
+    <div v-else-if="loadError" class="card" style="padding: 2rem; text-align: center;">
+      <h2 class="card-title" style="margin-bottom: 0.5rem;">Gagal memuat data admisi.</h2>
+      <p style="color: #dc2626; margin-bottom: 1.25rem;">{{ loadError }}</p>
+      <div style="display: flex; justify-content: center; gap: 0.75rem;">
+        <button type="button" class="btn-primary" @click="loadRecord">Coba Lagi</button>
+        <button type="button" class="btn-secondary btn-header-back" @click="handleCancel">Kembali</button>
+      </div>
+    </div>
+
+    <div v-else class="page-content">
       <div class="card patient-info-card">
         <div class="card-header-bar">
           <div class="header-left">
@@ -356,9 +425,9 @@ const handleCancel = () => {
               <span class="kv-value font-bold">{{ patientSummary.patient_name }} ({{ patientSummary.gender }})</span>
             </div>
             <div class="kv-row">
-              <span class="kv-label">TTL</span>
+              <span class="kv-label">Tanggal Lahir</span>
               <span class="kv-colon">:</span>
-              <span class="kv-value">{{ patientSummary.birth_place }}, {{ formatDateLong(patientSummary.birth_date) }}</span>
+              <span class="kv-value">{{ formatDateIndo(patientSummary.birth_date) }}</span>
             </div>
             <div class="kv-row">
               <span class="kv-label">Alamat</span>
@@ -369,7 +438,6 @@ const handleCancel = () => {
         </div>
       </div>
 
-      <!-- Card 2: FORM EDIT -->
       <div class="card form-edit-card">
         <div class="card-header-bar">
           <div class="header-left">
@@ -391,8 +459,23 @@ const handleCancel = () => {
         </div>
 
         <form autocomplete="off" class="edit-admission-form" @submit.prevent="handleUpdate">
+          <div
+            v-if="!canChangeClinic || isServiceLocked"
+            style="margin: 1rem 1.5rem 0; padding: 0.75rem 1rem; border-radius: 8px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: 0.84rem;"
+          >
+            <strong>Pembatasan Perubahan Pelayanan:</strong>
+            {{ cannotChangeReason || 'Pelayanan pasien sudah berjalan/selesai.' }}
+          </div>
+
+          <div
+            v-if="submitError"
+            role="alert"
+            style="margin: 1rem 1.5rem 0; padding: 0.75rem 1rem; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 0.84rem;"
+          >
+            {{ submitError }}
+          </div>
+
           <div class="edit-form-grid">
-            <!-- Left Column: Data Admisi Pasien -->
             <div class="sub-panel">
               <div class="section-title-bar">
                 <span class="section-badge">1</span>
@@ -400,7 +483,6 @@ const handleCancel = () => {
               </div>
 
               <div class="panel-fields">
-                <!-- Waktu Admisi -->
                 <div class="h-form-row" :class="{ 'has-error': errors.admission_datetime }">
                   <label class="h-label" for="edit-admission-datetime">
                     Waktu Admisi <span class="required-mark">*</span>
@@ -412,113 +494,120 @@ const handleCancel = () => {
                       type="text"
                       class="form-input font-mono"
                       placeholder="DD-MM-YYYY HH:mm:ss"
+                      :disabled="isSubmitting"
                       autocomplete="off"
+                      @change="handleDateTimeChange"
                     />
                     <span v-if="errors.admission_datetime" class="error-message">{{ errors.admission_datetime }}</span>
                   </div>
                 </div>
 
-                <!-- Jenis Asuransi -->
-                <div class="h-form-row" :class="{ 'has-error': errors.guarantor_type }">
+                <div class="h-form-row" :class="{ 'has-error': errors.guarantor_id }">
                   <label class="h-label" for="edit-guarantor">
                     Jenis Asuransi <span class="required-mark">*</span>
                   </label>
                   <div class="h-control">
                     <div class="select-wrap">
-                      <select id="edit-guarantor" v-model="form.guarantor_type" class="form-select custom-select">
-                        <option value="UMUM">UMUM</option>
-                        <option value="BPJS Kesehatan">BPJS Kesehatan</option>
-                        <option value="BPJS Ketenagakerjaan">BPJS Ketenagakerjaan</option>
-                        <option value="Asuransi Swasta">Asuransi Swasta</option>
+                      <select
+                        id="edit-guarantor"
+                        v-model="form.guarantor_id"
+                        class="form-select custom-select"
+                        :disabled="isSubmitting"
+                        @change="handleGuarantorChange"
+                      >
+                        <option value="">-- Pilih Jenis Asuransi --</option>
+                        <option v-for="g in guarantors" :key="g.id" :value="String(g.id)">
+                          {{ g.name }}
+                        </option>
                       </select>
                       <svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <polyline points="6 9 12 15 18 9"></polyline>
                       </svg>
                     </div>
-                    <span v-if="errors.guarantor_type" class="error-message">{{ errors.guarantor_type }}</span>
+                    <span v-if="errors.guarantor_id || errors.guarantor" class="error-message">{{ errors.guarantor_id || errors.guarantor }}</span>
                   </div>
                 </div>
 
-                <!-- No. Asuransi -->
-                <div class="h-form-row">
-                  <label class="h-label" for="edit-insurance-number">No. Asuransi</label>
+                <div class="h-form-row" :class="{ 'has-error': errors.insurance_number }">
+                  <label class="h-label" for="edit-insurance-number">
+                    No. Asuransi <span v-if="isBpjs" class="required-mark">*</span>
+                  </label>
                   <div class="h-control">
                     <input
                       id="edit-insurance-number"
                       v-model="form.insurance_number"
                       type="text"
-                      class="form-input"
-                      :disabled="form.guarantor_type === 'UMUM'"
-                      :placeholder="form.guarantor_type === 'UMUM' ? 'No Asuransi' : 'Masukkan Nomor Kartu Asuransi / BPJS'"
-                      autocomplete="off"
-                    />
-                  </div>
-                </div>
-
-                <!-- NIK / No. KIA -->
-                <div class="h-form-row" :class="{ 'has-error': errors.nik }">
-                  <label class="h-label" for="edit-nik">NIK / No. KIA</label>
-                  <div class="h-control">
-                    <input
-                      id="edit-nik"
-                      v-model="form.nik"
-                      type="text"
-                      maxlength="16"
+                      maxlength="30"
                       class="form-input font-mono"
-                      placeholder="NIK / No. KIA (16 Digit)"
+                      :disabled="isSubmitting || isSelfPay"
+                      :placeholder="isSelfPay ? 'Tidak diperlukan untuk UMUM' : 'Masukkan Nomor Kartu Asuransi / BPJS'"
                       autocomplete="off"
                     />
-                    <span v-if="errors.nik" class="error-message">{{ errors.nik }}</span>
+                    <span v-if="errors.insurance_number" class="error-message">{{ errors.insurance_number }}</span>
                   </div>
                 </div>
 
-                <!-- Asal Rujukan -->
-                <div class="h-form-row" :class="{ 'has-error': errors.referral_source }">
-                  <label class="h-label" for="edit-referral-source">
-                    Asal Rujukan <span class="required-mark">*</span>
-                  </label>
+                <div class="h-form-row" :class="{ 'has-error': errors.referral_source_id }">
+                  <label class="h-label" for="edit-referral-source">Asal Rujukan</label>
                   <div class="h-control">
                     <div class="select-wrap">
-                      <select id="edit-referral-source" v-model="form.referral_source" class="form-select custom-select">
-                        <option value="FKT Primer">FKT Primer</option>
-                        <option value="Datang Sendiri">Datang Sendiri</option>
-                        <option value="Puskesmas">Puskesmas</option>
-                        <option value="Klinik Pratama">Klinik Pratama</option>
-                        <option value="Dokter Praktek Mandiri">Dokter Praktek Mandiri</option>
-                        <option value="RS Lain / Rujukan Lanjutan">RS Lain / Rujukan Lanjutan</option>
-                        <option value="IGD">IGD</option>
+                      <select
+                        id="edit-referral-source"
+                        v-model="form.referral_source_id"
+                        class="form-select custom-select"
+                        :disabled="isSubmitting"
+                        @change="handleReferralChange"
+                      >
+                        <option value="">-- Pilih Asal Rujukan --</option>
+                        <option v-for="r in referralSources" :key="r.id" :value="String(r.id)">
+                          {{ r.name }}
+                        </option>
                       </select>
                       <svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <polyline points="6 9 12 15 18 9"></polyline>
                       </svg>
                     </div>
-                    <span v-if="errors.referral_source" class="error-message">{{ errors.referral_source }}</span>
                   </div>
                 </div>
 
-                <!-- Nama Asal Rujukan -->
                 <div class="h-form-row" :class="{ 'has-error': errors.referral_name }">
                   <label class="h-label" for="edit-referral-name">
-                    Nama Asal Rujukan <span v-if="form.referral_source !== 'Datang Sendiri'" class="required-mark">*</span>
+                    Nama Asal Rujukan <span v-if="!isReferralNameDisabled" class="required-mark">*</span>
                   </label>
                   <div class="h-control">
                     <input
                       id="edit-referral-name"
                       v-model="form.referral_name"
                       type="text"
+                      maxlength="255"
                       class="form-input"
-                      placeholder="Nama Asal Rujukan"
+                      :disabled="isSubmitting || isReferralNameDisabled"
+                      :placeholder="isReferralNameDisabled ? 'Datang Sendiri' : 'Nama Asal Rujukan'"
                       autocomplete="off"
                     />
                     <span v-if="errors.referral_name" class="error-message">{{ errors.referral_name }}</span>
                   </div>
                 </div>
+
+                <div class="h-form-row">
+                  <label class="h-label" for="edit-notes">Catatan</label>
+                  <div class="h-control">
+                    <input
+                      id="edit-notes"
+                      v-model="form.notes"
+                      type="text"
+                      maxlength="2000"
+                      class="form-input"
+                      :disabled="isSubmitting"
+                      placeholder="Catatan admisi"
+                      autocomplete="off"
+                    />
+                  </div>
+                </div>
               </div>
             </div>
 
-            <!-- Right Column: Data Visit Pasien + Data Keluarga Terdekat Pasien -->
             <div class="right-panels-stack">
-              <!-- Sub-Panel 2: Data Visit Pasien -->
               <div class="sub-panel">
                 <div class="section-title-bar">
                   <span class="section-badge">2</span>
@@ -526,89 +615,91 @@ const handleCancel = () => {
                 </div>
 
                 <div class="panel-fields">
-                  <!-- Jenis Visit -->
-                  <div class="h-form-row" :class="{ 'has-error': errors.visit_type }">
-                    <label class="h-label" for="edit-visit-type">
-                      Jenis Visit <span class="required-mark">*</span>
-                    </label>
+                  <div class="h-form-row">
+                    <label class="h-label" for="edit-visit-type">Jenis Visit</label>
                     <div class="h-control">
                       <div class="select-wrap">
-                        <select id="edit-visit-type" v-model="form.visit_type" class="form-select custom-select">
-                          <option value="Rawat Jalan">Rawat Jalan</option>
-                          <option value="Rawat Inap">Rawat Inap</option>
-                          <option value="IGD">IGD</option>
-                          <option value="Penunjang Medis">Penunjang Medis</option>
+                        <select id="edit-visit-type" v-model="form.visit_type" class="form-select custom-select" :disabled="isSubmitting">
+                          <option v-for="v in ADMISSION_VISIT_TYPE_OPTIONS" :key="v.value" :value="v.value">
+                            {{ v.label }}
+                          </option>
                         </select>
                         <svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                           <polyline points="6 9 12 15 18 9"></polyline>
                         </svg>
                       </div>
-                      <span v-if="errors.visit_type" class="error-message">{{ errors.visit_type }}</span>
                     </div>
                   </div>
 
-                  <!-- Klinik -->
-                  <div class="h-form-row" :class="{ 'has-error': errors.polyclinic }">
+                  <div class="h-form-row" :class="{ 'has-error': errors.polyclinic_id || errors.polyclinic }">
                     <label class="h-label" for="edit-clinic">
                       Klinik <span class="required-mark">*</span>
                     </label>
                     <div class="h-control">
                       <div class="select-wrap">
-                        <select id="edit-clinic" v-model="form.polyclinic" class="form-select custom-select">
+                        <select
+                          id="edit-clinic"
+                          v-model="form.polyclinic_id"
+                          class="form-select custom-select"
+                          :disabled="isSubmitting || !canChangeClinic"
+                          @change="handleClinicChange"
+                        >
                           <option value="">-- silahkan pilih --</option>
-                          <option v-for="poly in polyclinicOptions" :key="poly" :value="poly">{{ poly }}</option>
+                          <option v-for="poly in polyclinics" :key="poly.id" :value="String(poly.id)">
+                            {{ poly.name }}
+                          </option>
                         </select>
                         <svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                           <polyline points="6 9 12 15 18 9"></polyline>
                         </svg>
                       </div>
-                      <span v-if="errors.polyclinic" class="error-message">{{ errors.polyclinic }}</span>
+                      <span v-if="errors.polyclinic_id || errors.polyclinic" class="error-message">{{ errors.polyclinic_id || errors.polyclinic }}</span>
                     </div>
                   </div>
 
-                  <!-- Kasus -->
                   <div class="h-form-row" :class="{ 'has-error': errors.case_type }">
-                    <label class="h-label" for="edit-case-type">
-                      Kasus <span class="required-mark">*</span>
-                    </label>
+                    <label class="h-label" for="edit-case-type">Kasus</label>
                     <div class="h-control">
                       <div class="select-wrap">
-                        <select id="edit-case-type" v-model="form.case_type" class="form-select custom-select">
-                          <option value="Pemeriksaan Kasus Baru">Pemeriksaan Kasus Baru</option>
-                          <option value="Pemeriksaan Kasus Lama">Pemeriksaan Kasus Lama</option>
-                          <option value="Kontrol Ulang">Kontrol Ulang</option>
-                          <option value="Konsultasi">Konsultasi</option>
+                        <select id="edit-case-type" v-model="form.case_type" class="form-select custom-select" :disabled="isSubmitting">
+                          <option v-for="c in ADMISSION_CASE_TYPE_OPTIONS" :key="c.value" :value="c.value">
+                            {{ c.label }}
+                          </option>
                         </select>
                         <svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                           <polyline points="6 9 12 15 18 9"></polyline>
                         </svg>
                       </div>
-                      <span v-if="errors.case_type" class="error-message">{{ errors.case_type }}</span>
                     </div>
                   </div>
 
-                  <!-- Dokter Klinik -->
-                  <div class="h-form-row" :class="{ 'has-error': errors.doctor }">
+                  <div class="h-form-row" :class="{ 'has-error': errors.doctor_id || errors.doctor }">
                     <label class="h-label" for="edit-doctor">
                       Dokter Klinik <span class="required-mark">*</span>
                     </label>
                     <div class="h-control">
                       <div class="select-wrap">
-                        <select id="edit-doctor" v-model="form.doctor" class="form-select custom-select">
-                          <option value="">-- silahkan pilih --</option>
-                          <option v-for="doc in doctorOptions" :key="doc" :value="doc">{{ doc }}</option>
+                        <select
+                          id="edit-doctor"
+                          v-model="form.doctor_id"
+                          class="form-select custom-select"
+                          :disabled="isSubmitting || isServiceLocked || !form.polyclinic_id || doctorState === 'loading' || doctors.length === 0"
+                        >
+                          <option value="">{{ doctorPlaceholder }}</option>
+                          <option v-for="doc in doctors" :key="doc.id" :value="String(doc.id)">
+                            {{ doc.label || doc.name }}
+                          </option>
                         </select>
                         <svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                           <polyline points="6 9 12 15 18 9"></polyline>
                         </svg>
                       </div>
-                      <span v-if="errors.doctor" class="error-message">{{ errors.doctor }}</span>
+                      <span v-if="errors.doctor_id || errors.doctor" class="error-message">{{ errors.doctor_id || errors.doctor }}</span>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <!-- Sub-Panel 3: Data Keluarga Terdekat Pasien -->
               <div class="sub-panel">
                 <div class="section-title-bar">
                   <span class="section-badge">3</span>
@@ -616,7 +707,6 @@ const handleCancel = () => {
                 </div>
 
                 <div class="panel-fields">
-                  <!-- Nama -->
                   <div class="h-form-row">
                     <label class="h-label" for="edit-family-name">Nama</label>
                     <div class="h-control">
@@ -624,14 +714,15 @@ const handleCancel = () => {
                         id="edit-family-name"
                         v-model="form.family_name"
                         type="text"
+                        maxlength="255"
                         class="form-input"
+                        :disabled="isSubmitting"
                         placeholder="Nama keluarga terdekat"
                         autocomplete="off"
                       />
                     </div>
                   </div>
 
-                  <!-- Hubungan -->
                   <div class="h-form-row">
                     <label class="h-label" for="edit-family-relationship">Hubungan</label>
                     <div class="h-control">
@@ -639,14 +730,15 @@ const handleCancel = () => {
                         id="edit-family-relationship"
                         v-model="form.family_relationship"
                         type="text"
+                        maxlength="255"
                         class="form-input"
+                        :disabled="isSubmitting"
                         placeholder="Contoh: Saudara, Suami, Istri, Orang Tua"
                         autocomplete="off"
                       />
                     </div>
                   </div>
 
-                  <!-- No. HP -->
                   <div class="h-form-row">
                     <label class="h-label" for="edit-family-phone">No. HP</label>
                     <div class="h-control">
@@ -654,14 +746,15 @@ const handleCancel = () => {
                         id="edit-family-phone"
                         v-model="form.family_phone"
                         type="tel"
+                        maxlength="255"
                         class="form-input"
+                        :disabled="isSubmitting"
                         placeholder="No. HP keluarga terdekat"
                         autocomplete="off"
                       />
                     </div>
                   </div>
 
-                  <!-- Alamat -->
                   <div class="h-form-row">
                     <label class="h-label" for="edit-family-address">Alamat</label>
                     <div class="h-control">
@@ -669,7 +762,9 @@ const handleCancel = () => {
                         id="edit-family-address"
                         v-model="form.family_address"
                         type="text"
+                        maxlength="255"
                         class="form-input"
+                        :disabled="isSubmitting"
                         placeholder="Alamat keluarga terdekat"
                         autocomplete="off"
                       />
@@ -680,11 +775,11 @@ const handleCancel = () => {
             </div>
           </div>
 
-          <!-- Footer Action Bar -->
           <div class="form-footer-bar">
             <button
               type="button"
               class="btn-cancel btn-batal"
+              :disabled="isSubmitting"
               @click="handleCancel"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

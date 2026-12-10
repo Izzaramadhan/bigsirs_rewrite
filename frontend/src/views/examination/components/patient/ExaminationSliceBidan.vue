@@ -13,6 +13,14 @@ const props = defineProps({
   physicalHistory: {
     type: Array,
     default: () => []
+  },
+  canSave: {
+    type: Boolean,
+    default: false
+  },
+  unavailableReason: {
+    type: String,
+    default: 'Asesmen Awal Bidan belum aktif pada Tahap 1: tabel trx_pemeriksaan_obsteri_bidan belum memetakan kolom kebidanan dan pegawai Bidan belum tersedia di master pegawai.'
   }
 });
 
@@ -112,6 +120,10 @@ const syncPregnancyDatesFromHpht = () => {
 
 <template>
   <div class="bidan-assessment-wrap">
+    <div v-if="!canSave" class="bidan-unavailable-banner" role="status">
+      {{ unavailableReason }}
+    </div>
+
     <!-- Top Section: ASESMEN AWAL PASIEN RAWAT JALAN OLEH BIDAN -->
     <div class="bidan-panel">
       <div class="bidan-panel-header">
@@ -735,13 +747,13 @@ const syncPregnancyDatesFromHpht = () => {
 
     <!-- Centered Save Footer -->
     <div class="bidan-submit-footer">
-      <button type="button" class="cw-btn-primary btn-save-clinical btn-save-bidan" @click="emit('save')">
+      <button type="button" class="cw-btn-primary btn-save-clinical btn-save-bidan" :disabled="!canSave" @click="canSave && emit('save')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
           <polyline points="17 21 17 13 7 13 7 21"></polyline>
           <polyline points="7 3 7 8 15 8"></polyline>
         </svg>
-        <span>Simpan</span>
+        <span>Belum Tersedia (Tahap 1)</span>
       </button>
     </div>
   </div>
@@ -752,6 +764,16 @@ const syncPregnancyDatesFromHpht = () => {
   display: flex;
   flex-direction: column;
   gap: 1.15rem;
+}
+
+.bidan-unavailable-banner {
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  border: 1px solid #fde68a;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 0.82rem;
+  font-weight: 500;
 }
 
 .bidan-panel {

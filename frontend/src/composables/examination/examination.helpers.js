@@ -1,0 +1,387 @@
+import { normalizeApiError } from '@/utils/http-error'
+import { formatGender } from '@/utils/patientFormatters'
+
+export const EXAMINATION_PER_PAGE_OPTIONS = [10, 25, 50, 100]
+
+export function todayIsoDate() {
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+export function extractCollectionArray(payload) {
+  if (Array.isArray(payload)) return payload
+  if (Array.isArray(payload?.data)) return payload.data
+  if (Array.isArray(payload?.data?.data)) return payload.data.data
+  return []
+}
+
+export function extractNamedLookupOptions(res, fallback = []) {
+  const names = extractCollectionArray(res)
+    .map((item) => (typeof item === 'string' ? item : item?.name || item?.nama || ''))
+    .filter(Boolean)
+  const unique = Array.from(new Set(names))
+  return unique.length > 0 ? unique : [...fallback]
+}
+
+export function normalizeDoctorsCatalog(res) {
+  const rows = extractCollectionArray(res)
+  const seen = new Set()
+  const list = []
+
+  rows.forEach((doc) => {
+    const id = Number(doc?.id || 0)
+    const name = String(doc?.name || doc?.nama || doc?.person?.nama || '').trim()
+    if (!name) return
+    const key = id > 0 ? `id:${id}` : `name:${name.toLowerCase()}`
+    if (seen.has(key)) return
+    seen.add(key)
+    list.push({ id: id > 0 ? id : null, name })
+  })
+
+  return list
+}
+
+export function normalizeEmployeesByRole(res) {
+  const rows = extractCollectionArray(res)
+  const normalized = rows
+    .map((emp) => {
+      const id = Number(emp?.id || 0)
+      const name = String(emp?.person?.nama || emp?.name || emp?.nama || '').trim()
+      const positionName = String(
+        emp?.position?.name || emp?.position?.nama || emp?.position?.jabatan || emp?.jabatan || '',
+      ).trim()
+      return {
+        id: id > 0 ? id : null,
+        name,
+        positionName,
+      }
+    })
+    .filter((item) => item.id !== null && item.name !== '')
+
+  const filterStrictByPosition = (pattern) => {
+    const seen = new Set()
+    return normalized.filter((item) => {
+      if (!pattern.test(item.positionName.toLowerCase())) return false
+      if (seen.has(item.id)) return false
+      seen.add(item.id)
+      return true
+    })
+  }
+
+  return {
+    nurses: filterStrictByPosition(/perawat|ners|keperawatan/),
+    midwives: filterStrictByPosition(/bidan|kebidanan/),
+  }
+}
+
+export function classifyExaminationApiError(error, fallbackMessage = 'Terjadi kesalahan saat memanggil server.') {
+  const status = error?.response?.status
+  if (!error?.response) {
+    if (error?.message && error.message.includes('kunjungan')) return error.message
+    return 'Koneksi ke server backend gagal. Periksa jaringan lalu coba lagi.'
+  }
+  if (status === 401 || status === 403) {
+    return error.response?.data?.message || 'Sesi tidak sah atau Anda tidak memiliki akses untuk modul pemeriksaan.'
+  }
+  if (status === 404) {
+    return error.response?.data?.message || 'Data kunjungan pasien tidak ditemukan di server.'
+  }
+
+  const normalized = normalizeApiError(error, fallbackMessage)
+  if (normalized.isValidation) {
+    const firstErr = Object.values(normalized.fieldErrors)[0]
+    return firstErr || normalized.message || 'Data yang dikirim tidak valid.'
+  }
+  return normalized.message || error?.message || fallbackMessage
+}
+
+export function buildExaminationListParams({
+  page = 1,
+  perPage = 10,
+  search = '',
+  sortColumn = '',
+  sortDirection = 'asc',
+  filters = {},
+} = {}) {
+  const params = {
+    page,
+    per_page: perPage,
+  }
+
+  const cleanSearch = String(search || '').trim().replace(/\s+/g, ' ')
+  if (cleanSearch) params.search = cleanSearch
+
+  if (filters.customStartDate) params.date_from = filters.customStartDate
+  if (filters.customEndDate) params.date_to = filters.customEndDate
+  if (filters.polyclinic && filters.polyclinic !== 'Semua Poliklinik' && filters.polyclinic !== 'all') {
+    params.polyclinic = filters.polyclinic
+  }
+  if (filters.status && filters.status !== 'Semua Status' && filters.status !== 'all') {
+    params.status = filters.status
+  }
+
+  if (sortColumn) {
+    params.direction = sortDirection === 'desc' ? 'desc' : 'asc'
+    params.sort = sortColumn
+  }
+
+  return params
+}
+
+export function normalizeExaminationListItem(item = {}) {
+  return {
+    ...item,
+    id: item.id,
+    visit_id: item.visit_id || item.id,
+    admission_id: item.admission_id || null,
+    patient_id: item.patient_id || item.patient?.id || null,
+    queue_number: item.queue_number || '—',
+    admission_date: item.admission_date || item.visit_date || '',
+    admission_time: item.admission_time || item.visit_time || '',
+    patient_name: item.patient_name || item.patient?.name || '—',
+    medical_record_number: item.medical_record_number || item.patient?.medical_record_number || '—',
+    gender: item.gender || item.patient?.gender || '',
+    gender_label: formatGender(item.gender || item.patient?.gender || ''),
+    birth_date: item.birth_date || item.patient?.birth_date || '',
+    polyclinic: item.polyclinic || item.polyclinic_info?.name || '—',
+    doctor: item.doctor || item.doctor_info?.name || '—',
+    guarantor_type: item.guarantor_type || item.guarantor || 'UMUM',
+    status: item.status || 'Menunggu',
+    service_status: item.service_status || 'Tidak',
+    service_locked: Boolean(item.service_locked),
+  }
+}
+
+export function extractValidExaminationRecord(response, fallbackMessage = 'Data kunjungan pemeriksaan tidak ditemukan di server.') {
+  const item =
+    response?.data && typeof response.data === 'object' && !Array.isArray(response.data)
+      ? response.data
+      : response
+
+  if (!item || typeof item !== 'object' || Array.isArray(item) || !item.id) {
+    throw new Error(fallbackMessage)
+  }
+
+  return item
+}
+
+export function createEmptyClinicalForm() {
+  const today = todayIsoDate()
+  const now = new Date()
+  const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+
+  return {
+    vitals: {
+      systole: '',
+      diastole: '',
+      blood_pressure: '',
+      heart_rate: '',
+      temperature: '',
+      respiratory_rate: '',
+      spo2: '',
+      weight: '',
+      height: '',
+      waist_circumference: '',
+      gcs: 'E4V5M6 (Compos Mentis)',
+    },
+    dokter: {
+      date: today,
+      time,
+      chief_complaint: '',
+      ppa_instruction: '',
+      dpjp_id: null,
+      dpjp: '',
+    },
+    soap: {
+      subjective: '',
+      objective: '',
+      assessment: '',
+      plan: '',
+    },
+    physical: {
+      general: 'Baik',
+      consciousness: 'Compos mentis',
+      head_neck: '',
+      thorax: '',
+      abdomen: '',
+      extremities: '',
+      localis: '',
+    },
+    nursing: {
+      nurse_id: null,
+      nurse_name: '',
+      chief_complaint: '',
+      smoking: 'Tidak',
+      general_condition: 'Compos mentis',
+      physical_exam_note: '',
+      advice: '',
+      external_file_name: '',
+    },
+    bidan: {
+      date: today,
+      time,
+      chief_complaint: '',
+      midwife: '',
+    },
+    hais: {
+      logs: [],
+      modules: {},
+    },
+    resume: {
+      blood_type: '-',
+      disposition: '',
+      doctor: '',
+      paramedic: '',
+      next_control_date: '',
+      discharge_advice: '',
+    },
+  }
+}
+
+export function createEmptyPatientWorkspaceState() {
+  return {
+    summary: {
+      id: '',
+      visit_id: '',
+      admission_id: '',
+      patient_id: '',
+      queue_number: '—',
+      medical_record_number: '—',
+      patient_name: '—',
+      gender: '',
+      birth_place: '',
+      birth_date: '',
+      address: '—',
+      guarantor: '—',
+      guarantor_type: '—',
+      polyclinic: '—',
+      doctor_id: null,
+      doctor: '—',
+      nurse_id: null,
+      nurse_name: '',
+      status: 'Menunggu',
+      service_status: 'Tidak',
+      service_locked: false,
+      admission_date: '',
+      started_at: '',
+      completed_at: '',
+      blood_type: '-',
+      initial_diagnosis: '—',
+      billing_status: 'belum bayar',
+      visit_history: [],
+    },
+    staffAvailability: {
+      dokter: true,
+      perawat: false,
+      bidan: false,
+      bidan_schema_mapped: false,
+    },
+    allergyNote: '',
+    clinicalForm: createEmptyClinicalForm(),
+  }
+}
+
+export function normalizePatientWorkspaceRecord(record = {}) {
+  const empty = createEmptyPatientWorkspaceState()
+  const clinical = empty.clinicalForm
+  const docName = record.doctor || record.doctor_info?.name || '—'
+  const docId = record.doctor_id ?? record.doctor_info?.id ?? null
+  const complaintFromRecord = record.clinical_examination?.anamnesa || record.clinical_note || record.complaint || ''
+
+  const bloodType = record.vitals?.blood_type || record.blood_type || record.patient?.blood_type || '-'
+
+  const summary = {
+    ...empty.summary,
+    id: record.id,
+    visit_id: record.visit_id || record.id,
+    admission_id: record.admission_id || null,
+    patient_id: record.patient_id || record.patient?.id || null,
+    queue_number: record.queue_number || '—',
+    medical_record_number: record.medical_record_number || record.patient?.medical_record_number || '—',
+    patient_name: record.patient_name || record.patient?.name || '—',
+    gender: record.gender || record.patient?.gender || '',
+    birth_place: record.birth_place || record.patient?.birth_place || '',
+    birth_date: record.birth_date || record.patient?.birth_date || '',
+    address: record.address || record.patient?.address || '—',
+    guarantor: record.guarantor || record.guarantor_info?.name || 'UMUM',
+    guarantor_type: record.guarantor_type || record.guarantor_info?.type || 'UMUM',
+    polyclinic: record.polyclinic || record.polyclinic_info?.name || '—',
+    doctor_id: docId,
+    doctor: docName,
+    nurse_id: record.nurse_id ?? record.nursing?.nurse_id ?? null,
+    nurse_name: record.nurse_name || record.nursing?.nurse_name || '',
+    status: record.status || 'Menunggu',
+    service_status: record.service_status || 'Tidak',
+    service_locked: Boolean(record.service_locked),
+    admission_date: record.visit_date || record.admission_date || '',
+    started_at: record.started_at || '',
+    completed_at: record.completed_at || '',
+    blood_type: bloodType === '-' ? '- (Belum Tahu)' : bloodType,
+    initial_diagnosis: record.complaint || '—',
+    billing_status: record.billing_status || 'belum bayar',
+    visit_history: Array.isArray(record.visit_history) ? record.visit_history : [],
+  }
+
+  if (record.vitals) {
+    clinical.vitals = {
+      ...clinical.vitals,
+      ...record.vitals,
+    }
+  }
+
+  if (record.soap) {
+    clinical.soap = {
+      ...clinical.soap,
+      ...record.soap,
+    }
+  }
+
+  if (record.physical) {
+    clinical.physical = {
+      ...clinical.physical,
+      ...record.physical,
+      head_neck: record.physical.head_neck ?? record.physical.head ?? '',
+      thorax: record.physical.thorax ?? record.physical.chest ?? '',
+      localis: record.physical.localis ?? record.physical.other ?? '',
+    }
+  }
+
+  clinical.dokter = {
+    ...clinical.dokter,
+    chief_complaint: record.dokter?.chief_complaint ?? complaintFromRecord,
+    ppa_instruction: record.dokter?.ppa_instruction ?? record.nursing?.advice ?? '',
+    dpjp_id: record.dokter?.dpjp_id ?? docId,
+    dpjp: record.dokter?.dpjp || (docName !== '—' ? docName : ''),
+  }
+
+  clinical.nursing = {
+    ...clinical.nursing,
+    nurse_id: record.nursing?.nurse_id ?? record.nurse_id ?? null,
+    nurse_name: record.nursing?.nurse_name ?? record.nurse_name ?? '',
+    chief_complaint: record.nursing?.chief_complaint ?? complaintFromRecord,
+    smoking: record.nursing?.smoking || 'Tidak',
+    general_condition: record.nursing?.general_condition || record.physical?.consciousness || 'Compos mentis',
+    physical_exam_note:
+      record.nursing?.physical_exam_note ||
+      record.clinical_examination?.pemeriksaan_fisik ||
+      record.soap?.objective ||
+      '',
+    advice: record.nursing?.advice ?? record.dokter?.ppa_instruction ?? '',
+    external_file_name: '',
+  }
+
+  return {
+    summary,
+    staffAvailability: {
+      dokter: Boolean(record.staff_availability?.dokter ?? true),
+      perawat: Boolean(record.staff_availability?.perawat ?? false),
+      bidan: Boolean(record.staff_availability?.bidan ?? false),
+      bidan_schema_mapped: Boolean(record.staff_availability?.bidan_schema_mapped ?? false),
+    },
+    allergyNote: typeof record.allergy_note === 'string' ? record.allergy_note : '',
+    clinicalForm: clinical,
+  }
+}

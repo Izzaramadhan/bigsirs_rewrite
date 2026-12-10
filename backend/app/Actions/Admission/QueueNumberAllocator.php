@@ -1,0 +1,148 @@
+<?php
+
+namespace App\Actions\Admission;
+
+use App\Enums\ActiveFlag;
+use App\Enums\DeletedMarker;
+use App\Models\Admission\Admission;
+use App\Models\Admission\Queue;
+use App\Models\MasterData\DoctorSchedule;
+use App\Models\Scopes\NotDeletedScope;
+use DateTimeImmutable;
+use DateTimeZone;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
+
+final class QueueNumberAllocator
+{
+    public const string ADMISSION_LOCK_NAME = 'simrs_admission_write';
+
+    public function nextNumber(int $polyclinicId, string $dateYmd, bool $lock = false): string
+    {
+        $query = Queue::query()
+            ->withDeleted()
+            ->where('id_poliklinik', $polyclinicId)
+            ->whereDate('tanggal', $dateYmd);
+
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        $maxSequence = 0;
+        foreach ($query->pluck('no_antrian') as $rawNumber) {
+            $digits = preg_replace('/\D+/', '', (string) $rawNumber);
+            if ($digits !== null && $digits !== '') {
+                $maxSequence = max($maxSequence, (int) $digits);
+            }
+        }
+
+        return str_pad((string) ($maxSequence + 1), 3, '0', STR_PAD_LEFT);
+    }
+
+    public function ensureScheduledDoctor(int $polyclinicId, int $doctorId, string $dateYmd): bool
+    {
+        $dt = DateTimeImmutable::createFromFormat('Y-m-d', $dateYmd, new DateTimeZone('Asia/Jakarta'));
+        $dayIndex = $dt instanceof DateTimeImmutable ? (int) $dt->format('N') : (int) now('Asia/Jakarta')->format('N');
+        $dayName = DoctorSchedule::DAY_NAMES[$dayIndex];
+
+        return DoctorSchedule::query()
+            ->where('id_poliklinik', $polyclinicId)
+            ->where('id_dokter', $doctorId)
+            ->where('libur', false)
+            ->where(function ($query) use ($dayIndex, $dayName): void {
+                $query->where('index_hari', $dayIndex)
+                    ->orWhereRaw('LOWER(hari_praktik) = ?', [strtolower($dayName)]);
+            })
+            ->exists();
+    }
+
+    public function hasActiveDuplicateVisit(int $patientId, int $polyclinicId, string $dateYmd, ?int $ignoreAdmissionId = null): bool
+    {
+        $query = DB::table('trx_visit')
+            ->join('trx_admisi', 'trx_admisi.id', '=', 'trx_visit.id_admisi')
+            ->where('trx_admisi.id_pasien', $patientId)
+            ->where('trx_admisi.status', ActiveFlag::Active->value)
+            ->whereNull('trx_admisi.deleted_at')
+            ->where('trx_visit.status', 1)
+            ->where('trx_visit.id_poliklinik', $polyclinicId)
+            ->whereDate('trx_admisi.waktu_admisi', $dateYmd)
+            ->where(function (Builder $sub): void {
+                NotDeletedScope::constrain($sub, 'trx_visit.deleted_at', DeletedMarker::ZeroDate);
+            });
+
+        if ($ignoreAdmissionId !== null) {
+            $query->where('trx_admisi.id', '!=', $ignoreAdmissionId);
+        }
+
+        return $query->lockForUpdate()->exists();
+    }
+
+    public function hasUnpaidBilling(int $patientId, ?int $ignoreAdmissionId = null, bool $lock = true): bool
+    {
+        $query = DB::table('trx_visit')
+            ->join('trx_admisi', 'trx_admisi.id', '=', 'trx_visit.id_admisi')
+            ->where('trx_admisi.id_pasien', $patientId)
+            ->where('trx_admisi.status', ActiveFlag::Active->value)
+            ->whereNull('trx_admisi.deleted_at')
+            ->where('trx_visit.status', 1)
+            ->where(function (Builder $sub): void {
+                NotDeletedScope::constrain($sub, 'trx_visit.deleted_at', DeletedMarker::ZeroDate);
+            })
+            ->whereIn('trx_visit.cek_lunas_visit', ['belum bayar', 'belum_lunas', 'kurang bayar']);
+
+        if ($ignoreAdmissionId !== null) {
+            $query->where('trx_admisi.id', '!=', $ignoreAdmissionId);
+        }
+
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return $query->exists();
+    }
+
+    /** @return array<int, string> */
+    public static function detailRelations(): array
+    {
+        return [
+            'patient:id,id_mpi,id_jenis_asuransi,no_bpjs,no_rm,alergi,ket_alergi,fast_track,type,status,deleted_at',
+            'patient.person:id,no_ktp,nama,tempat_lahir,tgl_lahir,gender,no_hp,alamat,ihs_id,hak_kelas,nama_keluarga_dekat,hubungan_keluarga_dekat,nohp_keluarga_dekat,alamat_keluarga_dekat,deleted_at',
+            'patient.guarantor:id,jenis_asuransi,type,kode',
+            'guarantor:id,jenis_asuransi,type,kode',
+            'referralSource:id,kode,nama,is_inacbg',
+            'latestVisit:id,id_admisi,id_poliklinik,id_dokter,status_dilayani,cek_farmasi,cek_billing,cek_lunas_visit,kasus,status,deleted_at,kode_booking',
+            'latestVisit.polyclinic:id,kode,nama,jenis,status',
+            'latestVisit.doctor:id,id_mpi,id_spesialisasi,status',
+            'latestVisit.doctor.person:id,nama',
+            'latestVisit.doctor.specialization:id,kode,nama_spesialisasi,title',
+            'latestVisit.queue:id,id_admisi,id_visit,id_poliklinik,id_dokter,no_antrian,tanggal,dilayani,status_panggil,status,deleted_at',
+            'queue:id,id_admisi,id_visit,id_poliklinik,id_dokter,no_antrian,tanggal,dilayani,status_panggil,status,deleted_at',
+        ];
+    }
+
+    /**
+     * @template TReturn
+     *
+     * @param  callable(): TReturn  $callback
+     * @return TReturn
+     */
+    public function withLock(callable $callback): mixed
+    {
+        if (DB::connection()->getDriverName() !== 'mysql') {
+            return $callback();
+        }
+
+        DB::select('SELECT GET_LOCK(?, 10)', [self::ADMISSION_LOCK_NAME]);
+
+        try {
+            return $callback();
+        } finally {
+            DB::select('SELECT RELEASE_LOCK(?)', [self::ADMISSION_LOCK_NAME]);
+        }
+    }
+
+    public function refreshAdmission(Admission $admission): Admission
+    {
+        return $admission->load(self::detailRelations());
+    }
+}

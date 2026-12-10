@@ -28,6 +28,10 @@ final class DevelopmentSeeder extends Seeder
         LogisticsDevelopmentSeeder::class,
         BedsDevelopmentSeeder::class,
         DiagnosesDevelopmentSeeder::class,
+        RegistrationDevelopmentSeeder::class,
+        AdmissionDevelopmentSeeder::class,
+        ExaminationDevelopmentSeeder::class,
+        BillingDevelopmentSeeder::class,
     ];
 
     public function run(): void

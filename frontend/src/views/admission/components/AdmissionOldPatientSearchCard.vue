@@ -26,6 +26,14 @@ const props = defineProps({
   validationError: {
     type: String,
     default: ''
+  },
+  error: {
+    type: String,
+    default: ''
+  },
+  totalCount: {
+    type: Number,
+    default: 0
   }
 });
 
@@ -33,6 +41,7 @@ const emit = defineEmits([
   'update:keyword',
   'update:birthDate',
   'search',
+  'retry',
   'reset',
   'select-patient',
   'register-new'
@@ -211,7 +220,7 @@ const handleReset = () => {
         <div class="results-header-bar">
           <div class="results-title-group">
             <span class="results-heading">Hasil Pencarian Pasien Lama</span>
-            <span class="results-count-pill">Ditemukan {{ results.length }} pasien</span>
+            <span class="results-count-pill">Ditemukan {{ totalCount || results.length }} pasien</span>
           </div>
           <button type="button" class="btn-close-results" @click="handleReset">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -222,7 +231,17 @@ const handleReset = () => {
           </button>
         </div>
 
-        <div v-if="results.length > 0" class="results-table-wrap">
+        <div v-if="error" class="results-empty-state">
+          <div class="empty-info">
+            <strong>Gagal memuat hasil pencarian pasien.</strong>
+            <span>{{ error }}</span>
+          </div>
+          <button type="button" class="btn-primary btn-register-fallback" @click="emit('retry')">
+            <span>Coba Lagi</span>
+          </button>
+        </div>
+
+        <div v-else-if="results.length > 0" class="results-table-wrap">
           <table class="results-table" aria-label="Hasil Pencarian Pasien Lama">
             <thead>
               <tr>
@@ -251,7 +270,7 @@ const handleReset = () => {
                 </td>
                 <td>{{ patient.phone || '—' }}</td>
                 <td>
-                  <span class="guarantor-chip">{{ patient.guarantor || 'UMUM' }}</span>
+                  <span class="guarantor-chip">{{ typeof patient.guarantor === 'object' ? (patient.guarantor?.name || 'UMUM') : (patient.guarantor || 'UMUM') }}</span>
                 </td>
                 <td class="text-center">
                   <button

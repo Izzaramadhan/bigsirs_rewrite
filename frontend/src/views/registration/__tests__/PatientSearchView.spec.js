@@ -1,333 +1,139 @@
-import { describe, it, expect, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
-import PatientSearchView from '../PatientSearchView.vue';
-import RegistrationPatientSearchCard from '../components/RegistrationPatientSearchCard.vue';
-import RegistrationQueueCard from '../components/RegistrationQueueCard.vue';
-import RegistrationPatientListCard from '../components/RegistrationPatientListCard.vue';
-import PatientSearchTable from '../components/PatientSearchTable.vue';
-import PatientSearchFilters from '../components/PatientSearchFilters.vue';
-import { mockPatients } from '@/mocks/patients';
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import PatientSearchView from '../PatientSearchView.vue'
+import patientService from '@/services/registration/patient.service'
+import lookupService from '@/services/lookup.service'
 
-const mockPush = vi.fn();
+const mockPush = vi.fn()
 vi.mock('vue-router', () => ({
-  useRouter: () => ({
-    push: mockPush
+  useRouter: () => ({ push: mockPush }),
+}))
+
+vi.mock('@/services/registration/patient.service', () => ({
+  default: {
+    list: vi.fn(),
+    search: vi.fn(),
+    show: vi.fn(),
+    create: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/lookup.service', () => ({
+  default: {
+    getGuarantors: vi.fn(),
+  },
+}))
+
+const sampleRow = {
+  id: 11,
+  medical_record_number: '000011',
+  nik: '3471011205860001',
+  name: 'Bambang Setyadi',
+  birth_date: '1986-05-12',
+  gender: 'L',
+  phone: '081227788991',
+  address: 'Jl. Malioboro No. 12',
+  guarantor: { id: 1, name: 'UMUM', type: 'UMUM' },
+  registered_at: '2026-12-10',
+  is_active: true,
+}
+
+describe('PatientSearchView', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    lookupService.getGuarantors.mockResolvedValue([
+      { id: 1, name: 'UMUM', type: 'UMUM' },
+      { id: 2, name: 'BPJS KESEHATAN', type: 'BPJS' },
+    ])
+    patientService.list.mockResolvedValue({
+      data: [sampleRow],
+      meta: { current_page: 1, per_page: 10, last_page: 1, total: 1, from: 1, to: 1 },
+    })
   })
-}));
 
-describe('PatientSearchView (Halaman Awal Pendaftaran Terbaru)', () => {
-  it('renders FORM PENCARIAN PASIEN, NO. ANTRIAN, and DAFTAR PASIEN with 10 columns', () => {
+  it('loads patient directory and guarantor lookup from backend without mock admission state', async () => {
     const wrapper = mount(PatientSearchView, {
-      global: {
-        stubs: {
-          AppToast: true,
-          Teleport: true
-        }
-      }
-    });
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
 
-    expect(wrapper.text()).toContain('Pendaftaran Pasien');
-    expect(wrapper.text()).toContain('Home');
-    expect(wrapper.text()).toContain('Data Pasien');
-    expect(wrapper.text()).toContain('FORM PENCARIAN PASIEN');
-    expect(wrapper.text()).toContain('NO. ANTRIAN');
-    expect(wrapper.text()).toContain('DAFTAR PASIEN');
+    expect(lookupService.getGuarantors).toHaveBeenCalled()
+    expect(patientService.list).toHaveBeenCalledWith(
+      { page: 1, per_page: 10, sort: 'registered_at', direction: 'desc' },
+      expect.any(Object),
+    )
+    expect(wrapper.text()).toContain('DAFTAR PASIEN TERDAFTAR')
+    expect(wrapper.text()).toContain('Bambang Setyadi')
+    expect(wrapper.text()).toContain('000011')
+    expect(wrapper.find('select#reg-guarantor-filter').text()).toContain('BPJS KESEHATAN')
+  })
 
-    expect(wrapper.find('input#reg-patient-query').exists()).toBe(true);
-    expect(wrapper.find('input#reg-patient-birthdate').exists()).toBe(true);
-    expect(wrapper.find('button.btn-cari-pasien').text()).toContain('Cari');
-    expect(wrapper.find('button.btn-register-patient').text()).toContain('Registrasi Pasien Baru');
-    expect(wrapper.find('button.btn-satusehat-kyc').text()).toContain('SatuSehat KYC');
-
-    expect(wrapper.find('.queue-number-display').text()).toBe('P001');
-    expect(wrapper.find('.btn-call-queue').text()).toContain('Panggil');
-    expect(wrapper.find('.btn-prev-queue').text()).toContain('Prev');
-    expect(wrapper.find('.btn-next-queue').text()).toContain('Next');
-
-    expect(wrapper.find('select#reg-guarantor-filter').exists()).toBe(true);
-    expect(wrapper.find('select#reg-records-perpage').exists()).toBe(true);
-    expect(wrapper.find('input#reg-table-search').exists()).toBe(true);
-
-    const headers = wrapper
-      .find('.registration-list-card')
-      .findAll('thead th')
-      .map((th) => th.text().trim());
-
-    expect(headers).toEqual([
-      'No.',
-      'No. Antrian',
-      'Waktu Admisi',
-      'Nama',
-      'No. HP',
-      'Alamat',
-      'Admisi ke',
-      'Jenis Asuransi',
-      'General Consent',
-      'Aksi'
-    ]);
-
-    expect(wrapper.find('.btn-tools').text()).toContain('Tools');
-  });
-
-  it('controls NO. ANTRIAN Prev/Next queue numbers cleanly', async () => {
-    const wrapper = mount(PatientSearchView, {
-      global: {
-        stubs: {
-          AppToast: true,
-          Teleport: true
-        }
-      }
-    });
-
-    expect(wrapper.find('.queue-number-display').text()).toBe('P001');
-    await wrapper.find('.btn-next-queue').trigger('click');
-    expect(wrapper.find('.queue-number-display').text()).toBe('P002');
-    await wrapper.find('.btn-prev-queue').trigger('click');
-    expect(wrapper.find('.queue-number-display').text()).toBe('P001');
-  });
-
-  it('searches registered patients, navigates to /pendaftaran/baru, and opens SatuSehat KYC modal', async () => {
-    const wrapper = mount(PatientSearchView, {
-      global: {
-        stubs: {
-          AppToast: true,
-          Teleport: true
-        }
-      }
-    });
-
-    await wrapper.find('input#reg-patient-query').setValue('Bambang');
-    await wrapper.find('form.patient-search-form').trigger('submit.prevent');
-
-    expect(wrapper.find('.search-results-panel').exists()).toBe(true);
-    expect(wrapper.find('.search-results-panel').text()).toContain('Bambang Setyadi');
-
-    await wrapper.find('button.btn-register-patient').trigger('click');
-    expect(mockPush).toHaveBeenCalledWith('/pendaftaran/baru');
-
-    await wrapper.find('button.btn-satusehat-kyc').trigger('click');
-    expect(wrapper.text()).toContain('Verifikasi SatuSehat KYC');
-  });
-
-  it('filters DAFTAR PASIEN by Jenis Asuransi dropdown and table Search input', async () => {
-    const wrapper = mount(PatientSearchView, {
-      global: {
-        stubs: {
-          AppToast: true,
-          Teleport: true
-        }
-      }
-    });
-
-    await wrapper.find('select#reg-guarantor-filter').setValue('UMUM');
-    const badges = wrapper.findAll('.insurance-badge').map((b) => b.text().trim());
-    expect(badges.length).toBeGreaterThan(0);
-    expect(badges.every((b) => b === 'UMUM')).toBe(true);
-
-    await wrapper.find('select#reg-guarantor-filter').setValue('all');
-    await wrapper.find('input#reg-table-search').setValue('RM-000245');
-    expect(wrapper.find('.registration-list-card tbody').text()).toContain('RM-000245');
-  });
-
-  it('keeps component emit contracts on RegistrationPatientSearchCard, RegistrationQueueCard & RegistrationPatientListCard', async () => {
-    const qWrapper = mount(RegistrationQueueCard, {
-      props: { queueNumber: 'P005', canPrev: true }
-    });
-    await qWrapper.find('.btn-call-queue').trigger('click');
-    expect(qWrapper.emitted('call')).toBeTruthy();
-
-    const sWrapper = mount(RegistrationPatientSearchCard, {
-      props: { keyword: 'Siti', birthDate: '', results: [], hasSearched: false }
-    });
-    await sWrapper.find('button.btn-satusehat-kyc').trigger('click');
-    expect(sWrapper.emitted('open-kyc')).toBeTruthy();
-
-    const lWrapper = mount(RegistrationPatientListCard, {
-      props: {
-        admissions: [],
-        totalCount: 0,
-        currentPage: 1,
-        lastPage: 1,
-        perPage: 10,
-        from: 0,
-        to: 0
+  it('searches via backend, loads detail modal by ID, and shows non-simulated KYC notice', async () => {
+    patientService.search.mockResolvedValue({
+      data: [sampleRow],
+      meta: { current_page: 1, per_page: 15, last_page: 1, total: 1, from: 1, to: 1 },
+    })
+    patientService.show.mockResolvedValue({
+      data: {
+        ...sampleRow,
+        birth_place: 'Yogyakarta',
+        nationality: 'WNI',
+        region: {
+          province: { id: '02', name: 'DI Yogyakarta' },
+          regency: { id: '0201', name: 'Kota Yogyakarta' },
+          district: { id: '0201001', name: 'Gedongtengen' },
+          village: { id: '5', name: 'Sosromenduran' },
+        },
+        education: { id: 1, name: 'S1' },
+        occupation: { id: 2, name: 'Pegawai Swasta' },
+        allergies: { status: 'tidak', notes: null },
+        fast_track: false,
+        emergency_contact: { name: 'Sri', relationship: 'Istri', phone: '08123', address: 'Yogya' },
       },
-      global: {
-        stubs: {
-          Teleport: true
-        }
-      }
-    });
-    await lWrapper.find('th.col-queue').trigger('click');
-    expect(lWrapper.emitted('sort')[0]).toEqual(['antrian']);
-  });
-});
+    })
 
-describe('Registration Patient Components', () => {
-  describe('PatientSearchTable', () => {
-    it('renders the 10 columns in EXACT required order', () => {
-      const wrapper = mount(PatientSearchTable, {
-        props: {
-          patients: mockPatients.slice(0, 5),
-          totalCount: 5,
-          currentPage: 1,
-          perPage: 10,
-          loading: false,
-          selectedPatientId: null
-        }
-      });
+    const wrapper = mount(PatientSearchView, {
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
 
-      const thList = wrapper.findAll('thead th').map(th => th.text().trim());
-      
-      // Expected strict columns:
-      // 1: No
-      // 2: No. RM
-      // 3: NIK
-      // 4: Nama Pasien
-      // 5: Tgl Lahir (Usia)
-      // 6: Gender
-      // 7: No. Telepon
-      // 8: Alamat Domisili
-      // 9: Status
-      // 10: Aksi
-      expect(thList).toEqual([
-        'No',
-        'No. RM',
-        'NIK',
-        'Nama Pasien',
-        'Tgl Lahir (Usia)',
-        'Gender',
-        'No. Telepon',
-        'Alamat Domisili',
-        'Status',
-        'Aksi'
-      ]);
-    });
+    await wrapper.find('input#reg-patient-query').setValue('000011')
+    await wrapper.find('form.patient-search-form').trigger('submit.prevent')
+    await flushPromises()
 
-    it('displays the found count badge', () => {
-      const wrapper = mount(PatientSearchTable, {
-        props: {
-          patients: mockPatients.slice(0, 8),
-          totalCount: 8,
-          currentPage: 1,
-          perPage: 10,
-          loading: false
-        }
-      });
+    expect(patientService.search).toHaveBeenCalledWith(
+      { page: 1, per_page: 15, q: '000011' },
+      expect.any(Object),
+    )
+    expect(wrapper.find('.search-results-panel').text()).toContain('Bambang Setyadi')
 
-      const countBadge = wrapper.find('.count-badge');
-      expect(countBadge.text()).toContain('Ditemukan 8 pasien');
-    });
+    await wrapper.find('.search-results-panel button.btn-detail-sm').trigger('click')
+    await flushPromises()
 
-    it('emits view-detail when eye icon is clicked', async () => {
-      const wrapper = mount(PatientSearchTable, {
-        props: {
-          patients: [mockPatients[0]],
-          totalCount: 1,
-          currentPage: 1,
-          perPage: 10,
-          loading: false
-        }
-      });
+    expect(patientService.show).toHaveBeenCalledWith(11)
+    expect(wrapper.text()).toContain('Sosromenduran, Gedongtengen, Kota Yogyakarta, DI Yogyakarta')
 
-      const eyeBtn = wrapper.find('.btn-action-icon');
-      await eyeBtn.trigger('click');
-      expect(wrapper.emitted('view-detail')).toBeTruthy();
-      expect(wrapper.emitted('view-detail')[0][0]).toEqual(mockPatients[0]);
-    });
+    await wrapper.find('button.btn-register-patient').trigger('click')
+    expect(mockPush).toHaveBeenCalledWith('/pendaftaran/baru')
 
-    it('emits select-patient when Pilih Pasien button is clicked', async () => {
-      const wrapper = mount(PatientSearchTable, {
-        props: {
-          patients: [mockPatients[0]],
-          totalCount: 1,
-          currentPage: 1,
-          perPage: 10,
-          loading: false
-        }
-      });
+    await wrapper.find('button.btn-satusehat-kyc').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Status Integrasi: Belum Terhubung')
+    expect(wrapper.text()).not.toContain('Terverifikasi SatuSehat KYC')
+  })
 
-      const selectBtn = wrapper.find('.btn-select-patient');
-      await selectBtn.trigger('click');
-      expect(wrapper.emitted('select-patient')).toBeTruthy();
-      expect(wrapper.emitted('select-patient')[0][0]).toEqual(mockPatients[0]);
-    });
+  it('filters patient directory by guarantor_id from lookup', async () => {
+    const wrapper = mount(PatientSearchView, {
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
 
-    it('displays empty state when patient list is empty', () => {
-      const wrapper = mount(PatientSearchTable, {
-        props: {
-          patients: [],
-          totalCount: 0,
-          currentPage: 1,
-          perPage: 10,
-          loading: false
-        }
-      });
+    await wrapper.find('select#reg-guarantor-filter').setValue('2')
+    await flushPromises()
 
-      expect(wrapper.text()).toContain('Data pasien tidak ditemukan.');
-      expect(wrapper.text()).toContain('Periksa kembali informasi pencarian atau lakukan registrasi pasien baru.');
-    });
-  });
-
-  describe('PatientSearchFilters', () => {
-    it('renders the search input with proper placeholder', () => {
-      const wrapper = mount(PatientSearchFilters, {
-        props: {
-          searchQuery: '',
-          filters: {
-            gender: 'all',
-            status: 'all',
-            birthDate: '',
-            medicalRecordNumber: ''
-          },
-          isOpen: false,
-          validationError: '',
-          loading: false
-        }
-      });
-
-      const input = wrapper.find('.search-input');
-      expect(input.attributes('placeholder')).toBe('Cari berdasarkan Nama Pasien, No. RM, atau NIK...');
-    });
-
-    it('displays validation error when passed as prop', () => {
-      const wrapper = mount(PatientSearchFilters, {
-        props: {
-          searchQuery: 'ab',
-          filters: {
-            gender: 'all',
-            status: 'all',
-            birthDate: '',
-            medicalRecordNumber: ''
-          },
-          isOpen: false,
-          validationError: 'Pencarian berdasarkan nama pasien minimal 3 karakter.',
-          loading: false
-        }
-      });
-
-      expect(wrapper.find('.validation-error-row').text()).toContain('minimal 3 karakter');
-    });
-
-    it('emits search event when Cari Pasien button is clicked', async () => {
-      const wrapper = mount(PatientSearchFilters, {
-        props: {
-          searchQuery: 'Bambang',
-          filters: {
-            gender: 'all',
-            status: 'all',
-            birthDate: '',
-            medicalRecordNumber: ''
-          },
-          isOpen: false,
-          validationError: '',
-          loading: false
-        }
-      });
-
-      const searchBtn = wrapper.find('.btn-search');
-      await searchBtn.trigger('click');
-      expect(wrapper.emitted('search')).toBeTruthy();
-    });
-  });
-});
+    expect(patientService.list).toHaveBeenLastCalledWith(
+      { page: 1, per_page: 10, sort: 'registered_at', direction: 'desc', guarantor_id: 2 },
+      expect.any(Object),
+    )
+  })
+})

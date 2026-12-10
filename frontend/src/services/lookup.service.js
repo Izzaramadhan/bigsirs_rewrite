@@ -29,6 +29,32 @@ class LookupService {
     }
   }
 
+  async getDoctorsByPolyclinic(polyclinicId, params = {}) {
+    const baseParams = {
+      polyclinic_id: polyclinicId,
+      is_active: true,
+      per_page: 100,
+      ...params,
+    }
+    const response = await axios.get('/lookups/doctors', { params: baseParams })
+    const items = [...extractCollection(response)]
+    const meta = response.data?.meta
+    if (meta && !baseParams.page && meta.current_page < meta.last_page) {
+      for (let page = meta.current_page + 1; page <= meta.last_page; page += 1) {
+        const next = await axios.get('/lookups/doctors', { params: { ...baseParams, page } })
+        items.push(...extractCollection(next))
+      }
+    }
+    if (meta) {
+      items.meta = meta
+    }
+    return items
+  }
+
+  async getReferralSources(params = {}) {
+    return this.fetchAllPages('/lookups/referral-sources', params)
+  }
+
   async getPolyclinics(params = {}) {
     return this.fetchAllPages('/lookups/polyclinics', params)
   }
@@ -115,12 +141,22 @@ class LookupService {
     return extractCollection(response)
   }
 
+  async getDistrictsPage(params = {}) {
+    const response = await axios.get('/lookups/districts', { params })
+    return response.data
+  }
+
   async getDistricts(params = {}) {
     if (!params.regency_id || params.page) {
       const response = await axios.get('/lookups/districts', { params })
       return extractCollection(response)
     }
     return this.fetchAllPages('/lookups/districts', params)
+  }
+
+  async getVillagesPage(params = {}) {
+    const response = await axios.get('/lookups/villages', { params })
+    return response.data
   }
 
   async getVillages(params = {}) {
@@ -138,6 +174,11 @@ class LookupService {
 
   async getOccupations(params = {}) {
     const response = await axios.get('/lookups/occupations', { params })
+    return extractCollection(response)
+  }
+
+  async getGuarantors(params = {}) {
+    const response = await axios.get('/lookups/guarantors', { params })
     return extractCollection(response)
   }
 

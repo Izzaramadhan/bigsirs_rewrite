@@ -1,83 +1,162 @@
-import { describe, it, expect, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
-import NewPatientView from '../NewPatientView.vue';
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import NewPatientView from '../NewPatientView.vue'
+import lookupService from '@/services/lookup.service'
+import patientService from '@/services/registration/patient.service'
 
-// Mock vue-router
-const mockPush = vi.fn();
+const mockPush = vi.fn()
 vi.mock('vue-router', () => ({
-  useRouter: () => ({
-    push: mockPush
-  })
-}));
+  useRouter: () => ({ push: mockPush }),
+}))
+
+vi.mock('@/services/lookup.service', () => ({
+  default: {
+    getProvinces: vi.fn(),
+    getRegencies: vi.fn(),
+    getDistrictsPage: vi.fn(),
+    getVillagesPage: vi.fn(),
+    getEducations: vi.fn(),
+    getOccupations: vi.fn(),
+    getGuarantors: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/registration/patient.service', () => ({
+  default: {
+    create: vi.fn(),
+  },
+}))
 
 describe('NewPatientView', () => {
-  it('renders FORM TAMBAH card header and all key fields from reference image', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    lookupService.getProvinces.mockResolvedValue([{ id: '02', name: 'DI Yogyakarta' }])
+    lookupService.getRegencies.mockResolvedValue([{ id: '0201', name: 'Kota Yogyakarta' }])
+    lookupService.getDistrictsPage.mockResolvedValue({
+      data: [{ id: '0201001', name: 'Gedongtengen' }],
+      meta: { current_page: 1, last_page: 2, total: 2 },
+    })
+    lookupService.getVillagesPage.mockResolvedValue({
+      data: [{ id: 10, name: 'Sosromenduran' }],
+      meta: { current_page: 1, last_page: 1, total: 1 },
+    })
+    lookupService.getEducations.mockResolvedValue([{ id: 3, name: 'S1' }])
+    lookupService.getOccupations.mockResolvedValue([{ id: 4, name: 'Pegawai Swasta' }])
+    lookupService.getGuarantors.mockResolvedValue([
+      { id: 1, name: 'UMUM', type: 'UMUM' },
+      { id: 2, name: 'BPJS KESEHATAN', type: 'BPJS' },
+    ])
+  })
+
+  it('loads cascading lookups with IDs, supports paginated districts, and submits atomic registration payload', async () => {
+    patientService.create.mockResolvedValue({
+      data: {
+        id: 42,
+        medical_record_number: '000042',
+        nik: '3471011205860001',
+        name: 'Bambang Setyadi',
+        address: 'Jl. Malioboro No. 12',
+        guarantor: { id: 1, name: 'UMUM', type: 'UMUM' },
+      },
+    })
+
     const wrapper = mount(NewPatientView, {
       global: {
-        stubs: {
-          MasterDataPageHeader: true,
-          AppToast: true
-        }
-      }
-    });
+        stubs: { MasterDataPageHeader: true, Teleport: true },
+      },
+    })
+    await flushPromises()
 
-    // Check title badge
-    expect(wrapper.text()).toContain('FORM TAMBAH');
+    await wrapper.find('input#nik').setValue('3471011205860001')
+    await wrapper.find('input#name').setValue('Bambang Setyadi')
+    await wrapper.find('input#birth_place').setValue('Yogyakarta')
+    await wrapper.find('input#birth_date').setValue('2000-01-01')
+    expect(wrapper.find('.age-badge').text()).toContain('Thn')
 
-    // Check Left Column fields
-    expect(wrapper.find('input#nik').exists()).toBe(true);
-    expect(wrapper.find('input#ihs').exists()).toBe(true);
-    expect(wrapper.find('input#name').exists()).toBe(true);
-    expect(wrapper.find('input#birth_place').exists()).toBe(true);
-    expect(wrapper.find('input#birth_date').exists()).toBe(true);
-    expect(wrapper.find('textarea#address').exists()).toBe(true);
-    expect(wrapper.find('input#wilayah').exists()).toBe(true);
-    expect(wrapper.find('input#postal_code').exists()).toBe(true);
-    expect(wrapper.find('input#phone').exists()).toBe(true);
-    expect(wrapper.find('select#education').exists()).toBe(true);
+    await wrapper.find('textarea#address').setValue('Jl. Malioboro No. 12')
+    await wrapper.find('input#phone').setValue('081227788991')
 
-    // Check Right Column fields
-    expect(wrapper.find('select#occupation').exists()).toBe(true);
-    expect(wrapper.find('select#guarantor').exists()).toBe(true);
-    expect(wrapper.find('input#insurance_number').exists()).toBe(true);
-    expect(wrapper.find('.emergency-contact-box').exists()).toBe(true);
+    await wrapper.find('select#province_id').setValue('02')
+    await flushPromises()
+    expect(lookupService.getRegencies).toHaveBeenCalledWith({ province_id: '02' })
 
-    // Check Action buttons
-    expect(wrapper.find('.btn-batal').exists()).toBe(true);
-    expect(wrapper.find('.btn-simpan').exists()).toBe(true);
-    expect(wrapper.find('.category-select').exists()).toBe(true);
-  });
+    await wrapper.find('select#regency_id').setValue('0201')
+    await flushPromises()
+    expect(lookupService.getDistrictsPage).toHaveBeenCalledWith({ regency_id: '0201', page: 1 })
+    expect(wrapper.text()).toContain('Muat kecamatan berikutnya (1/2)')
 
-  it('calculates age automatically when birth_date is entered', async () => {
+    await wrapper.find('select#district_id').setValue('0201001')
+    await flushPromises()
+    expect(lookupService.getVillagesPage).toHaveBeenCalledWith({ district_id: '0201001', page: 1 })
+
+    await wrapper.find('select#village_id').setValue('10')
+    await wrapper.find('select#education').setValue('3')
+    await wrapper.find('select#occupation').setValue('4')
+    await wrapper.find('select#guarantor').setValue('1')
+
+    await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(patientService.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nik: '3471011205860001',
+        province_id: '02',
+        regency_id: '0201',
+        district_id: '0201001',
+        village_id: 10,
+        education_id: 3,
+        occupation_id: 4,
+        guarantor_id: 1,
+        insurance_number: null,
+      }),
+    )
+    expect(wrapper.text()).toContain('000042')
+  })
+
+  it('displays validation errors when empty and surfaces duplicate NIK 422 without faking IHS', async () => {
+    patientService.create.mockRejectedValue({
+      response: {
+        status: 422,
+        data: {
+          message: 'Pasien dengan NIK 3471011205860001 sudah terdaftar dalam sistem.',
+          errors: { nik: ['Pasien dengan NIK 3471011205860001 sudah terdaftar dalam sistem.'] },
+        },
+      },
+    })
+
     const wrapper = mount(NewPatientView, {
       global: {
-        stubs: {
-          MasterDataPageHeader: true,
-          AppToast: true
-        }
-      }
-    });
+        stubs: { MasterDataPageHeader: true, Teleport: true },
+      },
+    })
+    await flushPromises()
 
-    const birthDateInput = wrapper.find('input#birth_date');
-    await birthDateInput.setValue('2000-01-01');
+    await wrapper.find('form').trigger('submit.prevent')
+    expect(wrapper.findAll('.error-message').length).toBeGreaterThan(0)
+    expect(patientService.create).not.toHaveBeenCalled()
 
-    expect(wrapper.find('.age-badge').exists()).toBe(true);
-    expect(wrapper.find('.age-badge').text()).toContain('Thn');
-  });
+    await wrapper.find('input#nik').setValue('3471011205860001')
+    await wrapper.find('button.btn-refresh-ihs').trigger('click')
+    expect(wrapper.find('input#ihs').element.value).toBe('')
+    expect(wrapper.text()).toContain('Integrasi SATUSEHAT belum dikonfigurasi')
 
-  it('shows error messages when submitting empty required fields', async () => {
-    const wrapper = mount(NewPatientView, {
-      global: {
-        stubs: {
-          MasterDataPageHeader: true,
-          AppToast: true
-        }
-      }
-    });
+    await wrapper.find('input#name').setValue('Bambang Setyadi')
+    await wrapper.find('input#birth_place').setValue('Yogyakarta')
+    await wrapper.find('input#birth_date').setValue('2000-01-01')
+    await wrapper.find('textarea#address').setValue('Jl. Malioboro No. 12')
+    await wrapper.find('input#phone').setValue('081227788991')
+    await wrapper.find('select#province_id').setValue('02')
+    await flushPromises()
+    await wrapper.find('select#regency_id').setValue('0201')
+    await flushPromises()
+    await wrapper.find('select#district_id').setValue('0201001')
+    await flushPromises()
+    await wrapper.find('select#village_id').setValue('10')
+    await wrapper.find('select#guarantor').setValue('1')
 
-    await wrapper.find('form').trigger('submit.prevent');
+    await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
 
-    expect(wrapper.findAll('.error-message').length).toBeGreaterThan(0);
-  });
-});
-
+    expect(wrapper.text()).toContain('sudah terdaftar dalam sistem')
+  })
+})

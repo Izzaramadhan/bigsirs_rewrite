@@ -1,12 +1,14 @@
 <script setup>
-import { 
-  formatDateWithAge, 
-  formatDateIndo, 
-  maskNik, 
-  formatGender 
+import { computed } from 'vue';
+import {
+  formatDateWithAge,
+  formatDateIndo,
+  maskNik,
+  formatGender
 } from '@/utils/patientFormatters';
+import { formatPatientRegion } from '@/composables/registration/patient.helpers';
 
-defineProps({
+const props = defineProps({
   isOpen: {
     type: Boolean,
     required: true
@@ -14,199 +16,289 @@ defineProps({
   patient: {
     type: Object,
     default: () => null
+  },
+  loading: {
+    type: Boolean,
+    default: false
+  },
+  error: {
+    type: String,
+    default: ''
   }
 });
 
 const emit = defineEmits(['close', 'select']);
+
+const regionText = computed(() => formatPatientRegion(props.patient?.region));
+const guarantorLabel = computed(() => {
+  const g = props.patient?.guarantor;
+  if (!g) return '—';
+  return typeof g === 'object' ? (g.name || '—') : String(g);
+});
+const allergyText = computed(() => {
+  const allergies = props.patient?.allergies;
+  if (!allergies) return 'Tidak ada catatan alergi';
+  if (typeof allergies === 'string') return allergies;
+  if (allergies.status === 'ada') {
+    return allergies.notes ? `Ada (${allergies.notes})` : 'Ada alergi';
+  }
+  return 'Tidak ada alergi';
+});
+const hasAllergy = computed(() => {
+  const allergies = props.patient?.allergies;
+  if (!allergies) return false;
+  if (typeof allergies === 'object') return allergies.status === 'ada';
+  return allergies !== 'Tidak ada alergi';
+});
 </script>
 
 <template>
-  <div v-if="isOpen && patient" class="modal-overlay" @click.self="emit('close')">
-    <div class="modal-content modal-lg" role="dialog" aria-modal="true" aria-labelledby="patient-detail-title">
-      <!-- Modal Header -->
-      <div class="modal-header">
-        <div class="header-info">
-          <div class="header-badges">
-            <span class="rm-tag">{{ patient.medical_record_number }}</span>
-            <span 
-              class="status-pill" 
-              :class="patient.is_active ? 'pill-active' : 'pill-inactive'"
+  <Teleport to="body">
+    <div v-if="isOpen" class="modal-overlay" @click.self="emit('close')">
+      <div class="modal-content modal-lg" role="dialog" aria-modal="true" aria-labelledby="patient-detail-title">
+        <template v-if="loading">
+          <div class="modal-header">
+            <h3 id="patient-detail-title">Memuat Profil Pasien...</h3>
+            <button type="button" class="btn-close" @click="emit('close')" aria-label="Tutup modal">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+          <div class="modal-body detail-state-box">
+            Mengambil detail lengkap pasien dari server...
+          </div>
+        </template>
+
+        <template v-else-if="error">
+          <div class="modal-header">
+            <h3 id="patient-detail-title">Gagal Memuat Detail Pasien</h3>
+            <button type="button" class="btn-close" @click="emit('close')" aria-label="Tutup modal">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+          <div class="modal-body detail-state-box detail-state-error">
+            {{ error }}
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn-cancel" @click="emit('close')">Tutup</button>
+          </div>
+        </template>
+
+        <template v-else-if="patient">
+          <div class="modal-header">
+            <div class="header-info">
+              <div class="header-badges">
+                <span class="rm-tag">{{ patient.medical_record_number }}</span>
+                <span
+                  class="status-pill"
+                  :class="patient.is_active ? 'pill-active' : 'pill-inactive'"
+                >
+                  {{ patient.is_active ? 'Pasien Aktif' : 'Pasien Tidak Aktif' }}
+                </span>
+                <span v-if="patient.fast_track" class="status-pill pill-fasttrack">
+                  Fast Track
+                </span>
+              </div>
+              <h3 id="patient-detail-title">{{ patient.name }}</h3>
+              <p class="header-sub">
+                NIK: {{ maskNik(patient.nik) }} &bull; Terdaftar sejak {{ formatDateIndo(patient.registered_at) }}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              class="btn-close"
+              @click="emit('close')"
+              aria-label="Tutup modal"
             >
-              {{ patient.is_active ? 'Pasien Aktif' : 'Pasien Tidak Aktif' }}
-            </span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
           </div>
-          <h3 id="patient-detail-title">{{ patient.name }}</h3>
-          <p class="header-sub">NIK: {{ maskNik(patient.nik) }} &bull; Terdaftar sejak {{ formatDateIndo(patient.registered_at) }}</p>
-        </div>
 
-        <button 
-          type="button" 
-          class="btn-close" 
-          @click="emit('close')" 
-          aria-label="Tutup modal"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
-        </button>
-      </div>
+          <div class="modal-body">
+            <div class="detail-card-section">
+              <h4 class="section-title">
+                <span>Identitas Pribadi Pasien</span>
+              </h4>
 
-      <!-- Modal Body -->
-      <div class="modal-body">
-        <!-- Section 1: Identitas Pribadi -->
-        <div class="detail-card-section">
-          <h4 class="section-title">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-              <circle cx="12" cy="7" r="4"></circle>
-            </svg>
-            <span>Identitas Pribadi Pasien</span>
-          </h4>
+              <div class="info-grid">
+                <div class="info-item">
+                  <span class="info-label">Nomor Rekam Medis</span>
+                  <span class="info-val font-bold font-primary">{{ patient.medical_record_number }}</span>
+                </div>
 
-          <div class="info-grid">
-            <div class="info-item">
-              <span class="info-label">Nomor Rekam Medis</span>
-              <span class="info-val font-bold font-primary">{{ patient.medical_record_number }}</span>
+                <div class="info-item">
+                  <span class="info-label">Nomor Induk Kependudukan (NIK)</span>
+                  <span class="info-val font-mono">{{ patient.nik || '—' }}</span>
+                </div>
+
+                <div class="info-item">
+                  <span class="info-label">No. IHS SatuSehat</span>
+                  <span class="info-val font-mono">{{ patient.ihs_number || 'Belum terhubung' }}</span>
+                </div>
+
+                <div class="info-item">
+                  <span class="info-label">Nama Lengkap Pasien</span>
+                  <span class="info-val font-semibold">{{ patient.name }}</span>
+                </div>
+
+                <div class="info-item">
+                  <span class="info-label">Tempat &amp; Tanggal Lahir</span>
+                  <span class="info-val">
+                    {{ patient.birth_place ? `${patient.birth_place}, ` : '' }}{{ formatDateWithAge(patient.birth_date) }}
+                  </span>
+                </div>
+
+                <div class="info-item">
+                  <span class="info-label">Jenis Kelamin / Kebangsaan</span>
+                  <span class="info-val">
+                    {{ formatGender(patient.gender) }} ({{ patient.nationality || 'WNI' }})
+                  </span>
+                </div>
+
+                <div class="info-item">
+                  <span class="info-label">Golongan Darah</span>
+                  <span class="info-val badge-blood">{{ patient.blood_type || '—' }}</span>
+                </div>
+
+                <div class="info-item">
+                  <span class="info-label">Agama</span>
+                  <span class="info-val">{{ patient.religion || '—' }}</span>
+                </div>
+
+                <div class="info-item">
+                  <span class="info-label">Status Perkawinan</span>
+                  <span class="info-val">{{ patient.marital_status || '—' }}</span>
+                </div>
+
+                <div class="info-item">
+                  <span class="info-label">Pendidikan Terakhir</span>
+                  <span class="info-val">{{ patient.education?.name || '—' }}</span>
+                </div>
+
+                <div class="info-item">
+                  <span class="info-label">Pekerjaan</span>
+                  <span class="info-val">{{ patient.occupation?.name || '—' }}</span>
+                </div>
+              </div>
             </div>
 
-            <div class="info-item">
-              <span class="info-label">Nomor Induk Kependudukan (NIK)</span>
-              <span class="info-val font-mono">{{ maskNik(patient.nik) }}</span>
+            <div class="detail-card-section">
+              <h4 class="section-title">
+                <span>Alamat Domisili &amp; Kontak</span>
+              </h4>
+
+              <div class="info-grid">
+                <div class="info-item full-width">
+                  <span class="info-label">Alamat Lengkap</span>
+                  <span class="info-val">{{ patient.address || '—' }}</span>
+                </div>
+
+                <div class="info-item full-width">
+                  <span class="info-label">Wilayah Administratif</span>
+                  <span class="info-val">
+                    {{ regionText }}
+                    <span v-if="patient.postal_code"> &bull; Kode Pos: {{ patient.postal_code }}</span>
+                  </span>
+                </div>
+
+                <div class="info-item">
+                  <span class="info-label">Nomor Telepon / WhatsApp</span>
+                  <span class="info-val font-mono">{{ patient.phone || '—' }}</span>
+                </div>
+
+                <div class="info-item">
+                  <span class="info-label">Email</span>
+                  <span class="info-val">{{ patient.email || '—' }}</span>
+                </div>
+
+                <div class="info-item full-width">
+                  <span class="info-label">Keluarga Terdekat (Kontak Darurat)</span>
+                  <span class="info-val">
+                    {{ patient.emergency_contact?.name || '—' }}
+                    <span v-if="patient.emergency_contact?.relationship"> ({{ patient.emergency_contact.relationship }})</span>
+                    <small v-if="patient.emergency_contact?.phone" class="text-muted"> &bull; {{ patient.emergency_contact.phone }}</small>
+                  </span>
+                </div>
+              </div>
             </div>
 
-            <div class="info-item">
-              <span class="info-label">Nama Lengkap Pasien</span>
-              <span class="info-val font-semibold">{{ patient.name }}</span>
-            </div>
+            <div class="detail-card-section">
+              <h4 class="section-title">
+                <span>Penjamin &amp; Catatan Klinis</span>
+              </h4>
 
-            <div class="info-item">
-              <span class="info-label">Jenis Kelamin</span>
-              <span class="info-val">{{ formatGender(patient.gender) }}</span>
-            </div>
+              <div class="info-grid">
+                <div class="info-item">
+                  <span class="info-label">Penjamin Biaya</span>
+                  <span class="info-val badge-guarantor">{{ guarantorLabel }}</span>
+                </div>
 
-            <div class="info-item">
-              <span class="info-label">Tanggal Lahir & Usia</span>
-              <span class="info-val">{{ formatDateWithAge(patient.birth_date) }}</span>
-            </div>
+                <div class="info-item">
+                  <span class="info-label">No. Kartu / Polis Asuransi</span>
+                  <span class="info-val font-mono">{{ patient.insurance_number || '—' }}</span>
+                </div>
 
-            <div class="info-item">
-              <span class="info-label">Golongan Darah</span>
-              <span class="info-val badge-blood">{{ patient.blood_type || '—' }}</span>
-            </div>
+                <div class="info-item">
+                  <span class="info-label">Hak Kelas</span>
+                  <span class="info-val">{{ patient.hak_kelas || '—' }}</span>
+                </div>
 
-            <div class="info-item">
-              <span class="info-label">Agama</span>
-              <span class="info-val">{{ patient.religion || '—' }}</span>
-            </div>
-
-            <div class="info-item">
-              <span class="info-label">Status Perkawinan</span>
-              <span class="info-val">{{ patient.marital_status || '—' }}</span>
-            </div>
-
-            <div class="info-item">
-              <span class="info-label">Pendidikan Terakhir</span>
-              <span class="info-val">{{ patient.education || '—' }}</span>
-            </div>
-
-            <div class="info-item">
-              <span class="info-label">Pekerjaan</span>
-              <span class="info-val">{{ patient.occupation || '—' }}</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Section 2: Kontak & Alamat -->
-        <div class="detail-card-section">
-          <h4 class="section-title">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
-              <circle cx="12" cy="10" r="3"></circle>
-            </svg>
-            <span>Alamat Domisili & Kontak</span>
-          </h4>
-
-          <div class="info-grid">
-            <div class="info-item full-width">
-              <span class="info-label">Alamat Lengkap</span>
-              <span class="info-val">{{ patient.address }}</span>
-            </div>
-
-            <div class="info-item">
-              <span class="info-label">Nomor Telepon / WhatsApp</span>
-              <span class="info-val font-mono">{{ patient.phone }}</span>
-            </div>
-
-            <div class="info-item">
-              <span class="info-label">Kontak Darurat (Keluarga)</span>
-              <span class="info-val">
-                {{ patient.emergency_contact?.name || '—' }} 
-                <small v-if="patient.emergency_contact?.phone" class="text-muted">({{ patient.emergency_contact.phone }})</small>
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Section 3: Asuransi & Rekam Medis Tambahan -->
-        <div class="detail-card-section">
-          <h4 class="section-title">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="5" width="20" height="14" rx="2"></rect>
-              <line x1="2" y1="10" x2="22" y2="10"></line>
-            </svg>
-            <span>Penjamin & Catatan Klinis</span>
-          </h4>
-
-          <div class="info-grid">
-            <div class="info-item">
-              <span class="info-label">Penjamin Biaya</span>
-              <span class="info-val badge-guarantor">{{ patient.guarantor || 'Umum / Pribadi' }}</span>
-            </div>
-
-            <div class="info-item">
-              <span class="info-label">No. Kartu / Polis Asuransi</span>
-              <span class="info-val font-mono">{{ patient.insurance_number || '—' }}</span>
-            </div>
-
-            <div class="info-item full-width">
-              <span class="info-label">Riwayat Alergi Pasien</span>
-              <span class="info-val" :class="patient.allergies && patient.allergies !== 'Tidak ada alergi' ? 'text-danger font-semibold' : ''">
-                {{ patient.allergies || 'Tidak ada catatan alergi' }}
-              </span>
+                <div class="info-item">
+                  <span class="info-label">Riwayat Alergi Pasien</span>
+                  <span class="info-val" :class="hasAllergy ? 'text-danger font-semibold' : ''">
+                    {{ allergyText }}
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      </div>
 
-      <!-- Modal Footer -->
-      <div class="modal-footer">
-        <button 
-          type="button" 
-          class="btn-cancel" 
-          @click="emit('close')"
-        >
-          Tutup
-        </button>
+          <div class="modal-footer">
+            <button
+              type="button"
+              class="btn-cancel"
+              @click="emit('close')"
+            >
+              Tutup
+            </button>
 
-        <button 
-          type="button" 
-          class="btn-primary" 
-          @click="emit('select', patient)"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="20 6 9 17 4 12"></polyline>
-          </svg>
-          <span>Pilih Pasien Ini</span>
-        </button>
+            <button
+              type="button"
+              class="btn-primary"
+              @click="emit('select', patient)"
+            >
+              <span>Lanjut ke Admisi</span>
+            </button>
+          </div>
+        </template>
       </div>
     </div>
-  </div>
+  </Teleport>
 </template>
 
 <style scoped>
 .modal-lg {
   max-width: 780px;
+}
+
+.detail-state-box {
+  padding: 2rem 1.5rem;
+  text-align: center;
+  font-size: 0.9rem;
+  color: var(--color-text-muted);
+}
+
+.detail-state-error {
+  color: #b91c1c;
 }
 
 .header-info {
@@ -249,105 +341,105 @@ const emit = defineEmits(['close', 'select']);
   color: #64748b;
 }
 
+.pill-fasttrack {
+  background: #fef3c7;
+  color: #b45309;
+}
+
 .header-sub {
-  margin: 0;
   font-size: 0.8rem;
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
+  margin: 0;
+}
+
+.btn-close svg {
+  width: 18px;
+  height: 18px;
+}
+
+.modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  max-height: 70vh;
+  overflow-y: auto;
 }
 
 .detail-card-section {
   background: #f8fafc;
-  border: 1px solid var(--color-border-soft);
-  border-radius: 8px;
-  padding: 1rem 1.25rem;
-  margin-bottom: 1.25rem;
-}
-
-.detail-card-section:last-child {
-  margin-bottom: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 1rem 1.2rem;
 }
 
 .section-title {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
   margin: 0 0 0.85rem 0;
-  font-size: 0.925rem;
+  font-size: 0.85rem;
   font-weight: 700;
-  color: var(--color-text-navy);
-  border-bottom: 1px dashed var(--color-border-soft);
+  color: #1e293b;
   padding-bottom: 0.5rem;
-}
-
-.section-title svg {
-  width: 16px;
-  height: 16px;
-  color: var(--color-primary);
+  border-bottom: 1px solid #e2e8f0;
 }
 
 .info-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 0.85rem 1.5rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem 1.25rem;
 }
 
 .info-item {
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
+  gap: 0.15rem;
 }
 
 .info-item.full-width {
-  grid-column: 1 / -1;
+  grid-column: span 2;
 }
 
 .info-label {
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--color-text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  font-size: 0.72rem;
+  color: #64748b;
+  font-weight: 600;
 }
 
 .info-val {
-  font-size: 0.9rem;
-  color: var(--color-text-navy);
-  line-height: 1.4;
-}
-
-.font-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88rem;
+  color: #0f172a;
 }
 
 .font-primary {
   color: var(--color-primary);
 }
 
+.font-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
 .badge-blood {
-  display: inline-block;
-  background: #fee2e2;
-  color: #991b1b;
   font-weight: 700;
-  padding: 0.1rem 0.45rem;
-  border-radius: 4px;
-  font-size: 0.8rem;
-  width: fit-content;
 }
 
 .badge-guarantor {
-  display: inline-block;
-  background: var(--color-primary-light);
-  color: var(--color-primary-dark);
   font-weight: 600;
-  padding: 0.15rem 0.5rem;
-  border-radius: 4px;
-  font-size: 0.825rem;
-  width: fit-content;
+  color: #1d4ed8;
+}
+
+.text-danger {
+  color: #dc2626;
+}
+
+.text-muted {
+  color: #64748b;
 }
 
 @media (max-width: 640px) {
   .info-grid {
     grid-template-columns: 1fr;
+  }
+
+  .info-item.full-width {
+    grid-column: span 1;
   }
 }
 </style>

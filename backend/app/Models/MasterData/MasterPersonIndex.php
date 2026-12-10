@@ -36,8 +36,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property ActiveFlag|null $status
  * @property string|null $kode_pos
  * @property string|null $alergi_obat
+ * @property string|null $alergi_makanan
  * @property string|null $alergi_lainnya
  * @property string|null $ihs_id
+ * @property string|null $nama_keluarga_dekat
+ * @property string|null $hubungan_keluarga_dekat
+ * @property string|null $nohp_keluarga_dekat
+ * @property string|null $alamat_keluarga_dekat
+ * @property string|null $hak_kelas
  * @property CarbonInterface|null $created_at
  * @property CarbonInterface|null $updated_at
  * @property-read Province|null $province
@@ -54,7 +60,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'id_kelurahan', 'no_hp', 'email', 'agama', 'kebangsaan', 'gol_darah',
     'status_perkawinan', 'id_pendidikan', 'id_pekerjaan', 'jenis_person',
     'status', 'kode_pos', 'foto', 'photo_path', 'alergi_obat', 'alergi_lainnya',
-    'ihs_id',
+    'ihs_id', 'nama_keluarga_dekat', 'hubungan_keluarga_dekat',
+    'nohp_keluarga_dekat', 'alamat_keluarga_dekat', 'hak_kelas',
 ])]
 final class MasterPersonIndex extends Model implements MarksDeletedRows
 {

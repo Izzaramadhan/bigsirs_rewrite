@@ -26,6 +26,22 @@ const props = defineProps({
   validationError: {
     type: String,
     default: ''
+  },
+  error: {
+    type: String,
+    default: ''
+  },
+  totalCount: {
+    type: Number,
+    default: 0
+  },
+  currentPage: {
+    type: Number,
+    default: 1
+  },
+  lastPage: {
+    type: Number,
+    default: 1
   }
 });
 
@@ -33,6 +49,8 @@ const emit = defineEmits([
   'update:keyword',
   'update:birthDate',
   'search',
+  'retry',
+  'page-change',
   'reset',
   'register-new',
   'open-kyc',
@@ -232,7 +250,7 @@ const clearKeyword = () => {
         <div class="results-header-bar">
           <div class="results-title-group">
             <span class="results-heading">Hasil Pencarian Pasien</span>
-            <span class="results-count-pill">Ditemukan {{ results.length }} pasien</span>
+            <span class="results-count-pill">Ditemukan {{ totalCount || results.length }} pasien</span>
           </div>
           <button type="button" class="btn-close-results" @click="emit('reset')">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -243,7 +261,17 @@ const clearKeyword = () => {
           </button>
         </div>
 
-        <div v-if="results.length > 0" class="results-table-wrap">
+        <div v-if="error" class="results-empty-state" role="alert">
+          <div class="empty-info">
+            <strong>Gagal mencari data pasien</strong>
+            <span>{{ error }}</span>
+          </div>
+          <button type="button" class="btn-primary" @click="emit('retry')">
+            Coba Lagi
+          </button>
+        </div>
+
+        <div v-else-if="results.length > 0" class="results-table-wrap">
           <table class="results-table" aria-label="Hasil Pencarian Pasien">
             <thead>
               <tr>
@@ -299,6 +327,13 @@ const clearKeyword = () => {
               </tr>
             </tbody>
           </table>
+          <div v-if="lastPage > 1" style="display:flex;align-items:center;justify-content:space-between;padding:0.6rem 1rem;border-top:1px solid #e2e8f0;font-size:0.78rem;color:#64748b;">
+            <span>Halaman {{ currentPage }} dari {{ lastPage }}</span>
+            <div style="display:flex;gap:0.4rem;">
+              <button type="button" class="btn-cancel" :disabled="currentPage <= 1 || loading" @click="emit('page-change', currentPage - 1)">Prev</button>
+              <button type="button" class="btn-cancel" :disabled="currentPage >= lastPage || loading" @click="emit('page-change', currentPage + 1)">Next</button>
+            </div>
+          </div>
         </div>
 
         <div v-else class="results-empty-state">

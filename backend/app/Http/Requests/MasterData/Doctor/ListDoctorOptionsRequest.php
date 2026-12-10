@@ -11,12 +11,24 @@ final class ListDoctorOptionsRequest extends LookupRequest
 {
     protected function prepareForValidation(): void
     {
+        $merge = [];
         $isActive = $this->query('is_active');
         match ($isActive) {
-            'true', '1' => $this->merge(['is_active' => true]),
-            'false', '0' => $this->merge(['is_active' => false]),
+            'true', '1' => $merge['is_active'] = true,
+            'false', '0' => $merge['is_active'] = false,
             default => null,
         };
+
+        if ($this->query('polyclinic_id') === null && $this->query('id_poliklinik') !== null) {
+            $merge['polyclinic_id'] = $this->query('id_poliklinik');
+        }
+        if ($this->query('date') === null && $this->query('admission_date') !== null) {
+            $merge['date'] = $this->query('admission_date');
+        }
+
+        if ($merge !== []) {
+            $this->merge($merge);
+        }
     }
 
     /** @return array<string, array<int, string>> */
@@ -25,11 +37,27 @@ final class ListDoctorOptionsRequest extends LookupRequest
         return [
             'search' => ['sometimes', 'nullable', 'string', 'max:100'],
             'specialization_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'polyclinic_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'date' => ['sometimes', 'nullable', 'string', 'max:40'],
             'is_active' => ['sometimes', 'nullable', 'boolean'],
             'ids' => ['sometimes', 'nullable', 'string', 'max:255', 'regex:/^\d+(,\d+)*$/'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:'.self::MAX_PER_PAGE],
         ];
+    }
+
+    public function polyclinicId(): ?int
+    {
+        $raw = $this->validated('polyclinic_id');
+
+        return is_numeric($raw) && (int) $raw > 0 ? (int) $raw : null;
+    }
+
+    public function scheduleDate(): ?string
+    {
+        $raw = $this->validated('date');
+
+        return is_string($raw) && trim($raw) !== '' ? trim($raw) : null;
     }
 
     protected function sorts(): array

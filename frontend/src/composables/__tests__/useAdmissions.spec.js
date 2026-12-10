@@ -1,142 +1,121 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { useAdmissions } from '../useAdmissions';
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useAdmissions } from '../useAdmissions'
+import admissionService from '@/services/admission/admission.service'
+import lookupService from '@/services/lookup.service'
 
-describe('useAdmissions composable', () => {
-  let admissions;
+vi.mock('@/services/admission/admission.service', () => ({
+  default: {
+    list: vi.fn(),
+    get: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    remove: vi.fn(),
+    cancel: vi.fn(),
+    nextQueue: vi.fn(),
+  },
+}))
 
+vi.mock('@/services/lookup.service', () => ({
+  default: {
+    getGuarantors: vi.fn(),
+  },
+}))
+
+describe('useAdmissions composable (API-backed)', () => {
   beforeEach(() => {
-    admissions = useAdmissions();
-  });
+    vi.clearAllMocks()
+    lookupService.getGuarantors.mockResolvedValue([
+      { id: 1, name: 'UMUM', type: 'UMUM' },
+      { id: 2, name: 'BPJS KESEHATAN', type: 'BPJS' },
+    ])
+    admissionService.list.mockResolvedValue({
+      data: [
+        {
+          id: 10,
+          visit_id: 21,
+          queue_number: '001',
+          admission_date: '2026-12-14',
+          admission_time: '08:30:00',
+          patient_name: 'Bambang Setyadi',
+          medical_record_number: '000001',
+          polyclinic: { id: 1, name: 'Poliklinik Umum' },
+          doctor: { id: 1, name: 'dr. Ahmad Pratama' },
+          guarantor: { id: 2, name: 'BPJS KESEHATAN', type: 'BPJS' },
+          status: 'Menunggu',
+        },
+      ],
+      meta: { current_page: 1, last_page: 1, per_page: 10, total: 1, from: 1, to: 1 },
+    })
+  })
 
-  it('initializes with 248 admissions and correct statistical distribution', () => {
-    expect(admissions.admissionsList.value.length).toBe(248);
-    expect(admissions.statistics.value.total).toBe(248);
-    expect(admissions.statistics.value.waiting).toBe(37);
-    expect(admissions.statistics.value.inService).toBe(18);
-    expect(admissions.statistics.value.completed).toBe(193);
-    expect(admissions.statistics.value.percentage).toBe('77,8%');
-  });
+  it('fetches guarantors and paginated admissions from API', async () => {
+    const store = useAdmissions()
+    await store.fetchGuarantors()
+    const res = await store.fetchAdmissions()
 
-  it('searches admission by patient name', () => {
-    admissions.searchQuery.value = 'Ahmad Pratama';
-    expect(admissions.filteredAdmissions.value.length).toBeGreaterThanOrEqual(1);
-    expect(admissions.filteredAdmissions.value[0].patient_name).toContain('Ahmad Pratama');
-  });
+    expect(res.ok).toBe(true)
+    expect(store.guarantors.value).toHaveLength(2)
+    expect(store.admissionsList.value).toHaveLength(1)
+    expect(store.admissionsList.value[0].queue_number).toBe('001')
+    expect(store.admissionsList.value[0].visit_id).toBe(21)
+    expect(store.pagination.total).toBe(1)
+  })
 
-  it('searches admission by No. RM', () => {
-    admissions.searchQuery.value = 'RM-000245';
-    expect(admissions.filteredAdmissions.value.length).toBe(1);
-    expect(admissions.filteredAdmissions.value[0].medical_record_number).toBe('RM-000245');
-  });
+  it('rejects invalid admission ID cleanly without falling back to row 0', async () => {
+    const store = useAdmissions()
+    await expect(store.fetchAdmissionDetail('abc')).rejects.toMatchObject({
+      response: { status: 404 },
+    })
+    expect(admissionService.get).not.toHaveBeenCalled()
+  })
 
-  it('searches admission by No. Antrean', () => {
-    admissions.searchQuery.value = 'A-024';
-    expect(admissions.filteredAdmissions.value.length).toBe(1);
-    expect(admissions.filteredAdmissions.value[0].queue_number).toBe('A-024');
-  });
+  it('fetches estimated next queue number from API', async () => {
+    admissionService.nextQueue.mockResolvedValue({
+      data: { polyclinic_id: 1, date: '2026-12-14', next_queue_number: '003' },
+    })
 
-  it('filters by polyclinic', () => {
-    admissions.filters.period = 'all';
-    admissions.filters.polyclinic = 'Poli Penyakit Dalam';
-    expect(admissions.filteredAdmissions.value.every(a => a.polyclinic === 'Poli Penyakit Dalam')).toBe(true);
-  });
+    const store = useAdmissions()
+    const next = await store.fetchNextQueueNumber(1, '2026-12-14')
 
-  it('filters by service status', () => {
-    admissions.filters.period = 'all';
-    admissions.filters.status = 'Menunggu';
-    expect(admissions.filteredAdmissions.value.every(a => a.status === 'Menunggu')).toBe(true);
-  });
+    expect(next).toBe('003')
+    expect(admissionService.nextQueue).toHaveBeenCalledWith({
+      polyclinic_id: 1,
+      date: '2026-12-14',
+    })
+  })
 
-  it('filters by guarantor', () => {
-    admissions.filters.period = 'all';
-    admissions.filters.guarantor = 'BPJS Kesehatan';
-    expect(admissions.filteredAdmissions.value.every(a => a.guarantor_type === 'BPJS Kesehatan')).toBe(true);
-  });
+  it('creates, updates, and cancels admission through API', async () => {
+    admissionService.create.mockResolvedValue({
+      data: {
+        id: 15,
+        visit_id: 35,
+        queue_number: '002',
+        patient_name: 'Dewi Lestari',
+        polyclinic: { id: 1, name: 'Poliklinik Umum' },
+      },
+    })
+    admissionService.update.mockResolvedValue({
+      data: {
+        id: 15,
+        visit_id: 35,
+        queue_number: '001',
+        polyclinic: { id: 2, name: 'Poliklinik Gigi' },
+      },
+    })
+    admissionService.remove.mockResolvedValue({})
 
-  it('manages queue calling and navigation correctly', () => {
-    expect(admissions.currentQueueNumber.value).toBe('A-024');
-    expect(admissions.nextQueueNumber.value).toBe('A-025');
+    const store = useAdmissions()
+    const createRes = await store.createAdmissionRecord({ patient_id: 2, polyclinic_id: 1, doctor_id: 1, guarantor_id: 1 })
+    expect(createRes.ok).toBe(true)
+    expect(createRes.data.queue_number).toBe('002')
+    expect(createRes.data.visit_id).toBe(35)
 
-    // Call current queue
-    const currentRes = admissions.callCurrentQueue();
-    expect(currentRes.success).toBe(true);
-    expect(currentRes.queueNumber).toBe('A-024');
+    const updateRes = await store.updateAdmissionRecord(15, { visit_id: 35, polyclinic_id: 2 })
+    expect(updateRes.ok).toBe(true)
+    expect(updateRes.data.visit_id).toBe(35)
 
-    // Call next queue
-    const nextRes = admissions.callNextQueue();
-    expect(nextRes.success).toBe(true);
-    expect(nextRes.queueNumber).toBe('A-025');
-    expect(admissions.currentQueueNumber.value).toBe('A-025');
-    expect(admissions.nextQueueNumber.value).toBe('A-026');
-
-    // Move queue back and forward
-    admissions.prevQueue();
-    expect(admissions.currentQueueNumber.value).toBe('A-024');
-    admissions.nextQueue();
-    expect(admissions.currentQueueNumber.value).toBe('A-025');
-  });
-
-  it('cancels an admission and updates local state', () => {
-    const target = admissions.admissionsList.value[0];
-    const initialCancelled = admissions.statistics.value.cancelled;
-
-    const res = admissions.cancelAdmission(target.id, 'Pasien Berhalangan Hadir');
-    expect(res.success).toBe(true);
-    expect(res.item.status).toBe('Dibatalkan');
-    expect(res.item.cancellation_reason).toBe('Pasien Berhalangan Hadir');
-    expect(admissions.statistics.value.cancelled).toBe(initialCancelled + 1);
-  });
-
-  it('updates an admission record locally', () => {
-    const target = admissions.admissionsList.value[0];
-    const res = admissions.updateAdmission(target.id, {
-      polyclinic: 'Poli Gigi & Mulut',
-      notes: 'Pemeriksaan darurat gigi'
-    });
-
-    expect(res.success).toBe(true);
-    expect(res.item.polyclinic).toBe('Poli Gigi & Mulut');
-    expect(res.item.notes).toBe('Pemeriksaan darurat gigi');
-  });
-
-  it('adds a new admission record locally', () => {
-    const initialCount = admissions.admissionsList.value.length;
-    const res = admissions.addAdmission({
-      patient_name: 'Pasien Uji Coba',
-      polyclinic: 'Poli Anak',
-      doctor: 'dr. Siti Aminah, Sp.A'
-    });
-
-    expect(res.success).toBe(true);
-    expect(admissions.admissionsList.value.length).toBe(initialCount + 1);
-    expect(admissions.admissionsList.value[0].patient_name).toBe('Pasien Uji Coba');
-  });
-
-  it('handles pagination properly across 248 records', () => {
-    admissions.filters.period = 'all';
-    admissions.setPerPage(10);
-    expect(admissions.paginatedAdmissions.value.length).toBe(10);
-    expect(admissions.paginationInfo.value.from).toBe(1);
-    expect(admissions.paginationInfo.value.to).toBe(10);
-
-    admissions.setPage(2);
-    expect(admissions.pagination.currentPage).toBe(2);
-    expect(admissions.paginationInfo.value.from).toBe(11);
-    expect(admissions.paginationInfo.value.to).toBe(20);
-
-    admissions.setPerPage(25);
-    expect(admissions.paginatedAdmissions.value.length).toBe(25);
-  });
-
-  it('resets all filters cleanly', () => {
-    admissions.searchQuery.value = 'Budi';
-    admissions.filters.status = 'Menunggu';
-    admissions.filters.polyclinic = 'Poli Umum';
-    admissions.resetFilters();
-
-    expect(admissions.searchQuery.value).toBe('');
-    expect(admissions.filters.status).toBe('all');
-    expect(admissions.filters.polyclinic).toBe('all');
-    expect(admissions.filters.period).toBe('today');
-  });
-});
+    const cancelRes = await store.cancelAdmissionRecord(15, 'Batal')
+    expect(cancelRes.ok).toBe(true)
+    expect(admissionService.remove).toHaveBeenCalledWith(15, { reason: 'Batal' })
+  })
+})

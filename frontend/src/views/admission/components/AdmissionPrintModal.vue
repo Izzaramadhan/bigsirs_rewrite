@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue';
-import { maskNik } from '@/utils/patientFormatters';
+import { maskNik, calculateAge } from '@/utils/patientFormatters';
 
 const props = defineProps({
   isOpen: {
@@ -19,20 +19,19 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'confirm-print']);
 
-const documentIcon = computed(() => {
-  switch (props.documentType) {
-    case 'No. Antrean':
-      return 'ticket';
-    case 'Tracer Rekam Medis':
-      return 'file-text';
-    case 'Label Barcode Pasien':
-      return 'barcode';
-    case 'Formulir General Consent':
-      return 'file-check';
-    default:
-      return 'printer';
+const patientAge = computed(() => {
+  if (props.admission?.age !== undefined && props.admission?.age !== null && props.admission?.age !== '') {
+    return props.admission.age;
   }
+  return calculateAge(props.admission?.birth_date);
 });
+
+const handleConfirmAndPrint = () => {
+  if (typeof window !== 'undefined' && typeof window.print === 'function') {
+    window.print();
+  }
+  emit('confirm-print', { documentType: props.documentType, admission: props.admission });
+};
 </script>
 
 <template>
@@ -98,7 +97,7 @@ const documentIcon = computed(() => {
               <div class="tracer-item"><span>NIK:</span> <span>{{ maskNik(admission.nik) }}</span></div>
               <div class="tracer-item"><span>Tujuan Poli:</span> <span>{{ admission.polyclinic }}</span></div>
               <div class="tracer-item"><span>DPJP:</span> <span>{{ admission.doctor }}</span></div>
-              <div class="tracer-item"><span>Penjamin:</span> <span>{{ admission.guarantor_type }} ({{ admission.guarantor_detail }})</span></div>
+              <div class="tracer-item"><span>Penjamin:</span> <span>{{ admission.guarantor_type }}</span></div>
             </div>
             <div class="tracer-barcode-placeholder">
               <div class="barcode-lines">||||| ||||||| |||||| |||||||| |||||</div>
@@ -110,7 +109,7 @@ const documentIcon = computed(() => {
           <div v-else-if="documentType === 'Label Barcode Pasien'" class="barcode-view">
             <div class="barcode-box">
               <div class="barcode-patient-name">{{ admission.patient_name }}</div>
-              <div class="barcode-patient-sub">{{ admission.medical_record_number }} &bull; {{ admission.gender === 'L' ? 'LK' : 'PR' }} ({{ admission.age }} th)</div>
+              <div class="barcode-patient-sub">{{ admission.medical_record_number }} &bull; {{ admission.gender === 'L' ? 'LK' : 'PR' }} ({{ patientAge }} th)</div>
               <div class="barcode-graphic">|||||||||||||||||||||||||||||||||||||||||||||||</div>
               <div class="barcode-id">{{ admission.medical_record_number }}</div>
             </div>
@@ -134,7 +133,7 @@ const documentIcon = computed(() => {
             <line x1="12" y1="16" x2="12" y2="12"></line>
             <line x1="12" y1="8" x2="12.01" y2="8"></line>
           </svg>
-          <span>Fitur cetak ini dalam mode simulasi frontend (tanpa koneksi perangkat printer fisik).</span>
+          <span>Cetak langsung dari nomor antrean dan data admisi yang tercatat di server.</span>
         </div>
       </div>
 
@@ -151,14 +150,14 @@ const documentIcon = computed(() => {
         <button 
           type="button" 
           class="btn-primary" 
-          @click="emit('confirm-print', { documentType, admission })"
+          @click="handleConfirmAndPrint"
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="6 9 6 2 18 2 18 9"></polyline>
             <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
             <rect x="6" y="14" width="12" height="8"></rect>
           </svg>
-          <span>Simulasi Cetak</span>
+          <span>Cetak Dokumen</span>
         </button>
       </div>
     </div>

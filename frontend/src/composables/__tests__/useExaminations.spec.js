@@ -1,124 +1,96 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { useExaminations } from '../useExaminations';
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { useExaminations } from '../useExaminations'
+import examinationService from '@/services/examination/examination.service'
+import lookupService from '@/services/lookup.service'
 
-describe('useExaminations composable', () => {
-  let exam;
+vi.mock('@/services/examination/examination.service', () => ({
+  default: {
+    list: vi.fn(),
+    updateStatus: vi.fn(),
+  },
+}))
 
+vi.mock('@/services/lookup.service', () => ({
+  default: {
+    getPolyclinics: vi.fn(),
+  },
+}))
+
+describe('useExaminations composable (API Stage 1)', () => {
   beforeEach(() => {
-    exam = useExaminations();
-  });
+    vi.clearAllMocks()
+  })
 
-  it('initializes with 252 mock examinations matching required statistics', () => {
-    expect(exam.examinations.value.length).toBe(252);
-    expect(exam.statistics.value.waiting).toBe(37);
-    expect(exam.statistics.value.inService).toBe(18);
-    expect(exam.statistics.value.completed).toBe(193);
-    expect(exam.statistics.value.cancelled).toBe(4);
-    expect(exam.paginationInfo.value.activeQueueCount).toBe(55);
-  });
+  it('memuat daftar kunjungan dan metadata paginasi dari API', async () => {
+    examinationService.list.mockResolvedValue({
+      data: [
+        {
+          id: 11,
+          visit_id: 11,
+          queue_number: '001',
+          patient_name: 'Budi Santoso',
+          medical_record_number: '000101',
+          gender: 'L',
+          birth_date: '1995-05-12',
+          polyclinic: 'Poliklinik Umum',
+          doctor: 'dr. Ahmad Pratama, Sp.PD',
+          guarantor_type: 'UMUM',
+          status: 'Menunggu',
+          service_status: 'Tidak',
+        },
+      ],
+      meta: { current_page: 1, last_page: 1, per_page: 10, total: 1, from: 1, to: 1 },
+    })
 
-  it('searches examinations by patient name', () => {
-    exam.searchQuery.value = 'Soedirman';
-    expect(exam.filteredExaminations.value.length).toBeGreaterThanOrEqual(1);
-    expect(exam.filteredExaminations.value[0].patient_name).toContain('Soedirman');
-  });
+    const exam = useExaminations()
+    const res = await exam.fetchExaminations()
 
-  it('searches examinations by No. RM', () => {
-    exam.searchQuery.value = 'RM-000181';
-    expect(exam.filteredExaminations.value.length).toBe(1);
-    expect(exam.filteredExaminations.value[0].medical_record_number).toBe('RM-000181');
-  });
+    expect(res.ok).toBe(true)
+    expect(exam.paginatedExaminations.value).toHaveLength(1)
+    expect(exam.paginatedExaminations.value[0].patient_name).toBe('Budi Santoso')
+    expect(exam.paginationInfo.value.total).toBe(1)
+    expect(exam.loadError.value).toBe('')
+  })
 
-  it('searches examinations by No. Antrean', () => {
-    exam.searchQuery.value = 'A-001';
-    expect(exam.filteredExaminations.value.length).toBeGreaterThanOrEqual(1);
-    expect(exam.filteredExaminations.value[0].queue_number).toBe('A-001');
-  });
+  it('memuat opsi poliklinik aktif dari lookup tanpa fallback mock', async () => {
+    lookupService.getPolyclinics.mockResolvedValue([
+      { id: 1, name: 'Poliklinik Umum' },
+      { id: 2, name: 'Poliklinik Gigi' },
+    ])
 
-  it('searches examinations by NIK', () => {
-    exam.searchQuery.value = '3174021204520001';
-    expect(exam.filteredExaminations.value.length).toBe(1);
-    expect(exam.filteredExaminations.value[0].patient_name).toContain('Soedirman');
-  });
+    const exam = useExaminations()
+    await exam.loadPolyclinicOptions()
+    expect(exam.polyclinicOptions.value).toEqual(['Poliklinik Umum', 'Poliklinik Gigi'])
+  })
 
-  it('filters by polyclinic', () => {
-    exam.filters.polyclinic = 'Poli Penyakit Dalam';
-    expect(exam.filteredExaminations.value.every((i) => i.polyclinic === 'Poli Penyakit Dalam')).toBe(true);
-  });
+  it('mengubah status Menunggu menjadi Sedang Diperiksa melalui API status', async () => {
+    examinationService.list.mockResolvedValue({
+      data: [{ id: 15, visit_id: 15, patient_name: 'Ani', status: 'Menunggu', service_status: 'Tidak' }],
+      meta: { current_page: 1, last_page: 1, per_page: 10, total: 1, from: 1, to: 1 },
+    })
+    examinationService.updateStatus.mockResolvedValue({
+      data: { id: 15, visit_id: 15, status: 'Sedang Diperiksa', service_status: 'Proses' },
+    })
 
-  it('filters by doctor', () => {
-    exam.filters.doctor = 'dr. Budi Santoso, Sp.PD';
-    expect(exam.filteredExaminations.value.every((i) => i.doctor === 'dr. Budi Santoso, Sp.PD')).toBe(true);
-  });
+    const exam = useExaminations()
+    await exam.fetchExaminations()
+    const res = await exam.startExamination(15)
 
-  it('filters by examination status', () => {
-    exam.filters.status = 'Menunggu';
-    expect(exam.filteredExaminations.value.length).toBe(37);
-    expect(exam.filteredExaminations.value.every((i) => i.status === 'Menunggu')).toBe(true);
-  });
+    expect(res.ok).toBe(true)
+    expect(examinationService.updateStatus).toHaveBeenCalledWith(15, 'Proses')
+    expect(exam.paginatedExaminations.value[0].status).toBe('Sedang Diperiksa')
+  })
 
-  it('filters by guarantor', () => {
-    exam.filters.guarantor = 'BPJS Kesehatan';
-    expect(exam.filteredExaminations.value.every((i) => i.guarantor_type.includes('BPJS'))).toBe(true);
-  });
+  it('menghapus daftar lama dan mengisi loadError saat API gagal', async () => {
+    examinationService.list.mockRejectedValue({
+      response: { status: 403, data: { message: 'Tidak memiliki akses ke menu pemeriksaan.' } },
+    })
 
-  it('resets filters and returns to initial state', () => {
-    exam.searchQuery.value = 'Custom Name';
-    exam.filters.status = 'Menunggu';
-    exam.filters.polyclinic = 'Poli Penyakit Dalam';
-    exam.pagination.currentPage = 3;
+    const exam = useExaminations()
+    const res = await exam.fetchExaminations()
 
-    exam.resetFilters();
-
-    expect(exam.searchQuery.value).toBe('');
-    expect(exam.filters.status).toBe('Semua Status');
-    expect(exam.filters.polyclinic).toBe('Semua Poliklinik');
-    expect(exam.pagination.currentPage).toBe(1);
-  });
-
-  it('paginates records correctly', () => {
-    exam.setPerPage(10);
-    expect(exam.paginatedExaminations.value.length).toBe(10);
-    expect(exam.paginationInfo.value.from).toBe(1);
-    expect(exam.paginationInfo.value.to).toBe(10);
-
-    exam.setPage(2);
-    expect(exam.paginationInfo.value.from).toBe(11);
-    expect(exam.paginationInfo.value.to).toBe(20);
-
-    exam.setPerPage(25);
-    expect(exam.paginatedExaminations.value.length).toBe(25);
-    expect(exam.pagination.currentPage).toBe(1);
-  });
-
-  it('simulates starting examination (Mulai Periksa)', () => {
-    const waitingPatient = exam.examinations.value.find((p) => p.status === 'Menunggu');
-    expect(waitingPatient).toBeDefined();
-
-    const result = exam.startExamination(waitingPatient.id);
-    expect(result.success).toBe(true);
-    expect(waitingPatient.status).toBe('Sedang Diperiksa');
-    expect(exam.lastCalledPatient.value.id).toBe(waitingPatient.id);
-  });
-
-  it('simulates entering clinic (Masuk Poli)', () => {
-    const target = exam.examinations.value[0];
-    const result = exam.enterClinic(target.id);
-    expect(result.success).toBe(true);
-    expect(target.status).toBe('Sedang Diperiksa');
-  });
-
-  it('simulates calling next queue (Panggil Antrean Berikut)', () => {
-    const result = exam.callNextQueue();
-    expect(result.success).toBe(true);
-    expect(result.patient.status).toBe('Dipanggil');
-    expect(exam.lastCalledPatient.value.id).toBe(result.patient.id);
-  });
-
-  it('simulates replaying queue audio', () => {
-    const result = exam.replayQueueAudio();
-    expect(result.success).toBe(true);
-    expect(result.queueNumber).toBeDefined();
-    expect(result.patientName).toBeDefined();
-  });
-});
+    expect(res.ok).toBe(false)
+    expect(exam.paginatedExaminations.value).toEqual([])
+    expect(exam.loadError.value).toContain('akses')
+  })
+})

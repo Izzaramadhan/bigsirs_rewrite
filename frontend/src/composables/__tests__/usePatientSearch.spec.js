@@ -1,113 +1,65 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { usePatientSearch } from '../usePatientSearch';
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { usePatientSearch } from '../usePatientSearch'
+import patientService from '@/services/registration/patient.service'
+
+vi.mock('@/services/registration/patient.service', () => ({
+  default: {
+    search: vi.fn(),
+  },
+}))
 
 describe('usePatientSearch composable', () => {
-  let patientSearch;
+  let patientSearch
 
   beforeEach(() => {
-    patientSearch = usePatientSearch();
-  });
+    vi.clearAllMocks()
+    patientSearch = usePatientSearch()
+  })
 
-  it('initializes with all mock patients (at least 24 records)', () => {
-    expect(patientSearch.allPatients.value.length).toBeGreaterThanOrEqual(24);
-    expect(patientSearch.filteredPatients.value.length).toBe(patientSearch.allPatients.value.length);
-    expect(patientSearch.paginationInfo.value.total).toBe(patientSearch.allPatients.value.length);
-  });
+  it('validates empty and short keyword before calling backend search API', async () => {
+    const emptyRes = await patientSearch.search()
+    expect(emptyRes.ok).toBe(false)
+    expect(emptyRes.reason).toBe('validation_error')
+    expect(patientService.search).not.toHaveBeenCalled()
 
-  it('searches patient by name correctly', () => {
-    patientSearch.searchQuery.value = 'Bambang';
-    const result = patientSearch.search();
-    expect(result.success).toBe(true);
-    expect(patientSearch.filteredPatients.value.length).toBeGreaterThanOrEqual(1);
-    expect(patientSearch.filteredPatients.value[0].name).toContain('Bambang');
-  });
+    patientSearch.keyword.value = 'B'
+    const shortRes = await patientSearch.search()
+    expect(shortRes.ok).toBe(false)
+    expect(shortRes.reason).toBe('validation_error')
+    expect(patientSearch.validationError.value).toContain('minimal 2 karakter')
+    expect(patientService.search).not.toHaveBeenCalled()
+  })
 
-  it('searches patient by medical record number (No. RM)', () => {
-    patientSearch.searchQuery.value = 'RM-000245';
-    const result = patientSearch.search();
-    expect(result.success).toBe(true);
-    expect(patientSearch.filteredPatients.value.length).toBe(1);
-    expect(patientSearch.filteredPatients.value[0].medical_record_number).toBe('RM-000245');
-  });
+  it('searches registered patients by keyword and birthDate via /patients/search', async () => {
+    patientService.search.mockResolvedValue({
+      data: [{ id: 1, medical_record_number: '000001', nik: '3471011205860001', name: 'Bambang Setyadi' }],
+      meta: { current_page: 1, per_page: 15, last_page: 1, total: 1, from: 1, to: 1 },
+    })
 
-  it('searches patient by NIK', () => {
-    patientSearch.searchQuery.value = '3471011205860001';
-    const result = patientSearch.search();
-    expect(result.success).toBe(true);
-    expect(patientSearch.filteredPatients.value.length).toBe(1);
-    expect(patientSearch.filteredPatients.value[0].nik).toBe('3471011205860001');
-  });
+    patientSearch.keyword.value = 'Bambang'
+    const res = await patientSearch.search()
 
-  it('validates minimum 3 characters for name searches', () => {
-    patientSearch.searchQuery.value = 'Ba';
-    const result = patientSearch.search();
-    expect(result.success).toBe(false);
-    expect(result.reason).toBe('validation_error');
-    expect(patientSearch.validationError.value).toContain('minimal 3 karakter');
-  });
+    expect(res.ok).toBe(true)
+    expect(patientService.search).toHaveBeenCalledWith(
+      { page: 1, per_page: 15, q: 'Bambang' },
+      expect.any(Object),
+    )
+    expect(patientSearch.results.value).toHaveLength(1)
+    expect(patientSearch.hasSearched.value).toBe(true)
+    expect(patientSearch.meta.total).toBe(1)
+  })
 
-  it('validates empty search when no filters are set', () => {
-    patientSearch.searchQuery.value = '';
-    const result = patientSearch.search();
-    expect(result.success).toBe(false);
-    expect(result.reason).toBe('validation_error');
-  });
+  it('allows searching with birthDate alone and handles API errors cleanly', async () => {
+    patientService.search.mockRejectedValue({
+      response: { status: 403, data: { message: 'Grup aktif tidak punya akses.' } },
+    })
 
-  it('filters by gender (Laki-laki / Perempuan)', () => {
-    patientSearch.filters.gender = 'L';
-    const result = patientSearch.search(true); // force allows searching without text query
-    expect(result.success).toBe(true);
-    expect(patientSearch.filteredPatients.value.every(p => p.gender === 'L')).toBe(true);
-  });
+    patientSearch.birthDate.value = '1986-05-12'
+    const res = await patientSearch.search()
 
-  it('filters by active status', () => {
-    patientSearch.filters.status = 'active';
-    const result = patientSearch.search(true);
-    expect(result.success).toBe(true);
-    expect(patientSearch.filteredPatients.value.every(p => p.is_active === true)).toBe(true);
-  });
-
-  it('combines text search with advanced filters', () => {
-    patientSearch.searchQuery.value = 'Dewi';
-    patientSearch.filters.gender = 'P';
-    const result = patientSearch.search();
-    expect(result.success).toBe(true);
-    expect(patientSearch.filteredPatients.value.every(p => p.gender === 'P')).toBe(true);
-    expect(patientSearch.filteredPatients.value.some(p => p.name.includes('Dewi'))).toBe(true);
-  });
-
-  it('resets filters back to initial state', () => {
-    patientSearch.searchQuery.value = 'Bambang';
-    patientSearch.filters.gender = 'L';
-    patientSearch.search();
-    expect(patientSearch.filteredPatients.value.length).toBeLessThan(patientSearch.allPatients.value.length);
-
-    patientSearch.resetFilters();
-    expect(patientSearch.searchQuery.value).toBe('');
-    expect(patientSearch.filters.gender).toBe('all');
-    expect(patientSearch.filteredPatients.value.length).toBe(patientSearch.allPatients.value.length);
-  });
-
-  it('handles pagination correctly', () => {
-    patientSearch.setPerPage(10);
-    expect(patientSearch.paginatedPatients.value.length).toBe(10);
-    expect(patientSearch.paginationInfo.value.current_page).toBe(1);
-    expect(patientSearch.paginationInfo.value.from).toBe(1);
-    expect(patientSearch.paginationInfo.value.to).toBe(10);
-
-    patientSearch.setPage(2);
-    expect(patientSearch.pagination.currentPage).toBe(2);
-    expect(patientSearch.paginationInfo.value.from).toBe(11);
-    expect(patientSearch.paginationInfo.value.to).toBe(20);
-
-    patientSearch.setPerPage(25);
-    expect(patientSearch.paginatedPatients.value.length).toBe(25);
-  });
-
-  it('selects a patient locally for simulation', () => {
-    const firstPatient = patientSearch.allPatients.value[0];
-    const selectRes = patientSearch.selectPatient(firstPatient);
-    expect(selectRes.success).toBe(true);
-    expect(patientSearch.selectedPatient.value).toEqual(firstPatient);
-  });
-});
+    expect(res.ok).toBe(false)
+    expect(res.reason).toBe('api_error')
+    expect(patientSearch.error.value).toContain('akses')
+    expect(patientSearch.results.value).toEqual([])
+  })
+})

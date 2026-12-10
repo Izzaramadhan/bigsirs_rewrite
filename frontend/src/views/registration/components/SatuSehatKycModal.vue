@@ -12,49 +12,38 @@ const props = defineProps({
   }
 });
 
-const emit = defineEmits(['close', 'verified']);
+const emit = defineEmits(['close']);
 
 const nik = ref('');
 const patientName = ref('');
-const isVerifying = ref(false);
-const verificationResult = ref(null);
 const kycError = ref('');
+const integrationNotice = ref('');
 
 watch(
   () => props.isOpen,
   (open) => {
     if (open) {
-      nik.value = props.initialNik || '';
+      nik.value = /^\d{1,16}$/.test(String(props.initialNik || '').trim())
+        ? String(props.initialNik).trim()
+        : '';
       patientName.value = '';
-      verificationResult.value = null;
       kycError.value = '';
+      integrationNotice.value = '';
     }
   }
 );
 
-const handleVerify = () => {
+const handleCheckStatus = () => {
   const cleanNik = nik.value.trim();
   if (!/^\d{16}$/.test(cleanNik)) {
-    kycError.value = 'NIK harus terdiri dari 16 digit angka untuk verifikasi SatuSehat KYC.';
+    kycError.value = 'NIK harus terdiri dari 16 digit angka.';
+    integrationNotice.value = '';
     return;
   }
 
   kycError.value = '';
-  isVerifying.value = true;
-
-  setTimeout(() => {
-    isVerifying.value = false;
-    verificationResult.value = {
-      ihs_number: `P${cleanNik.slice(-9)}`,
-      nik: cleanNik,
-      name: patientName.value.trim() || 'Pasien Terverifikasi KYC',
-      verified_at: new Date().toLocaleTimeString('id-ID', {
-        hour: '2-digit',
-        minute: '2-digit'
-      }) + ' WIB'
-    };
-    emit('verified', verificationResult.value);
-  }, 350);
+  integrationNotice.value =
+    'Integrasi SATUSEHAT KYC belum tersedia pada environment ini. Status KYC belum dapat diverifikasi tanpa respons resmi SATUSEHAT.';
 };
 </script>
 
@@ -72,7 +61,7 @@ const handleVerify = () => {
             </div>
             <div>
               <h3 id="kyc-modal-title">Verifikasi SatuSehat KYC</h3>
-              <p>Simulasi verifikasi identitas pasien (Frontend Demo)</p>
+              <p>Memerlukan integrasi SATUSEHAT Kemenkes aktif</p>
             </div>
           </div>
 
@@ -85,7 +74,14 @@ const handleVerify = () => {
         </div>
 
         <div class="modal-body">
-          <form autocomplete="off" class="kyc-form" @submit.prevent="handleVerify">
+          <div class="kyc-unconfigured-banner" role="note">
+            <strong>Status Integrasi: Belum Terhubung</strong>
+            <p>
+              Layanan SATUSEHAT KYC tidak aktif pada server lokal ini, sehingga verifikasi otomatis dan penarikan No. IHS tidak dilakukan secara simulasi.
+            </p>
+          </div>
+
+          <form autocomplete="off" class="kyc-form" @submit.prevent="handleCheckStatus">
             <div class="form-group">
               <label class="form-label" for="kyc-nik">
                 NIK (16 Digit) <span class="required-mark">*</span>
@@ -115,21 +111,8 @@ const handleVerify = () => {
               />
             </div>
 
-            <div v-if="verificationResult" class="kyc-success-box">
-              <div class="kyc-success-header">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="20 6 9 17 4 12"></polyline>
-                </svg>
-                <strong>Terverifikasi SatuSehat KYC</strong>
-              </div>
-              <div class="kyc-meta-grid">
-                <span>No. IHS:</span>
-                <strong class="font-mono">{{ verificationResult.ihs_number }}</strong>
-                <span>NIK:</span>
-                <span class="font-mono">{{ verificationResult.nik }}</span>
-                <span>Waktu:</span>
-                <span>{{ verificationResult.verified_at }}</span>
-              </div>
+            <div v-if="integrationNotice" class="kyc-warning-box" role="alert">
+              {{ integrationNotice }}
             </div>
           </form>
         </div>
@@ -141,10 +124,9 @@ const handleVerify = () => {
           <button
             type="button"
             class="btn-primary kyc-btn-verify"
-            :disabled="isVerifying"
-            @click="handleVerify"
+            @click="handleCheckStatus"
           >
-            {{ isVerifying ? 'Memverifikasi...' : 'Verifikasi KYC' }}
+            Cek Status Integrasi
           </button>
         </div>
       </div>
@@ -181,53 +163,40 @@ const handleVerify = () => {
   height: 18px;
 }
 
+.kyc-unconfigured-banner {
+  margin-bottom: 0.85rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 8px;
+  border: 1px solid #fed7aa;
+  background: #fffbeb;
+  color: #9a3412;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.kyc-unconfigured-banner strong {
+  display: block;
+  margin-bottom: 0.2rem;
+}
+
+.kyc-unconfigured-banner p {
+  margin: 0;
+}
+
 .kyc-form {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
 }
 
-.kyc-success-box {
+.kyc-warning-box {
   margin-top: 0.5rem;
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
   border-radius: 8px;
-  padding: 0.85rem;
-  color: #166534;
-}
-
-.kyc-success-header {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  margin-bottom: 0.5rem;
-  font-size: 0.85rem;
-}
-
-.kyc-success-header svg {
-  width: 16px;
-  height: 16px;
-}
-
-.kyc-meta-grid {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 0.25rem 0.75rem;
-  font-size: 0.8rem;
-}
-
-.kyc-btn-cancel,
-.kyc-btn-verify {
-  height: 38px;
-  font-family: inherit;
-  font-size: 0.85rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.font-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  padding: 0.75rem 0.85rem;
+  color: #991b1b;
+  font-size: 0.82rem;
+  line-height: 1.4;
 }
 </style>
-

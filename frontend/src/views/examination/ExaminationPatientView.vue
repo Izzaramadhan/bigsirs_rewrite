@@ -1,682 +1,242 @@
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
-import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
-import AppToast from '@/components/common/AppToast.vue';
-import { useExaminations } from '@/composables/useExaminations';
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue'
+import AppToast from '@/components/common/AppToast.vue'
+import { useExaminationWorkspace } from '@/composables/examination/useExaminationWorkspace'
 
-import './components/patient/patientWorkspace.css';
-import ExaminationTabHistory from './components/patient/ExaminationTabHistory.vue';
-import ExaminationTabAllergy from './components/patient/ExaminationTabAllergy.vue';
-import ExaminationTabClinical from './components/patient/ExaminationTabClinical.vue';
-import ExaminationTabDiagnosis from './components/patient/ExaminationTabDiagnosis.vue';
-import ExaminationTabProcedures from './components/patient/ExaminationTabProcedures.vue';
-import ExaminationTabOrderResep from './components/patient/ExaminationTabOrderResep.vue';
-import ExaminationTabOrderLab from './components/patient/ExaminationTabOrderLab.vue';
-import ExaminationTabOrderRadiologi from './components/patient/ExaminationTabOrderRadiologi.vue';
-import ExaminationTabOperasiSchedule from './components/patient/ExaminationTabOperasiSchedule.vue';
-import ExaminationTabOperasiLaporan from './components/patient/ExaminationTabOperasiLaporan.vue';
-import ExaminationTabResume from './components/patient/ExaminationTabResume.vue';
-import ExaminationTabBilling from './components/patient/ExaminationTabBilling.vue';
+import './components/patient/patientWorkspace.css'
+import ExaminationTabHistory from './components/patient/ExaminationTabHistory.vue'
+import ExaminationTabAllergy from './components/patient/ExaminationTabAllergy.vue'
+import ExaminationTabClinical from './components/patient/ExaminationTabClinical.vue'
 
-const route = useRoute();
-const router = useRouter();
+const route = useRoute()
+const router = useRouter()
+const ws = useExaminationWorkspace()
 
-const {
-  examinations,
-  mockDoctors,
-  mockMidwives,
-  mockBidanPhysicalHistory,
-  mockIcd10Catalog,
-  mockIcd9Catalog,
-  mockClinicalProcedures,
-  mockProcedurePackages,
-  mockParamedics,
-  mockMedicinesCatalog,
-  mockPrescriptionPackages,
-  mockPrescriptionHistory,
-  mockLaboratoryCatalog,
-  mockLabDpjpDoctors,
-  mockLabClinicalStaff,
-  mockLabHistory,
-  mockRadiologyCatalog,
-  mockRadiologyHistory,
-  mockVkSurgeryOptions,
-  mockIbsSurgeryOptions,
-  getExaminationById,
-  saveSessionExaminationData,
-  completeExamination
-} = useExaminations();
-
-const activeTab = ref('riwayat');
+const activeTab = ref('riwayat')
 const activeSubTabs = ref({
   pemeriksaan: 'dokter',
   order: 'pharmacy',
-  operasi: 'vk'
-});
-const openDropdown = ref(null);
-const tabsNavRef = ref(null);
+  operasi: 'vk',
+})
+const openDropdown = ref(null)
+const tabsNavRef = ref(null)
 
 const toast = ref({
   show: false,
   type: 'success',
   title: '',
-  message: ''
-});
+  message: '',
+})
 
 const showToast = ({ type = 'success', title, message }) => {
-  toast.value = { show: true, type, title, message };
-};
+  toast.value = { show: true, type, title, message }
+}
 
 const closeToast = () => {
-  toast.value.show = false;
-};
+  toast.value.show = false
+}
 
-const patientSummary = ref({
-  id: 'EXM-0001',
-  queue_number: '-',
-  medical_record_number: '-',
-  patient_name: '-',
-  gender: 'L',
-  birth_place: 'Yogyakarta',
-  birth_date: '',
-  address: '-',
-  guarantor_type: 'UMUM',
-  polyclinic: '-',
-  doctor: '-',
-  status: 'Sedang Diperiksa',
-  admission_date: new Date().toISOString().split('T')[0],
-  initial_diagnosis: '-',
-  visit_history: []
-});
-
-const allergyNote = ref('');
-const hasAllergy = computed(() => {
-  const clean = allergyNote.value.trim().toLowerCase();
-  return clean !== '' && clean !== '-' && clean !== 'tidak ada';
-});
-const diagnoses = ref([]);
-const icd9List = ref([]);
-const diagnosisForm = ref({
-  working_diagnosis: '',
-  final_diagnosis: '',
-  procedure_narrative: ''
-});
-const procedures = ref([]);
-const orders = ref({
-  pharmacy: [],
-  racikan: [],
-  lab: [],
-  radiology: [],
-  consult: []
-});
-const surgeries = ref({
-  requests: [],
-  report: {
-    pre_op_diagnosis: '',
-    post_op_diagnosis: '',
-    findings: ''
-  }
-});
-
-const clinicalForm = ref({
-  vitals: {
-    systole: '120',
-    diastole: '80',
-    blood_pressure: '120/80',
-    heart_rate: '82',
-    temperature: '36.6',
-    respiratory_rate: '18',
-    spo2: '98',
-    weight: '62',
-    height: '168',
-    waist_circumference: '',
-    gcs: 'E4V5M6 (Compos Mentis)'
-  },
-  dokter: {
-    date: new Date().toISOString().split('T')[0],
-    time: new Date().toTimeString().slice(0, 5),
-    chief_complaint: '',
-    ppa_instruction: '',
-    dpjp: ''
-  },
-  soap: {
-    subjective: '',
-    objective: '',
-    assessment: '',
-    plan: ''
-  },
-  physical: {
-    general: 'Baik, tampak sakit ringan',
-    head_neck: 'Normocephal, konjungtiva anemis (-), sklera ikterik (-)',
-    thorax: 'Cor S1S2 reguler, Pulmo vesikuler (+/+), rhonki (-/-)',
-    abdomen: 'Supel, bising usus (+) normal, nyeri tekan (-)',
-    extremities: 'Akral hangat, CRT < 2 detik, edema (-)',
-    localis: '-'
-  },
-  bidan: {
-    date: new Date().toISOString().split('T')[0],
-    time: new Date().toTimeString().slice(0, 5),
-    chief_complaint: '',
-    info_auto: false,
-    info_allo: false,
-    info_name: '',
-    info_relation: '',
-    menarche: '',
-    cycle: '',
-    cycle_regular: false,
-    cycle_irregular: false,
-    duration: '',
-    volume: '',
-    menstrual_complaint_none: false,
-    menstrual_complaint_yes: false,
-    menstrual_complaint_note: '',
-    married_yes: false,
-    married_no: false,
-    marriage_rows: [],
-    early_nausea: false,
-    early_vomit: false,
-    early_bleeding: false,
-    early_other: false,
-    early_note: '',
-    late_dizzy: false,
-    late_headache: false,
-    late_bleeding: false,
-    late_other: false,
-    late_note: '',
-    g: '',
-    p: '',
-    a: '',
-    hidup: '',
-    past_pregnancies: [],
-    kb_none: false,
-    kb_yes: false,
-    kb_method: '',
-    kb_duration: '',
-    kb_duration_unit: 'Hari',
-    gynecology_none: false,
-    gynecology_yes: false,
-    gynecology_note: '',
-    currently_pregnant: false,
-    currently_not_pregnant: false,
-    hpht: new Date().toISOString().split('T')[0],
-    hpl: '',
-    pregnancy_order: '',
-    anc_none: false,
-    anc_yes: false,
-    anc_obgyn: false,
-    anc_gp: false,
-    anc_midwife: false,
-    gestational_weeks: '',
-    gestational_days: '',
-    tfu: '',
-    tbj: '',
-    djj: '',
-    djj_rhythm: 'Teratur',
-    his: '',
-    lie_longitudinal: false,
-    lie_transverse: false,
-    lie_oblique: false,
-    pres_head: false,
-    pres_breech: false,
-    pres_other: false,
-    pres_note: '',
-    pos_puki: false,
-    pos_puka: false,
-    scar_none: false,
-    scar_yes: false,
-    scar_note: '',
-    dra: '',
-    vaginal_exam: '',
-    vaginal_discharge: '',
-    bleeding_amount: '',
-    perineum_intact: false,
-    perineum_rupture: false,
-    perineum_hecting: false,
-    midwife: ''
-  },
-  nursing: {
-    chief_complaint: '',
-    smoking: 'Tidak',
-    general_condition: 'Compos mentis',
-    physical_exam_note: '',
-    advice: '',
-    external_file_name: ''
-  },
-  hais: {
-    logs: [],
-    modules: {
-      infus: [],
-      kateter: [],
-      tirah_baring: [],
-      cvp: [],
-      ett: [],
-      operasi: []
-    }
-  },
-  resume: {
-    disposition: '',
-    doctor: '',
-    paramedic: '',
-    next_control_date: '',
-    discharge_advice: ''
-  }
-});
+const patientSummary = ws.patientSummary
+const allergyNote = ws.allergyNote
+const clinicalForm = ws.clinicalForm
+const hasAllergy = ws.hasAllergy
 
 const formatDateDMY = (isoDate) => {
-  if (!isoDate) return '-';
-  const parts = String(isoDate).split('-');
-  if (parts.length !== 3) return isoDate;
-  return `${parts[2]}-${parts[1]}-${parts[0]}`;
-};
+  if (!isoDate) return '-'
+  const parts = String(isoDate).split('-')
+  if (parts.length !== 3) return isoDate
+  return `${parts[2]}-${parts[1]}-${parts[0]}`
+}
 
 const formatGuarantorLabel = (val) => {
-  if (!val) return 'UMUM';
-  const lower = String(val).toLowerCase();
+  if (!val) return 'UMUM'
+  const lower = String(val).toLowerCase()
   if (lower.includes('umum') || lower.includes('tunai') || lower.includes('mandiri')) {
-    return 'UMUM';
+    return 'UMUM'
   }
-  return val;
-};
+  return val
+}
 
-const loadPatientData = () => {
-  const record = getExaminationById(route.params.id) || examinations.value[0];
-  if (!record) return;
+const loadAll = async () => {
+  const res = await ws.loadPatientData(route.params.id)
+  if (!res?.ok && res?.error) {
+    showToast({
+      type: 'error',
+      title: 'Kunjungan Tidak Ditemukan',
+      message: res.error,
+    })
+  }
+}
 
-  patientSummary.value = {
-    id: record.id,
-    queue_number: record.queue_number || '-',
-    medical_record_number: record.medical_record_number || '-',
-    patient_name: record.patient_name || '-',
-    gender: record.gender || 'L',
-    birth_place: record.birth_place || 'Yogyakarta',
-    birth_date: record.birth_date || '',
-    address: record.address || '-',
-    guarantor_type: record.guarantor_type || 'UMUM',
-    polyclinic: record.polyclinic || '-',
-    doctor: record.doctor || '-',
-    status: record.status || 'Sedang Diperiksa',
-    admission_date: record.admission_date || new Date().toISOString().split('T')[0],
-    blood_type: record.blood_type || 'O',
-    initial_diagnosis: record.initial_diagnosis || '-',
-    visit_history: Array.isArray(record.visit_history) ? record.visit_history : []
-  };
+loadAll()
+ws.loadStaffCatalogs()
 
-  if (typeof record.allergy_note === 'string') {
-    allergyNote.value = record.allergy_note;
-  } else if (Array.isArray(record.allergies) && record.allergies.length > 0) {
-    allergyNote.value = record.allergies
-      .map((a) => `${a.substance}${a.reaction && a.reaction !== '-' ? ` (${a.reaction})` : ''}`)
-      .join(', ');
-  } else {
-    allergyNote.value = '';
-  }
-
-  diagnoses.value = Array.isArray(record.diagnoses) ? [...record.diagnoses] : [];
-  icd9List.value = Array.isArray(record.icd9List) ? [...record.icd9List] : [];
-  diagnosisForm.value = {
-    working_diagnosis: record.diagnosis_form?.working_diagnosis || '',
-    final_diagnosis: record.diagnosis_form?.final_diagnosis || '',
-    procedure_narrative: record.diagnosis_form?.procedure_narrative || ''
-  };
-  procedures.value = Array.isArray(record.procedures) ? [...record.procedures] : [];
-
-  orders.value = {
-    pharmacy: Array.isArray(record.orders?.pharmacy) ? [...record.orders.pharmacy] : [],
-    racikan: Array.isArray(record.orders?.racikan) ? [...record.orders.racikan] : [],
-    lab: Array.isArray(record.orders?.lab) ? [...record.orders.lab] : [],
-    radiology: Array.isArray(record.orders?.radiology) ? [...record.orders.radiology] : [],
-    consult: Array.isArray(record.orders?.consult) ? [...record.orders.consult] : []
-  };
-
-  surgeries.value = {
-    requests: Array.isArray(record.surgeries?.requests) ? [...record.surgeries.requests] : [],
-    report: {
-      pre_op_diagnosis: record.surgeries?.report?.pre_op_diagnosis || '',
-      post_op_diagnosis: record.surgeries?.report?.post_op_diagnosis || '',
-      findings: record.surgeries?.report?.findings || ''
-    }
-  };
-
-  clinicalForm.value.soap = {
-    subjective: record.soap?.subjective || record.clinical_note || '',
-    objective: record.soap?.objective || '',
-    assessment: record.soap?.assessment || '',
-    plan: record.soap?.plan || ''
-  };
-  if (record.vitals) {
-    clinicalForm.value.vitals = { ...clinicalForm.value.vitals, ...record.vitals };
-  }
-  const bpParts = String(clinicalForm.value.vitals.blood_pressure || '').split('/');
-  if (bpParts.length === 2 && !record.vitals?.systole) {
-    clinicalForm.value.vitals.systole = bpParts[0].trim();
-    clinicalForm.value.vitals.diastole = bpParts[1].trim();
-  }
-  if (record.dokter) {
-    clinicalForm.value.dokter = { ...clinicalForm.value.dokter, ...record.dokter };
-  }
-  if (!clinicalForm.value.dokter.chief_complaint && record.clinical_note) {
-    clinicalForm.value.dokter.chief_complaint = record.clinical_note;
-  }
-  if (!clinicalForm.value.dokter.dpjp && record.doctor && record.doctor !== '-') {
-    clinicalForm.value.dokter.dpjp = record.doctor;
-  }
-  if (record.physical) {
-    clinicalForm.value.physical = { ...clinicalForm.value.physical, ...record.physical };
-  }
-  if (record.bidan) {
-    clinicalForm.value.bidan = {
-      ...clinicalForm.value.bidan,
-      ...record.bidan,
-      marriage_rows: Array.isArray(record.bidan.marriage_rows) ? [...record.bidan.marriage_rows] : [],
-      past_pregnancies: Array.isArray(record.bidan.past_pregnancies) ? [...record.bidan.past_pregnancies] : []
-    };
-  }
-  if (record.nursing) {
-    clinicalForm.value.nursing = { ...clinicalForm.value.nursing, ...record.nursing };
-  }
-  if (record.hais) {
-    clinicalForm.value.hais = {
-      logs: Array.isArray(record.hais.logs) ? [...record.hais.logs] : [],
-      modules: {
-        infus: Array.isArray(record.hais.modules?.infus) ? [...record.hais.modules.infus] : [],
-        kateter: Array.isArray(record.hais.modules?.kateter) ? [...record.hais.modules.kateter] : [],
-        tirah_baring: Array.isArray(record.hais.modules?.tirah_baring) ? [...record.hais.modules.tirah_baring] : [],
-        cvp: Array.isArray(record.hais.modules?.cvp) ? [...record.hais.modules.cvp] : [],
-        ett: Array.isArray(record.hais.modules?.ett) ? [...record.hais.modules.ett] : [],
-        operasi: Array.isArray(record.hais.modules?.operasi) ? [...record.hais.modules.operasi] : []
-      }
-    };
-  }
-  if (record.resume) {
-    clinicalForm.value.resume = { ...clinicalForm.value.resume, ...record.resume };
-  }
-  if (!clinicalForm.value.resume.doctor && record.doctor && record.doctor !== '-') {
-    clinicalForm.value.resume.doctor = record.doctor;
-  }
-};
-
-loadPatientData();
-
-watch(() => route.params.id, () => {
-  activeTab.value = 'riwayat';
-  openDropdown.value = null;
-  loadPatientData();
-});
+watch(
+  () => route.params.id,
+  () => {
+    activeTab.value = 'riwayat'
+    openDropdown.value = null
+    loadAll()
+  },
+)
 
 const handleDocumentClick = (e) => {
   if (tabsNavRef.value && !tabsNavRef.value.contains(e.target)) {
-    openDropdown.value = null;
+    openDropdown.value = null
   }
-};
+}
 
 const handleKeydown = (e) => {
   if (e.key === 'Escape') {
-    openDropdown.value = null;
+    openDropdown.value = null
   }
-};
+}
 
 onMounted(() => {
-  document.addEventListener('click', handleDocumentClick);
-  document.addEventListener('keydown', handleKeydown);
-});
+  document.addEventListener('click', handleDocumentClick)
+  document.addEventListener('keydown', handleKeydown)
+})
 
 onBeforeUnmount(() => {
-  document.removeEventListener('click', handleDocumentClick);
-  document.removeEventListener('keydown', handleKeydown);
-});
+  document.removeEventListener('click', handleDocumentClick)
+  document.removeEventListener('keydown', handleKeydown)
+})
 
 const tabMenus = {
   pemeriksaan: [
-    { key: 'bidan', label: 'ASESMEN AWAL BIDAN' },
+    { key: 'bidan', label: 'ASESMEN AWAL BIDAN (NONAKTIF)' },
     { key: 'dokter', label: 'ASESMEN AWAL DOKTER' },
     { key: 'perawat', label: 'ASESMEN AWAL PERAWAT' },
-    { key: 'hais', label: 'MONITOR HAIS' }
+    { key: 'hais', label: 'MONITOR HAIS (TAHAP 2)' },
   ],
   order: [
     { key: 'pharmacy', label: 'RESEP' },
     { key: 'lab', label: 'LABORATORIUM' },
-    { key: 'radiology', label: 'RADIOLOGI' }
+    { key: 'radiology', label: 'RADIOLOGI' },
   ],
   operasi: [
     { key: 'vk', label: 'VK' },
     { key: 'ibs', label: 'IBS' },
-    { key: 'surgery_report', label: 'LAPORAN OPERASI' }
-  ]
-};
+    { key: 'surgery_report', label: 'LAPORAN OPERASI' },
+  ],
+}
 
 const selectTab = (tabKey) => {
-  activeTab.value = tabKey;
-  openDropdown.value = null;
-};
+  activeTab.value = tabKey
+  openDropdown.value = null
+}
 
 const toggleDropdown = (groupKey) => {
-  openDropdown.value = openDropdown.value === groupKey ? null : groupKey;
-};
+  openDropdown.value = openDropdown.value === groupKey ? null : groupKey
+}
 
 const selectSubTab = (groupKey, subKey) => {
-  activeTab.value = groupKey;
+  activeTab.value = groupKey
   activeSubTabs.value = {
     ...activeSubTabs.value,
-    [groupKey]: subKey
-  };
-  openDropdown.value = null;
-};
-
-const syncSession = (partial) => {
-  saveSessionExaminationData(patientSummary.value.id, partial);
-};
-
-const handleSaveAllergy = (note) => {
-  allergyNote.value = note;
-  syncSession({ allergy_note: note });
-  showToast({
-    type: 'success',
-    title: 'Data Alergi Disimpan',
-    message: note
-      ? `Catatan alergi pasien ${patientSummary.value.patient_name} berhasil diperbarui.`
-      : `Catatan alergi pasien ${patientSummary.value.patient_name} telah dikosongkan.`
-  });
-};
-
-const handleSaveClinical = (sectionLabel) => {
-  if (clinicalForm.value.dokter.dpjp) {
-    patientSummary.value.doctor = clinicalForm.value.dokter.dpjp;
-    clinicalForm.value.resume.doctor = clinicalForm.value.dokter.dpjp;
+    [groupKey]: subKey,
   }
-  if (sectionLabel === 'Asesmen Awal Perawat' && clinicalForm.value.nursing.chief_complaint) {
-    clinicalForm.value.dokter.chief_complaint = clinicalForm.value.nursing.chief_complaint;
+  openDropdown.value = null
+}
+
+const handleChangeStatus = async (targetStatus) => {
+  const res = await ws.updateServiceStatus(targetStatus)
+  if (res?.ok) {
+    showToast({
+      type: 'success',
+      title: 'Status Pelayanan Diperbarui',
+      message: `Status kunjungan ${patientSummary.value.patient_name} sekarang ${patientSummary.value.status}.`,
+    })
+  } else if (res?.error) {
+    showToast({
+      type: 'error',
+      title: 'Gagal Memperbarui Status',
+      message: res.error,
+    })
   }
-  syncSession({
-    doctor: patientSummary.value.doctor,
-    blood_type: patientSummary.value.blood_type,
-    vitals: { ...clinicalForm.value.vitals },
-    dokter: { ...clinicalForm.value.dokter },
-    soap: { ...clinicalForm.value.soap },
-    physical: { ...clinicalForm.value.physical },
-    bidan: {
-      ...clinicalForm.value.bidan,
-      marriage_rows: [...clinicalForm.value.bidan.marriage_rows],
-      past_pregnancies: [...clinicalForm.value.bidan.past_pregnancies]
-    },
-    nursing: { ...clinicalForm.value.nursing },
-    hais: { logs: [...clinicalForm.value.hais.logs] }
-  });
-  showToast({
-    type: 'success',
-    title: 'Catatan Klinis Disimpan',
-    message: `Data ${sectionLabel} pasien ${patientSummary.value.patient_name} berhasil diperbarui.`
-  });
-};
+}
 
-const handleAddDiagnosis = (entry) => {
-  diagnoses.value = [...diagnoses.value, entry];
-  syncSession({ diagnoses: diagnoses.value });
-  showToast({ type: 'success', title: 'Diagnosis Ditambahkan', message: `${entry.code} - ${entry.name}` });
-};
-
-const handleRemoveDiagnosis = (id) => {
-  diagnoses.value = diagnoses.value.filter((d) => d.id !== id);
-  syncSession({ diagnoses: diagnoses.value });
-};
-
-const handleAddIcd9 = (entry) => {
-  icd9List.value = [...icd9List.value, entry];
-  syncSession({ icd9List: icd9List.value });
-  showToast({ type: 'success', title: 'ICD-9 Ditambahkan', message: `${entry.code} - ${entry.name}` });
-};
-
-const handleRemoveIcd9 = (id) => {
-  icd9List.value = icd9List.value.filter((p) => p.id !== id);
-  syncSession({ icd9List: icd9List.value });
-};
-
-const handleSaveDiagnosis = () => {
-  syncSession({
-    diagnosis_form: { ...diagnosisForm.value },
-    diagnoses: diagnoses.value.map((d) => ({ ...d })),
-    icd9List: icd9List.value.map((p) => ({ ...p }))
-  });
-  showToast({
-    type: 'success',
-    title: 'Data Diagnosis Disimpan',
-    message: `Diagnosis & pengkodean ICD pasien ${patientSummary.value.patient_name} berhasil diperbarui.`
-  });
-};
-
-const handleAddProcedure = (entry) => {
-  procedures.value = [...procedures.value, entry];
-  syncSession({ procedures: procedures.value });
-  showToast({ type: 'success', title: 'Tindakan Ditambahkan', message: `${entry.name}` });
-};
-
-const handleRemoveProcedure = (id) => {
-  procedures.value = procedures.value.filter((p) => p.id !== id);
-  syncSession({ procedures: procedures.value });
-};
-
-const handleSaveProcedures = () => {
-  syncSession({
-    procedures: procedures.value.map((p) => ({ ...p }))
-  });
-  showToast({
-    type: 'success',
-    title: 'Data Tindakan Disimpan',
-    message: `Daftar tindakan medis pasien ${patientSummary.value.patient_name} berhasil diperbarui.`
-  });
-};
-
-const handleAddOrder = ({ bucket, entry }) => {
-  if (bucket === 'surgery_requests') {
-    surgeries.value = {
-      ...surgeries.value,
-      requests: [...surgeries.value.requests, entry]
-    };
-    syncSession({ surgeries: surgeries.value });
-  } else {
-    orders.value = {
-      ...orders.value,
-      [bucket]: [...(orders.value[bucket] || []), entry]
-    };
-    syncSession({ orders: orders.value });
+const handleSaveAllergy = async (note) => {
+  const res = await ws.saveAllergy(note)
+  if (res?.ok) {
+    showToast({
+      type: 'success',
+      title: 'Data Alergi Disimpan',
+      message: res.note
+        ? `Catatan alergi pasien ${patientSummary.value.patient_name} berhasil disimpan.`
+        : `Catatan alergi pasien ${patientSummary.value.patient_name} dikosongkan.`,
+    })
+  } else if (res?.error) {
+    showToast({
+      type: 'error',
+      title: 'Gagal Menyimpan Alergi',
+      message: res.error,
+    })
   }
-  showToast({ type: 'success', title: 'Permintaan Disimpan', message: 'Order baru telah tercatat pada sesi kunjungan.' });
-};
+}
 
-const handleRemoveOrder = ({ bucket, id }) => {
-  if (bucket === 'surgery_requests') {
-    surgeries.value = {
-      ...surgeries.value,
-      requests: surgeries.value.requests.filter((i) => i.id !== id)
-    };
-    syncSession({ surgeries: surgeries.value });
-  } else {
-    orders.value = {
-      ...orders.value,
-      [bucket]: (orders.value[bucket] || []).filter((i) => i.id !== id)
-    };
-    syncSession({ orders: orders.value });
+const handleSaveClinical = async (role) => {
+  if (role === 'bidan' || role === 'hais') {
+    return
   }
-};
+  const res = await ws.saveClinicalAssessment(role)
+  if (res?.ok) {
+    const label = role === 'perawat' ? 'Asesmen Awal Perawat' : 'Asesmen Awal Dokter'
+    showToast({
+      type: 'success',
+      title: 'Catatan Klinis Disimpan',
+      message: `${label} pasien ${patientSummary.value.patient_name} berhasil disimpan ke server.`,
+    })
+  } else if (res?.error) {
+    showToast({
+      type: 'error',
+      title: 'Gagal Menyimpan Asesmen',
+      message: res.error,
+    })
+  }
+}
 
-const handleSaveResep = () => {
-  syncSession({
-    orders: {
-      ...orders.value,
-      pharmacy: (orders.value.pharmacy || []).map((r) => ({ ...r })),
-      racikan: (orders.value.racikan || []).map((r) => ({ ...r }))
-    }
-  });
-  showToast({
-    type: 'success',
-    title: 'Data Resep Disimpan',
-    message: `Order resep dan racikan pasien ${patientSummary.value.patient_name} berhasil diperbarui.`
-  });
-};
+const doctorUnavailableReason = computed(() => {
+  if (ws.isServiceLocked.value) {
+    return 'Kunjungan sudah berstatus Selesai atau terkunci oleh farmasi/billing. Catatan dalam mode baca-saja.'
+  }
+  if (!ws.staffAvailability.value.dokter || ws.doctors.value.length === 0) {
+    return 'Belum ada dokter aktif pada master dokter.'
+  }
+  return ''
+})
 
-const handleSaveLabOrder = ({ entries }) => {
-  orders.value = {
-    ...orders.value,
-    lab: entries.map((e) => ({ ...e }))
-  };
-  syncSession({ orders: orders.value });
-  showToast({
-    type: 'success',
-    title: 'Data Order Laboratorium Disimpan',
-    message: `${entries.length} pemeriksaan laboratorium pasien ${patientSummary.value.patient_name} berhasil disimpan.`
-  });
-};
+const nurseUnavailableReason = computed(() => {
+  if (ws.isServiceLocked.value) {
+    return 'Kunjungan sudah berstatus Selesai atau terkunci oleh farmasi/billing. Catatan dalam mode baca-saja.'
+  }
+  if (!ws.staffAvailability.value.perawat || ws.nurses.value.length === 0) {
+    return 'Form Asesmen Awal Perawat dinonaktifkan karena belum ada pegawai berjabatan Perawat yang aktif di master pegawai.'
+  }
+  return ''
+})
 
-const handleSaveRadiologyOrder = ({ section, entries }) => {
-  const otherSectionEntries = (orders.value.radiology || []).filter(
-    (item) => (item.section || 'umum') !== section
-  );
-  orders.value = {
-    ...orders.value,
-    radiology: [...otherSectionEntries, ...entries.map((e) => ({ ...e }))]
-  };
-  syncSession({ orders: orders.value });
-  const label = section === 'koas' ? 'Radiologi Koas' : 'Radiologi Umum/Residen';
-  showToast({
-    type: 'success',
-    title: 'Data Order Radiologi Disimpan',
-    message: `${entries.length} pemeriksaan ${label} pasien ${patientSummary.value.patient_name} berhasil disimpan.`
-  });
-};
-
-const handleSaveSurgeryReport = () => {
-  syncSession({ surgeries: surgeries.value });
-  showToast({ type: 'success', title: 'Laporan Operasi Disimpan', message: 'Catatan tindakan operasi berhasil diperbarui.' });
-};
-
-const handlePrintResume = () => {
-  showToast({
-    type: 'info',
-    title: 'Cetak Resume Medis',
-    message: `Menyiapkan dokumen cetak resume medis pasien ${patientSummary.value.patient_name}.`
-  });
-};
-
-const handleCompleteExam = () => {
-  syncSession({ resume: { ...clinicalForm.value.resume } });
-  completeExamination(patientSummary.value.id);
-  patientSummary.value.status = 'Selesai';
-  showToast({
-    type: 'success',
-    title: 'Pemeriksaan Selesai',
-    message: `Status pemeriksaan ${patientSummary.value.patient_name} diperbarui menjadi Selesai.`
-  });
-};
+const bidanUnavailableReason = computed(() => {
+  if (!ws.staffAvailability.value.bidan_schema_mapped && !ws.staffAvailability.value.bidan) {
+    return 'Form Asesmen Awal Bidan dinonaktifkan: tabel trx_pemeriksaan_obsteri_bidan belum memetakan kolom kebidanan dan pegawai berjabatan Bidan belum tersedia.'
+  }
+  if (!ws.staffAvailability.value.bidan) {
+    return 'Form Asesmen Awal Bidan dinonaktifkan karena belum ada pegawai berjabatan Bidan aktif di master pegawai.'
+  }
+  return 'Form Asesmen Awal Bidan belum diaktifkan pada Tahap 1.'
+})
 
 const statusBadgeClass = computed(() => {
-  if (patientSummary.value.status === 'Selesai') return 'status-pill--done';
-  if (patientSummary.value.status === 'Dibatalkan') return 'status-pill--cancel';
-  return 'status-pill--active';
-});
+  if (patientSummary.value.status === 'Selesai') return 'status-pill--done'
+  if (patientSummary.value.status === 'Dibatalkan') return 'status-pill--cancel'
+  return 'status-pill--active'
+})
 
 const goBack = () => {
-  router.push('/pemeriksaan');
-};
+  router.push('/pemeriksaan')
+}
 </script>
 
 <template>
@@ -716,68 +276,102 @@ const goBack = () => {
     </MasterDataPageHeader>
 
     <div class="page-content">
-      <!-- Card 1: DATA PASIEN -->
-      <div class="card patient-info-card">
-        <div class="card-header-bar">
-          <div class="header-left">
-            <div class="header-icon-box" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-                <circle cx="12" cy="7" r="4"></circle>
-              </svg>
-            </div>
-            <div>
-              <h2 class="card-title">DATA PASIEN</h2>
-              <p class="card-subtitle">{{ patientSummary.polyclinic }} &bull; {{ patientSummary.doctor }}</p>
-            </div>
-          </div>
+      <div v-if="ws.isLoadingPatient.value" class="card stage-state-card">
+        <p class="stage-state-text">Memuat data kunjungan pasien...</p>
+      </div>
 
-          <div class="header-chips">
-            <span class="queue-badge-chip font-mono">No. Antrean: {{ patientSummary.queue_number }}</span>
-            <span class="exam-status-pill" :class="statusBadgeClass">{{ patientSummary.status }}</span>
-          </div>
+      <div v-else-if="ws.loadPatientError.value" class="card stage-state-card stage-state-card--error" role="alert">
+        <div>
+          <h2 class="stage-state-title">Gagal Memuat Data Kunjungan</h2>
+          <p class="stage-state-text">{{ ws.loadPatientError.value }}</p>
         </div>
-
-        <div class="patient-summary-body">
-          <div class="patient-kv-list">
-            <div class="kv-row">
-              <span class="kv-label">No. RM</span>
-              <span class="kv-colon">:</span>
-              <span class="kv-value">
-                <span class="rm-tag font-mono">{{ patientSummary.medical_record_number }}</span>
-              </span>
-            </div>
-            <div class="kv-row">
-              <span class="kv-label">Nama</span>
-              <span class="kv-colon">:</span>
-              <span class="kv-value">
-                <strong>{{ patientSummary.patient_name }}</strong>
-                <span class="gender-tag"> ({{ patientSummary.gender }})</span>
-              </span>
-            </div>
-            <div class="kv-row">
-              <span class="kv-label">TTL</span>
-              <span class="kv-colon">:</span>
-              <span class="kv-value">{{ patientSummary.birth_place }}, {{ formatDateDMY(patientSummary.birth_date) }}</span>
-            </div>
-            <div class="kv-row">
-              <span class="kv-label">Alamat</span>
-              <span class="kv-colon">:</span>
-              <span class="kv-value">{{ patientSummary.address }}</span>
-            </div>
-            <div class="kv-row">
-              <span class="kv-label">Jaminan</span>
-              <span class="kv-colon">:</span>
-              <span class="kv-value">
-                <span class="guarantor-tag">{{ formatGuarantorLabel(patientSummary.guarantor_type) }}</span>
-              </span>
-            </div>
-          </div>
+        <div class="stage-state-actions">
+          <button type="button" class="btn-secondary btn-header-back" @click="loadAll">Muat Ulang</button>
+          <button type="button" class="cw-btn-primary" @click="goBack">Kembali ke Daftar</button>
         </div>
       </div>
 
-      <!-- Card 2: Tabbed Clinical Workspace -->
-      <div class="card tabs-workspace-card">
+      <template v-else>
+        <!-- Card 1: DATA PASIEN & STATUS PELAYANAN -->
+        <div class="card patient-info-card">
+          <div class="card-header-bar">
+            <div class="header-left">
+              <div class="header-icon-box" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                  <circle cx="12" cy="7" r="4"></circle>
+                </svg>
+              </div>
+              <div>
+                <h2 class="card-title">DATA PASIEN</h2>
+                <p class="card-subtitle">{{ patientSummary.polyclinic }} &bull; {{ patientSummary.doctor }}</p>
+              </div>
+            </div>
+
+            <div class="header-chips">
+              <span class="queue-badge-chip font-mono">No. Antrean: {{ patientSummary.queue_number }}</span>
+              <span class="exam-status-pill" :class="statusBadgeClass">{{ patientSummary.status }}</span>
+              <button
+                v-if="patientSummary.status === 'Menunggu'"
+                type="button"
+                class="cw-btn-primary btn-status-step"
+                :disabled="ws.savingFlags.value.status"
+                @click="handleChangeStatus('Proses')"
+              >
+                Mulai Periksa
+              </button>
+              <button
+                v-if="patientSummary.status !== 'Selesai' && !ws.isServiceLocked.value"
+                type="button"
+                class="cw-btn-primary btn-status-finish"
+                :disabled="ws.savingFlags.value.status"
+                @click="handleChangeStatus('Ya')"
+              >
+                Selesaikan Pemeriksaan
+              </button>
+            </div>
+          </div>
+
+          <div class="patient-summary-body">
+            <div class="patient-kv-list">
+              <div class="kv-row">
+                <span class="kv-label">No. RM</span>
+                <span class="kv-colon">:</span>
+                <span class="kv-value">
+                  <span class="rm-tag font-mono">{{ patientSummary.medical_record_number }}</span>
+                </span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-label">Nama</span>
+                <span class="kv-colon">:</span>
+                <span class="kv-value">
+                  <strong>{{ patientSummary.patient_name }}</strong>
+                  <span class="gender-tag"> ({{ patientSummary.gender }})</span>
+                </span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-label">TTL</span>
+                <span class="kv-colon">:</span>
+                <span class="kv-value">{{ patientSummary.birth_place }}, {{ formatDateDMY(patientSummary.birth_date) }}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-label">Alamat</span>
+                <span class="kv-colon">:</span>
+                <span class="kv-value">{{ patientSummary.address }}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-label">Jaminan</span>
+                <span class="kv-colon">:</span>
+                <span class="kv-value">
+                  <span class="guarantor-tag">{{ formatGuarantorLabel(patientSummary.guarantor_type) }}</span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 2: Tabbed Clinical Workspace -->
+        <div class="card tabs-workspace-card">
         <div ref="tabsNavRef" class="clinical-tabs-bar" role="tablist" aria-label="Menu Pemeriksaan Pasien">
           <!-- Tab 1: RIWAYAT -->
           <button
@@ -947,7 +541,7 @@ const goBack = () => {
         </div>
 
         <!-- Tab Content Body -->
-        <div class="clinical-tabs-body">
+        <div :key="ws.workspaceVisitKey.value" class="clinical-tabs-body">
           <ExaminationTabHistory
             v-if="activeTab === 'riwayat'"
             :visit-history="patientSummary.visit_history"
@@ -956,6 +550,8 @@ const goBack = () => {
           <ExaminationTabAllergy
             v-else-if="activeTab === 'alergi'"
             :allergy-note="allergyNote"
+            :saving="ws.savingFlags.value.allergy"
+            :disabled="ws.isSaveLocked.value"
             @save-allergy="handleSaveAllergy"
           />
 
@@ -964,121 +560,30 @@ const goBack = () => {
             :sub-tab="activeSubTabs.pemeriksaan"
             :patient="patientSummary"
             :clinical-form="clinicalForm"
-            :surgeries="surgeries"
-            :default-unit="patientSummary.polyclinic"
-            :default-doctor="patientSummary.doctor"
-            :doctors="mockDoctors"
-            :midwives="mockMidwives"
-            :physical-history="mockBidanPhysicalHistory"
+            :doctors="ws.doctors.value"
+            :nurses="ws.nurses.value"
+            :midwives="ws.midwives.value"
+            :saving="ws.savingFlags.value.clinical"
+            :disabled="ws.isSaveLocked.value"
+            :can-use-doctor="ws.canUseDoctorForm.value"
+            :can-use-nurse="ws.canUseNurseForm.value"
+            :can-use-bidan="ws.canUseBidanForm.value"
+            :doctor-unavailable-reason="doctorUnavailableReason"
+            :nurse-unavailable-reason="nurseUnavailableReason"
+            :bidan-unavailable-reason="bidanUnavailableReason"
             @save-clinical="handleSaveClinical"
           />
 
-          <ExaminationTabDiagnosis
-            v-else-if="activeTab === 'diagnosis'"
-            :initial-diagnosis="patientSummary.initial_diagnosis"
-            :diagnosis-form="diagnosisForm"
-            :diagnoses="diagnoses"
-            :icd9-list="icd9List"
-            :icd10-catalog="mockIcd10Catalog"
-            :icd9-catalog="mockIcd9Catalog"
-            @add-diagnosis="handleAddDiagnosis"
-            @remove-diagnosis="handleRemoveDiagnosis"
-            @add-icd9="handleAddIcd9"
-            @remove-icd9="handleRemoveIcd9"
-            @save-diagnosis="handleSaveDiagnosis"
-          />
-
-          <ExaminationTabProcedures
-            v-else-if="activeTab === 'tindakan'"
-            :procedures="procedures"
-            :procedure-catalog="mockClinicalProcedures"
-            :package-catalog="mockProcedurePackages"
-            :doctors="mockDoctors"
-            :paramedics="mockParamedics"
-            :default-doctor="patientSummary.doctor"
-            @add-procedure="handleAddProcedure"
-            @remove-procedure="handleRemoveProcedure"
-            @save-procedures="handleSaveProcedures"
-          />
-
-          <ExaminationTabOrderResep
-            v-else-if="activeTab === 'order' && activeSubTabs.order === 'pharmacy'"
-            :orders="orders"
-            :medicines-catalog="mockMedicinesCatalog"
-            :package-catalog="mockPrescriptionPackages"
-            :prescription-history="mockPrescriptionHistory"
-            @add-order="handleAddOrder"
-            @remove-order="handleRemoveOrder"
-            @save-resep="handleSaveResep"
-          />
-
-          <ExaminationTabOrderLab
-            v-else-if="activeTab === 'order' && activeSubTabs.order === 'lab'"
-            :orders="orders"
-            :lab-catalog="mockLaboratoryCatalog"
-            :doctors="mockDoctors"
-            :lab-dpjp-doctors="mockLabDpjpDoctors"
-            :lab-staff="mockLabClinicalStaff"
-            :lab-history="mockLabHistory"
-            :default-doctor="patientSummary.doctor"
-            @save-lab-order="handleSaveLabOrder"
-            @remove-order="handleRemoveOrder"
-          />
-
-          <ExaminationTabOrderRadiologi
-            v-else-if="activeTab === 'order' && activeSubTabs.order === 'radiology'"
-            :orders="orders"
-            :radiology-catalog="mockRadiologyCatalog"
-            :radiology-history="mockRadiologyHistory"
-            @save-radiology-order="handleSaveRadiologyOrder"
-            @remove-order="handleRemoveOrder"
-          />
-
-          <ExaminationTabOperasiSchedule
-            v-else-if="activeTab === 'operasi' && (activeSubTabs.operasi === 'vk' || activeSubTabs.operasi === 'ibs')"
-            :key="activeSubTabs.operasi"
-            :unit="activeSubTabs.operasi === 'vk' ? 'VK' : 'IBS'"
-            :title="activeSubTabs.operasi === 'vk' ? 'OPERASI VK' : 'IBS'"
-            :id-prefix="activeSubTabs.operasi"
-            :surgeries="surgeries"
-            :doctors="mockDoctors"
-            :schedule-options="activeSubTabs.operasi === 'vk' ? mockVkSurgeryOptions : mockIbsSurgeryOptions"
-            :default-doctor="patientSummary.doctor"
-            @add-order="handleAddOrder"
-            @remove-order="handleRemoveOrder"
-          />
-
-          <ExaminationTabOperasiLaporan
-            v-else-if="activeTab === 'operasi' && activeSubTabs.operasi === 'surgery_report'"
-            :surgeries="surgeries"
-            @save-surgery-report="handleSaveSurgeryReport"
-          />
-
-          <ExaminationTabResume
-            v-else-if="activeTab === 'resume'"
-            :patient="patientSummary"
-            :allergy-note="allergyNote"
-            :clinical-form="clinicalForm"
-            :diagnosis-form="diagnosisForm"
-            :diagnoses="diagnoses"
-            :icd9-list="icd9List"
-            :procedures="procedures"
-            :orders="orders"
-            :doctors="mockDoctors"
-            :paramedics="mockParamedics"
-            @print-resume="handlePrintResume"
-            @complete-examination="handleCompleteExam"
-          />
-
-          <ExaminationTabBilling
-            v-else
-            :patient="patientSummary"
-            :procedures="procedures"
-            :orders="orders"
-            @complete-examination="handleCompleteExam"
-          />
+          <div v-else class="stage-two-deferred-box" role="status">
+            <h3 class="stage-two-title">Tahap Berikutnya — Belum Diaktifkan</h3>
+            <p class="stage-two-text">
+              Tab Diagnosis ICD-10/ICD-9, Tindakan, Order (Resep/Lab/Radiologi), Operasi, Resume Medis, dan Tagihan
+              akan diaktifkan setelah skema transaksi dan lookup masing-masing terhubung pada Tahap 2.
+            </p>
+          </div>
         </div>
       </div>
+      </template>
     </div>
   </div>
 </template>
@@ -1499,5 +1004,63 @@ const goBack = () => {
   .kv-row {
     grid-template-columns: 78px 12px 1fr;
   }
+}
+
+.stage-state-card {
+  padding: 1.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.stage-state-card--error {
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.stage-state-title {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #991b1b;
+}
+
+.stage-state-text {
+  margin: 0;
+  font-size: 0.875rem;
+  color: #475569;
+}
+
+.stage-state-actions {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.stage-two-deferred-box {
+  padding: 1.25rem;
+  border-radius: 10px;
+  border: 1px solid #fde68a;
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.stage-two-title {
+  margin: 0 0 0.35rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.stage-two-text {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.btn-status-step,
+.btn-status-finish {
+  height: 34px;
+  padding: 0 0.85rem;
+  font-size: 0.78rem;
 }
 </style>

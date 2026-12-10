@@ -1,0 +1,237 @@
+<?php
+
+namespace App\Actions\Admission;
+
+use App\Enums\ActiveFlag;
+use App\Enums\GuarantorType;
+use App\Models\Admission\Admission;
+use App\Models\Admission\Queue;
+use App\Models\Admission\Visit;
+use App\Models\MasterData\Doctor;
+use App\Models\MasterData\Guarantor;
+use App\Models\MasterData\Polyclinic;
+use App\Models\MasterData\ReferralSource;
+use App\Models\Registration\Patient;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+
+final class UpdateAdmission
+{
+    public function __construct(private readonly QueueNumberAllocator $allocator) {}
+
+    /** @param array<string, mixed> $payload */
+    public function handle(int $admissionId, array $payload): Admission
+    {
+        return $this->allocator->withLock(function () use ($admissionId, $payload): Admission {
+            return DB::transaction(function () use ($admissionId, $payload): Admission {
+                $admission = Admission::query()
+                    ->whereKey($admissionId)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $admission instanceof Admission) {
+                    throw new NotFoundHttpException('Data admisi tidak ditemukan.');
+                }
+
+                $patient = Patient::query()->whereKey($admission->id_pasien)->first();
+                if (! $patient instanceof Patient) {
+                    throw new NotFoundHttpException('Data pasien untuk admisi ini tidak ditemukan.');
+                }
+
+                if (($payload['visit_id'] ?? null) !== null) {
+                    $visit = Visit::query()
+                        ->where('id_admisi', $admission->id)
+                        ->whereKey((int) $payload['visit_id'])
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (! $visit instanceof Visit) {
+                        throw ValidationException::withMessages([
+                            'visit_id' => ['Kunjungan tidak sesuai dengan admisi yang dipilih.'],
+                        ]);
+                    }
+                } else {
+                    $visit = Visit::query()
+                        ->where('id_admisi', $admission->id)
+                        ->orderByDesc('id')
+                        ->lockForUpdate()
+                        ->first();
+                }
+
+                if (! $visit instanceof Visit) {
+                    throw new NotFoundHttpException('Data kunjungan untuk admisi ini tidak ditemukan.');
+                }
+
+                $newPolyclinicId = (int) $payload['polyclinic_id'];
+                $newDoctorId = (int) $payload['doctor_id'];
+                $oldPolyclinicId = (int) $visit->id_poliklinik;
+                $oldDoctorId = (int) $visit->id_dokter;
+
+                if ($visit->isServiceLocked()) {
+                    if ($newPolyclinicId !== $oldPolyclinicId || $newDoctorId !== $oldDoctorId) {
+                        throw ValidationException::withMessages([
+                            'polyclinic_id' => ['Pelayanan, farmasi, atau billing pasien sudah diproses. Data poliklinik dan dokter dikunci.'],
+                        ]);
+                    }
+                } elseif ($visit->isInProgress() && $newPolyclinicId !== $oldPolyclinicId) {
+                    throw ValidationException::withMessages([
+                        'polyclinic_id' => ['Pasien sedang dalam proses pemeriksaan klinis di poliklinik. Perubahan poliklinik dibatasi.'],
+                    ]);
+                }
+
+                $polyclinic = Polyclinic::query()->whereKey($newPolyclinicId)->lockForUpdate()->first();
+                if (! $polyclinic instanceof Polyclinic || ($newPolyclinicId !== $oldPolyclinicId && $polyclinic->status !== ActiveFlag::Active)) {
+                    throw ValidationException::withMessages([
+                        'polyclinic_id' => ['Poliklinik yang dipilih tidak ditemukan atau tidak aktif.'],
+                    ]);
+                }
+
+                $doctor = Doctor::query()->whereKey($newDoctorId)->lockForUpdate()->first();
+                if (! $doctor instanceof Doctor || ($newDoctorId !== $oldDoctorId && $doctor->status !== ActiveFlag::Active)) {
+                    throw ValidationException::withMessages([
+                        'doctor_id' => ['Dokter yang dipilih tidak ditemukan atau tidak aktif.'],
+                    ]);
+                }
+
+                $guarantorId = (int) $payload['guarantor_id'];
+                $guarantor = Guarantor::query()->whereKey($guarantorId)->lockForUpdate()->first();
+                if (! $guarantor instanceof Guarantor || ($guarantorId !== (int) $admission->id_jenis_asuransi && ! $guarantor->isActive())) {
+                    throw ValidationException::withMessages([
+                        'guarantor_id' => ['Jenis asuransi / penjamin tidak ditemukan atau tidak aktif.'],
+                    ]);
+                }
+
+                $referralSource = null;
+                if (($payload['referral_source_id'] ?? null) !== null) {
+                    $refId = (int) $payload['referral_source_id'];
+                    $referralSource = ReferralSource::query()->whereKey($refId)->lockForUpdate()->first();
+                    if (! $referralSource instanceof ReferralSource || ($refId !== (int) $admission->id_asal_rujukan && ! $referralSource->isActive())) {
+                        throw ValidationException::withMessages([
+                            'referral_source_id' => ['Asal rujukan tidak ditemukan atau tidak aktif.'],
+                        ]);
+                    }
+                }
+
+                $oldDate = $admission->waktu_admisi?->format('Y-m-d') ?? now('Asia/Jakarta')->format('Y-m-d');
+                $newDate = (string) $payload['admission_date'];
+                $newDatetime = (string) $payload['admission_datetime'];
+
+                $clinicOrDoctorOrDateChanged = $newPolyclinicId !== $oldPolyclinicId
+                    || $newDoctorId !== $oldDoctorId
+                    || ($payload['has_date_change'] && $newDate !== $oldDate);
+
+                if ($clinicOrDoctorOrDateChanged && ! $visit->isServiceLocked()) {
+                    if (! $this->allocator->ensureScheduledDoctor($polyclinic->id, $doctor->id, $newDate)) {
+                        throw ValidationException::withMessages([
+                            'doctor_id' => ['Dokter yang dipilih tidak memiliki jadwal praktik aktif pada poliklinik dan tanggal tersebut.'],
+                        ]);
+                    }
+                }
+
+                $clinicOrDateChanged = $newPolyclinicId !== $oldPolyclinicId || ($payload['has_date_change'] && $newDate !== $oldDate);
+                if ($clinicOrDateChanged && $this->allocator->hasActiveDuplicateVisit($patient->id, $polyclinic->id, $newDate, $admission->id)) {
+                    throw ValidationException::withMessages([
+                        'polyclinic_id' => ['Pasien sudah memiliki kunjungan aktif pada poliklinik dan tanggal yang sama.'],
+                    ]);
+                }
+
+                $isSelfPay = $guarantor->type === GuarantorType::Umum;
+                $insuranceNumber = $isSelfPay ? '' : (string) ($payload['insurance_number'] ?? '');
+
+                $referralName = $payload['referral_name'] ?? null;
+                if ($referralSource !== null && $this->isSelfReferral($referralSource)) {
+                    $referralName = null;
+                }
+
+                $kodeBooking = $payload['kode_booking'] ?? null;
+
+                $admissionUpdates = [
+                    'id_jenis_asuransi' => $guarantor->id,
+                    'no_bpjs' => $insuranceNumber,
+                    'waktu_admisi' => $newDatetime,
+                    'cara_masuk' => (string) ($payload['cara_masuk'] ?? $admission->cara_masuk ?? 'poliklinik'),
+                    'id_asal_rujukan' => $referralSource?->id,
+                    'asal_rujukan' => $referralName,
+                    'keterangan' => $payload['notes'] ?? null,
+                    'kode_booking' => $kodeBooking,
+                ];
+
+                if ($payload['has_emergency_contact']) {
+                    $emergency = is_array($payload['emergency_contact'] ?? null) ? $payload['emergency_contact'] : [];
+                    $admissionUpdates['nama_keluarga_dekat'] = $emergency['name'] ?? null;
+                    $admissionUpdates['hubungan_keluarga_dekat'] = $emergency['relationship'] ?? null;
+                    $admissionUpdates['nohp_keluarga_dekat'] = $emergency['phone'] ?? null;
+                    $admissionUpdates['alamat_keluarga_dekat'] = $emergency['address'] ?? null;
+                }
+
+                $admission->update($admissionUpdates);
+
+                $visitUpdates = [
+                    'id_poliklinik' => $polyclinic->id,
+                    'id_dokter' => $doctor->id,
+                    'kode_booking' => is_string($kodeBooking) && $kodeBooking !== '' ? mb_substr($kodeBooking, 0, 15) : null,
+                ];
+                if ($payload['case_type'] !== null) {
+                    $visitUpdates['kasus'] = $payload['case_type'];
+                }
+                $visit->update($visitUpdates);
+
+                $queue = Queue::query()
+                    ->where('id_admisi', $admission->id)
+                    ->where('id_visit', $visit->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($queue instanceof Queue) {
+                    $queueUpdates = [
+                        'id_poliklinik' => $polyclinic->id,
+                        'id_dokter' => $doctor->id,
+                        'tanggal' => $newDate,
+                        'is_jkn' => $guarantor->type === GuarantorType::Bpjs ? 1 : 0,
+                        'kode_booking' => is_string($kodeBooking) && $kodeBooking !== '' ? mb_substr($kodeBooking, 0, 20) : null,
+                        'jenis_asuransi' => $guarantor->type !== null ? strtolower($guarantor->type->value) : 'umum',
+                        'no_bpjs' => $insuranceNumber !== '' ? mb_substr($insuranceNumber, 0, 15) : '',
+                    ];
+
+                    if ($clinicOrDateChanged) {
+                        $queueUpdates['no_antrian'] = $this->allocator->nextNumber($polyclinic->id, $newDate, true);
+                    }
+
+                    $queue->update($queueUpdates);
+                } else {
+                    $queueNumber = $this->allocator->nextNumber($polyclinic->id, $newDate, true);
+                    Queue::create([
+                        'id_poliklinik' => $polyclinic->id,
+                        'no_rm' => $patient->no_rm,
+                        'id_dokter' => $doctor->id,
+                        'no_antrian' => $queueNumber,
+                        'tanggal' => $newDate,
+                        'id_admisi' => $admission->id,
+                        'id_visit' => $visit->id,
+                        'dilayani' => '0',
+                        'status_panggil' => '0',
+                        'status' => ActiveFlag::Active,
+                        'is_jkn' => $guarantor->type === GuarantorType::Bpjs ? 1 : 0,
+                        'kode_booking' => is_string($kodeBooking) && $kodeBooking !== '' ? mb_substr($kodeBooking, 0, 20) : null,
+                        'id_pasien' => $patient->id,
+                        'jenis_asuransi' => $guarantor->type !== null ? strtolower($guarantor->type->value) : 'umum',
+                        'jenis_antrian' => 'Onsite',
+                        'no_bpjs' => $insuranceNumber !== '' ? mb_substr($insuranceNumber, 0, 15) : '',
+                        'created_at' => now('Asia/Jakarta')->format('Y-m-d H:i:s'),
+                    ]);
+                }
+
+                return $this->allocator->refreshAdmission($admission);
+            });
+        });
+    }
+
+    private function isSelfReferral(ReferralSource $source): bool
+    {
+        $code = strtoupper((string) ($source->kode ?? ''));
+        $name = (string) ($source->nama ?? '');
+
+        return $code === 'DS' || preg_match('/datang sendiri|sendiri|self/i', $name) === 1;
+    }
+}

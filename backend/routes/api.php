@@ -1,9 +1,12 @@
 <?php
 
+use App\Http\Controllers\Api\V1\Admission\AdmissionController;
 use App\Http\Controllers\Api\V1\Auth\ActiveGroupController;
 use App\Http\Controllers\Api\V1\Auth\LoginController;
 use App\Http\Controllers\Api\V1\Auth\LogoutController;
 use App\Http\Controllers\Api\V1\Auth\MeController;
+use App\Http\Controllers\Api\V1\Billing\BillingController;
+use App\Http\Controllers\Api\V1\Examination\ExaminationController;
 use App\Http\Controllers\Api\V1\Logistics\GoodsIssueController;
 use App\Http\Controllers\Api\V1\Logistics\InvoiceController;
 use App\Http\Controllers\Api\V1\Logistics\PosSaleController;
@@ -85,6 +88,7 @@ use App\Http\Controllers\Api\V1\MasterData\RadiologyItemGroupOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\RadiologyItemOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\RadiologyTypeController;
 use App\Http\Controllers\Api\V1\MasterData\RadiologyTypeOptionsController;
+use App\Http\Controllers\Api\V1\MasterData\ReferralSourceOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\RegencyController;
 use App\Http\Controllers\Api\V1\MasterData\RegencyOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\ReportGroupOptionsController;
@@ -107,6 +111,10 @@ use App\Http\Controllers\Api\V1\MasterData\WardController;
 use App\Http\Controllers\Api\V1\MasterData\WardOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\WarehouseController;
 use App\Http\Controllers\Api\V1\MasterData\WarehouseOptionsController;
+use App\Http\Controllers\Api\V1\Registration\PatientController;
+use App\Models\Admission\Admission;
+use App\Models\Billing\Billing;
+use App\Models\Examination\ClinicalExamination;
 use App\Models\Logistics\GoodsIssue;
 use App\Models\Logistics\Invoice;
 use App\Models\Logistics\StockLog;
@@ -158,13 +166,62 @@ use App\Models\MasterData\TariffType;
 use App\Models\MasterData\Village;
 use App\Models\MasterData\Ward;
 use App\Models\MasterData\Warehouse;
+use App\Models\Registration\Patient;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->name('v1.')->group(function () {
     Route::post('auth/login', LoginController::class)->middleware('throttle:login')->name('auth.login');
 
     Route::middleware('auth:sanctum')->group(function () {
-        $staffAddressMenus = ['masterdata/pegawai/', 'masterdata/dokter/'];
+        $staffAddressMenus = ['masterdata/pegawai/', 'masterdata/dokter/', Patient::MENU_LINK];
+
+        Route::middleware('menu:'.Patient::MENU_LINK)->group(function () {
+            Route::prefix('patients')->name('patients.')->where(['patient' => '[0-9]+'])->group(function () {
+                Route::get('/', [PatientController::class, 'index'])->name('index');
+                Route::post('/', [PatientController::class, 'store'])->name('store');
+            });
+        });
+
+        Route::middleware('menu:'.implode(',', [Patient::MENU_LINK, Admission::MENU_LINK]))->group(function () {
+            Route::prefix('patients')->name('patients.')->where(['patient' => '[0-9]+'])->group(function () {
+                Route::get('search', [PatientController::class, 'search'])->name('search');
+                Route::get('{patient}', [PatientController::class, 'show'])->name('show');
+            });
+        });
+
+        Route::middleware('menu:'.Admission::MENU_LINK)->group(function () {
+            Route::prefix('admissions')->name('admissions.')->where(['admission' => '[0-9]+'])->group(function () {
+                Route::get('next-queue', [AdmissionController::class, 'nextQueue'])->name('next-queue');
+                Route::get('/', [AdmissionController::class, 'index'])->name('index');
+                Route::post('/', [AdmissionController::class, 'store'])->name('store');
+                Route::get('{admission}', [AdmissionController::class, 'show'])->name('show');
+                Route::match(['put', 'patch'], '{admission}', [AdmissionController::class, 'update'])->name('update');
+                Route::post('{admission}/cancel', [AdmissionController::class, 'cancel'])->name('cancel');
+                Route::delete('{admission}', [AdmissionController::class, 'destroy'])->name('destroy');
+            });
+        });
+
+        Route::get('lookups/referral-sources', ReferralSourceOptionsController::class)->name('lookups.referral-sources')
+            ->middleware('menu:'.Admission::MENU_LINK);
+
+        Route::middleware('menu:'.ClinicalExamination::MENU_LINK)->group(function () {
+            Route::prefix('examinations')->name('examinations.')->where(['visit' => '[0-9]+'])->group(function () {
+                Route::get('/', [ExaminationController::class, 'index'])->name('index');
+                Route::get('{visit}', [ExaminationController::class, 'show'])->name('show');
+                Route::put('{visit}/status', [ExaminationController::class, 'updateStatus'])->name('status');
+                Route::match(['put', 'post'], '{visit}/vitals', [ExaminationController::class, 'saveVitals'])->name('vitals');
+                Route::match(['put', 'post'], '{visit}/clinical', [ExaminationController::class, 'saveClinical'])->name('clinical');
+                Route::get('{visit}/allergies', [ExaminationController::class, 'allergies'])->name('allergies.show');
+                Route::match(['put', 'post'], '{visit}/allergies', [ExaminationController::class, 'saveAllergies'])->name('allergies.save');
+            });
+        });
+
+        Route::middleware('menu:'.Billing::MENU_LINK)->group(function () {
+            Route::prefix('billings')->name('billings.')->where(['visit' => '[0-9]+'])->group(function () {
+                Route::get('/', [BillingController::class, 'index'])->name('index');
+                Route::get('{visit}', [BillingController::class, 'show'])->name('show');
+            });
+        });
 
         Route::get('auth/me', MeController::class)->name('auth.me');
         Route::put('auth/active-group', ActiveGroupController::class)->name('auth.active-group');
@@ -221,8 +278,10 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::patch('guarantors/{guarantor}/status', [GuarantorController::class, 'status'])->name('guarantors.status');
                 Route::apiResource('guarantors', GuarantorController::class);
             });
-            Route::get('lookups/guarantors', GuarantorOptionsController::class)->name('lookups.guarantors');
         });
+
+        Route::get('lookups/guarantors', GuarantorOptionsController::class)->name('lookups.guarantors')
+            ->middleware('menu:'.implode(',', [Guarantor::MENU_LINK, Patient::MENU_LINK, Admission::MENU_LINK, Billing::MENU_LINK]));
 
         Route::middleware('menu:'.ServiceType::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['service_type' => '[0-9]+'])->group(function () {
@@ -277,13 +336,13 @@ Route::prefix('v1')->name('v1.')->group(function () {
         });
 
         Route::get('lookups/doctors', DoctorOptionsController::class)->name('lookups.doctors')
-            ->middleware('menu:'.implode(',', [Doctor::MENU_LINK, DoctorSchedule::MENU_LINK]));
+            ->middleware('menu:'.implode(',', [Doctor::MENU_LINK, DoctorSchedule::MENU_LINK, Admission::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::get('lookups/specializations', SpecializationOptionsController::class)->name('lookups.specializations')
             ->middleware('menu:'.implode(',', [Doctor::MENU_LINK, Specialization::MENU_LINK]));
 
         Route::get('lookups/polyclinics', PolyclinicOptionsController::class)->name('lookups.polyclinics')
-            ->middleware('menu:'.implode(',', [Polyclinic::MENU_LINK, DoctorSchedule::MENU_LINK, 'masterdata/tindakan/']));
+            ->middleware('menu:'.implode(',', [Polyclinic::MENU_LINK, DoctorSchedule::MENU_LINK, 'masterdata/tindakan/', Admission::MENU_LINK, ClinicalExamination::MENU_LINK, Billing::MENU_LINK]));
 
         Route::middleware('menu:'.DoctorSchedule::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['doctor_schedule' => '[0-9]+'])->group(function () {
@@ -300,7 +359,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
         });
 
         Route::get('lookups/employees', EmployeeOptionsController::class)->name('lookups.employees')
-            ->middleware('menu:'.implode(',', [Employee::MENU_LINK, ProcedureUserMapping::MENU_LINK, GoodsIssue::MENU_LINK, GoodsIssue::POS_SALE_MENU_LINK]));
+            ->middleware('menu:'.implode(',', [Employee::MENU_LINK, ProcedureUserMapping::MENU_LINK, GoodsIssue::MENU_LINK, GoodsIssue::POS_SALE_MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::get('lookups/positions', PositionOptionsController::class)->name('lookups.positions')
             ->middleware('menu:'.implode(',', [Employee::MENU_LINK, Position::MENU_LINK]));

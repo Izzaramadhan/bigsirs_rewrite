@@ -1,321 +1,138 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
-import MasterDataDeleteDialog from '@/components/master-data/shared/MasterDataDeleteDialog.vue';
-import AppToast from '@/components/common/AppToast.vue';
-import RegistrationPatientSearchCard from './components/RegistrationPatientSearchCard.vue';
-import RegistrationQueueCard from './components/RegistrationQueueCard.vue';
-import RegistrationPatientListCard from './components/RegistrationPatientListCard.vue';
-import SatuSehatKycModal from './components/SatuSehatKycModal.vue';
+import { useToast } from '@/composables/core/useToast';
+import { classifyPatientApiError } from '@/composables/registration/patient.helpers';
+import { usePatients } from '@/composables/registration/usePatients';
+import { usePatientSearch } from '@/composables/usePatientSearch';
 import PatientDetailModal from './components/PatientDetailModal.vue';
-import AdmissionNewModal from '@/views/admission/components/AdmissionNewModal.vue';
-import AdmissionEditModal from '@/views/admission/components/AdmissionEditModal.vue';
-import AdmissionPrintModal from '@/views/admission/components/AdmissionPrintModal.vue';
-import { useAdmissions } from '@/composables/useAdmissions';
-import { mockPatients } from '@/mocks/patients';
+import RegistrationPatientListCard from './components/RegistrationPatientListCard.vue';
+import RegistrationPatientSearchCard from './components/RegistrationPatientSearchCard.vue';
+import SatuSehatKycModal from './components/SatuSehatKycModal.vue';
 
 const router = useRouter();
+const toast = useToast();
 
 const {
-  paginatedAdmissions,
-  paginationInfo,
-  pagination,
-  searchQuery,
-  filters,
-  sort,
-  nextQueueNumber,
-  loading,
-  mockPolyclinics,
-  mockDoctors,
-  setSort,
-  setPage,
+  keyword: patientKeyword,
+  birthDate: patientBirthDate,
+  results: patientResults,
+  hasSearched: hasSearchedPatient,
+  validationError: searchValidationError,
+  error: searchError,
+  loading: isSearchingPatient,
+  meta: searchMeta,
+  search: executePatientSearch,
+  reset: resetPatientSearch
+} = usePatientSearch();
+
+const {
+  rows: patientListRows,
+  loading: patientTableLoading,
+  loadError: patientTableError,
+  guarantors,
+  guarantorsLoading,
+  guarantorsError,
+  filters: tableFilters,
+  sort: patientTableSort,
+  meta: tableMeta,
+  fetchGuarantors,
+  fetchList: loadPatientTable,
+  setGuarantorFilter,
+  setTableSearch,
+  resetFilters: resetListFilter,
   setPerPage,
-  updateAdmission,
-  deleteAdmission,
-  addAdmission
-} = useAdmissions();
+  setPage,
+  toggleSort,
+  fetchPatientDetail
+} = usePatients();
 
-// Search Form State (FORM PENCARIAN PASIEN)
-const patientKeyword = ref('');
-const patientBirthDate = ref('');
-const patientResults = ref([]);
-const hasSearchedPatient = ref(false);
-const searchValidationError = ref('');
-
-// Antrean Pendaftaran Counter State (P001, P002, ...)
-const queueNumberIndex = ref(1);
-const formattedQueueNumber = computed(() => {
-  return `P${String(queueNumberIndex.value).padStart(3, '0')}`;
-});
-
-// Modals & Active Item State
 const isKycModalOpen = ref(false);
 const isPatientDetailOpen = ref(false);
-const isNewAdmissionOpen = ref(false);
-const isEditAdmissionOpen = ref(false);
-const isPrintModalOpen = ref(false);
-const isDeleteDialogOpen = ref(false);
-
 const patientInDetail = ref(null);
-const selectedPatientForAdmission = ref(null);
-const activeAdmission = ref(null);
-const printDocType = ref('No. Antrean');
+const isDetailLoading = ref(false);
+const detailError = ref('');
 
-// Toast Notification State
-const toast = ref({
-  show: false,
-  type: 'success',
-  title: '',
-  message: ''
+let tableSearchTimer = null;
+
+onBeforeUnmount(() => {
+  clearTimeout(tableSearchTimer);
 });
 
-const showToast = ({ type = 'success', title, message }) => {
-  toast.value = {
-    show: true,
-    type,
-    title,
-    message
-  };
-};
+const handleSearchPatient = async (targetPage = 1) => {
+  const result = await executePatientSearch(targetPage);
+  if (result.stale) return;
 
-const closeToast = () => {
-  toast.value.show = false;
-};
-
-// Search Handler (FORM PENCARIAN PASIEN)
-const handleSearchPatient = () => {
-  const q = patientKeyword.value.trim().toLowerCase();
-  const bd = patientBirthDate.value.trim();
-
-  if (!q && !bd) {
-    searchValidationError.value =
-      'Masukkan minimal No. KTP/NIK, No. RM, Nama Pasien, atau Tanggal Lahir.';
-    showToast({
-      type: 'warning',
-      title: 'Kata Kunci Kosong',
-      message: searchValidationError.value
-    });
+  if (!result.ok) {
+    if (result.reason === 'validation_error') {
+      toast.error(result.message, result.title || 'Validasi Pencarian');
+      return;
+    }
+    toast.error(result.message, 'Gagal Mencari Data');
     return;
   }
 
-  if (q && q.length < 2 && !bd) {
-    searchValidationError.value =
-      'Masukkan minimal 2 karakter untuk mencari berdasarkan No. KTP/NIK, No. RM, atau Nama.';
-    showToast({
-      type: 'warning',
-      title: 'Kata Kunci Terlalu Pendek',
-      message: searchValidationError.value
-    });
-    return;
-  }
-
-  searchValidationError.value = '';
-
-  const matches = mockPatients.filter((p) => {
-    const matchKeyword =
-      !q ||
-      (p.name && p.name.toLowerCase().includes(q)) ||
-      (p.nik && p.nik.toLowerCase().includes(q)) ||
-      (p.medical_record_number && p.medical_record_number.toLowerCase().includes(q));
-
-    const matchDate = !bd || p.birth_date === bd;
-    return matchKeyword && matchDate;
-  });
-
-  patientResults.value = matches;
-  hasSearchedPatient.value = true;
-
-  if (matches.length === 0) {
-    showToast({
-      type: 'info',
-      title: 'Data Tidak Ditemukan',
-      message: 'Tidak ada data pasien yang cocok. Anda dapat mendaftarkan pasien baru.'
-    });
+  if (searchMeta.total === 0) {
+    toast.success(
+      'Tidak ada data pasien yang cocok. Anda dapat mendaftarkan pasien baru.',
+      'Data Tidak Ditemukan'
+    );
   } else {
-    showToast({
-      type: 'success',
-      title: 'Pencarian Berhasil',
-      message: `Ditemukan ${matches.length} data pasien terdaftar.`
-    });
+    toast.success(`Ditemukan ${searchMeta.total} data pasien terdaftar.`, 'Pencarian Berhasil');
   }
-};
-
-const handleResetSearch = () => {
-  patientKeyword.value = '';
-  patientBirthDate.value = '';
-  patientResults.value = [];
-  hasSearchedPatient.value = false;
-  searchValidationError.value = '';
 };
 
 const handleNavigateRegisterNew = () => {
   router.push('/pendaftaran/baru');
 };
 
-const handleOpenKyc = () => {
-  isKycModalOpen.value = true;
-};
-
-const handleKycVerified = (res) => {
-  showToast({
-    type: 'success',
-    title: 'SatuSehat KYC Terverifikasi',
-    message: `NIK ${res.nik} berhasil terverifikasi (No. IHS Simulasi: ${res.ihs_number}).`
-  });
-};
-
-const handleViewPatientDetail = (patient) => {
-  patientInDetail.value = patient;
+const handleViewPatientDetail = async (patient) => {
+  if (!patient?.id) return;
+  patientInDetail.value = null;
+  detailError.value = '';
+  isDetailLoading.value = true;
   isPatientDetailOpen.value = true;
+
+  try {
+    patientInDetail.value = await fetchPatientDetail(patient.id);
+  } catch (err) {
+    const msg = classifyPatientApiError(err, 'Gagal memuat detail pasien dari server.');
+    detailError.value = msg;
+    toast.error(msg, 'Detail Pasien');
+  } finally {
+    isDetailLoading.value = false;
+  }
 };
 
-const handleAdmitFromSearch = (patient) => {
+const handleAdmitPatient = (patient) => {
   isPatientDetailOpen.value = false;
-  selectedPatientForAdmission.value = patient;
-  isNewAdmissionOpen.value = true;
-};
-
-// Queue Handlers (NO. ANTRIAN)
-const handleCallQueue = () => {
-  showToast({
-    type: 'success',
-    title: 'Memanggil Antrean Pendaftaran',
-    message: `Nomor antrean ${formattedQueueNumber.value} sedang dipanggil ke Loket Pendaftaran (Simulasi).`
+  if (!patient?.id) return;
+  router.push({
+    path: '/admisi',
+    query: { patient_id: patient.id }
   });
 };
 
-const handlePrevQueue = () => {
-  if (queueNumberIndex.value > 1) {
-    queueNumberIndex.value -= 1;
-    showToast({
-      type: 'info',
-      title: 'Antrean Sebelumnya',
-      message: `Nomor antrean aktif diubah ke ${formattedQueueNumber.value}.`
-    });
-  }
+const handleTableSearchChange = (value) => {
+  tableFilters.search = String(value ?? '');
+  clearTimeout(tableSearchTimer);
+  tableSearchTimer = setTimeout(() => {
+    setTableSearch(value);
+  }, 250);
 };
 
-const handleNextQueue = () => {
-  queueNumberIndex.value += 1;
-  showToast({
-    type: 'info',
-    title: 'Antrean Berikutnya',
-    message: `Nomor antrean aktif diubah ke ${formattedQueueNumber.value}.`
-  });
-};
-
-// Table Filter & Search Handlers (DAFTAR PASIEN)
-const handleGuarantorChange = (val) => {
-  filters.guarantor = val;
-  pagination.currentPage = 1;
-};
-
-const handleTableSearchChange = (val) => {
-  searchQuery.value = val;
-  pagination.currentPage = 1;
-};
-
-const handleResetListFilter = () => {
-  filters.guarantor = 'all';
-  searchQuery.value = '';
-  pagination.currentPage = 1;
-};
-
-// Tools Dropdown Action Handlers
-const handleOpenEditAdmission = (item) => {
-  activeAdmission.value = item;
-  isEditAdmissionOpen.value = true;
-};
-
-const handleSaveEditAdmission = ({ id, payload }) => {
-  const res = updateAdmission(id, payload);
-  if (res.success) {
-    isEditAdmissionOpen.value = false;
-    showToast({
-      type: 'success',
-      title: 'Admisi Diperbarui',
-      message: `Data admisi ${res.item.patient_name} berhasil diperbarui.`
-    });
-  }
-};
-
-const handleOpenDeleteAdmission = (item) => {
-  activeAdmission.value = item;
-  isDeleteDialogOpen.value = true;
-};
-
-const handleConfirmDeleteAdmission = () => {
-  if (!activeAdmission.value) return;
-  const res = deleteAdmission(activeAdmission.value.id);
-  isDeleteDialogOpen.value = false;
-  if (res.success) {
-    if (paginatedAdmissions.value.length === 0 && pagination.currentPage > 1) {
-      pagination.currentPage -= 1;
-    }
-    showToast({
-      type: 'warning',
-      title: 'Admisi Dihapus',
-      message: `Data kunjungan admisi ${res.item.patient_name} (${res.item.queue_number}) telah dihapus dari daftar.`
-    });
-  }
-  activeAdmission.value = null;
-};
-
-const handleOpenPrintDocument = ({ item, documentType }) => {
-  activeAdmission.value = item;
-  printDocType.value = documentType || 'No. Antrean';
-  isPrintModalOpen.value = true;
-};
-
-const handleConfirmPrint = ({ documentType, admission }) => {
-  isPrintModalOpen.value = false;
-  showToast({
-    type: 'success',
-    title: 'Cetak Dokumen Diproses',
-    message: `Dokumen ${documentType} untuk ${admission.patient_name} (${admission.medical_record_number}) berhasil dicetak (Simulasi).`
-  });
-};
-
-const handleCloseNewAdmission = () => {
-  isNewAdmissionOpen.value = false;
-  selectedPatientForAdmission.value = null;
-};
-
-const handleSubmitNewAdmission = (newRecordData) => {
-  const res = addAdmission(newRecordData);
-  if (res.success) {
-    isNewAdmissionOpen.value = false;
-    selectedPatientForAdmission.value = null;
-    if (filters.guarantor !== 'all' && filters.guarantor !== res.record.guarantor_type) {
-      filters.guarantor = 'all';
-    }
-    searchQuery.value = '';
-    pagination.currentPage = 1;
-    showToast({
-      type: 'success',
-      title: 'Admisi Berhasil Didaftarkan',
-      message: `${res.record.patient_name} berhasil ditambahkan ke daftar pasien (${res.record.polyclinic}).`
-    });
-  }
-};
+onMounted(() => {
+  fetchGuarantors();
+  loadPatientTable();
+});
 </script>
 
 <template>
   <div class="page-container registration-home-page">
-    <!-- Toast Notification -->
-    <AppToast
-      :show="toast.show"
-      :type="toast.type"
-      :title="toast.title"
-      :message="toast.message"
-      @close="closeToast"
-    />
-
-    <!-- Header Section -->
     <MasterDataPageHeader
       title="Pendaftaran Pasien"
-      subtitle="Manajemen Data Pasien — Pencarian pasien, registrasi pasien baru, kontrol antrean, dan daftar pasien."
+      subtitle="Manajemen Profil Pasien — Pencarian pasien, detail identitas MPI, dan registrasi pasien baru."
       :breadcrumbs="[
         { label: 'Home', active: false },
         { label: 'Data Pasien', active: true }
@@ -323,109 +140,71 @@ const handleSubmitNewAdmission = (newRecordData) => {
       badge="Manajemen Data Pasien"
     />
 
-    <!-- Main Page Content -->
     <div class="page-content">
-      <!-- Top Row: Form Pencarian Pasien (Left) + No. Antrian (Right) -->
-      <div class="top-cards-grid">
-        <RegistrationPatientSearchCard
-          v-model:keyword="patientKeyword"
-          v-model:birthDate="patientBirthDate"
-          :results="patientResults"
-          :has-searched="hasSearchedPatient"
-          :validation-error="searchValidationError"
-          @search="handleSearchPatient"
-          @reset="handleResetSearch"
-          @register-new="handleNavigateRegisterNew"
-          @open-kyc="handleOpenKyc"
-          @view-detail="handleViewPatientDetail"
-          @admit-patient="handleAdmitFromSearch"
-        />
+      <RegistrationPatientSearchCard
+        v-model:keyword="patientKeyword"
+        v-model:birthDate="patientBirthDate"
+        :results="patientResults"
+        :has-searched="hasSearchedPatient"
+        :loading="isSearchingPatient"
+        :validation-error="searchValidationError"
+        :error="searchError"
+        :total-count="searchMeta.total"
+        :current-page="searchMeta.page"
+        :last-page="searchMeta.lastPage"
+        @search="handleSearchPatient(1)"
+        @retry="handleSearchPatient(searchMeta.page)"
+        @page-change="handleSearchPatient"
+        @reset="resetPatientSearch"
+        @register-new="handleNavigateRegisterNew"
+        @open-kyc="isKycModalOpen = true"
+        @view-detail="handleViewPatientDetail"
+        @admit-patient="handleAdmitPatient"
+      />
 
-        <RegistrationQueueCard
-          :queue-number="formattedQueueNumber"
-          :can-prev="queueNumberIndex > 1"
-          @call="handleCallQueue"
-          @prev="handlePrevQueue"
-          @next="handleNextQueue"
-        />
-      </div>
-
-      <!-- Bottom Card: DAFTAR PASIEN -->
       <RegistrationPatientListCard
-        :admissions="paginatedAdmissions"
-        :total-count="paginationInfo.total"
-        :current-page="paginationInfo.current_page"
-        :last-page="paginationInfo.last_page"
-        :per-page="pagination.perPage"
-        :from="paginationInfo.from"
-        :to="paginationInfo.to"
-        :guarantor-filter="filters.guarantor"
-        :table-search="searchQuery"
-        :sort-key="sort.key"
-        :sort-direction="sort.direction"
-        :loading="loading"
-        @update:guarantorFilter="handleGuarantorChange"
-        @update:perPage="setPerPage"
-        @update:tableSearch="handleTableSearchChange"
+        :patients="patientListRows"
+        :total-count="tableMeta.total"
+        :current-page="tableMeta.page"
+        :last-page="tableMeta.lastPage"
+        :per-page="tableMeta.perPage"
+        :from="tableMeta.from"
+        :to="tableMeta.to"
+        :guarantor-filter="tableFilters.guarantorId"
+        :guarantors="guarantors"
+        :guarantors-loading="guarantorsLoading"
+        :guarantors-error="guarantorsError"
+        :table-search="tableFilters.search"
+        :sort-key="patientTableSort.key"
+        :sort-direction="patientTableSort.direction"
+        :loading="patientTableLoading"
+        :error="patientTableError"
+        @update:guarantor-filter="setGuarantorFilter"
+        @update:per-page="setPerPage"
+        @update:table-search="handleTableSearchChange"
         @page-change="setPage"
-        @sort="setSort"
-        @edit-admission="handleOpenEditAdmission"
-        @delete-admission="handleOpenDeleteAdmission"
-        @print-document="handleOpenPrintDocument"
-        @reset-filter="handleResetListFilter"
+        @sort="toggleSort"
+        @view-detail="handleViewPatientDetail"
+        @admit-patient="handleAdmitPatient"
+        @reset-filter="resetListFilter"
+        @retry="loadPatientTable"
+        @retry-guarantors="fetchGuarantors"
       />
     </div>
 
-    <!-- Modals -->
     <SatuSehatKycModal
       :is-open="isKycModalOpen"
       :initial-nik="patientKeyword"
       @close="isKycModalOpen = false"
-      @verified="handleKycVerified"
     />
 
     <PatientDetailModal
       :is-open="isPatientDetailOpen"
       :patient="patientInDetail"
+      :loading="isDetailLoading"
+      :error="detailError"
       @close="isPatientDetailOpen = false"
-      @select="handleAdmitFromSearch"
-    />
-
-    <AdmissionNewModal
-      :is-open="isNewAdmissionOpen"
-      :polyclinics="mockPolyclinics"
-      :doctors="mockDoctors"
-      :next-queue-number="nextQueueNumber"
-      :patient="selectedPatientForAdmission"
-      @close="handleCloseNewAdmission"
-      @submit="handleSubmitNewAdmission"
-    />
-
-    <AdmissionEditModal
-      :is-open="isEditAdmissionOpen"
-      :admission="activeAdmission"
-      :polyclinics="mockPolyclinics"
-      :doctors="mockDoctors"
-      @close="isEditAdmissionOpen = false"
-      @save="handleSaveEditAdmission"
-    />
-
-    <AdmissionPrintModal
-      :is-open="isPrintModalOpen"
-      :admission="activeAdmission"
-      :document-type="printDocType"
-      @close="isPrintModalOpen = false"
-      @confirm-print="handleConfirmPrint"
-    />
-
-    <MasterDataDeleteDialog
-      :is-open="isDeleteDialogOpen"
-      title="Hapus Data Admisi?"
-      :item-name="activeAdmission ? `${activeAdmission.patient_name} (${activeAdmission.queue_number})` : ''"
-      warning-message="Data kunjungan admisi yang dihapus akan dikeluarkan dari daftar pasien hari ini."
-      confirm-text="Ya, Hapus Admisi"
-      @close="isDeleteDialogOpen = false"
-      @confirm="handleConfirmDeleteAdmission"
+      @select="handleAdmitPatient"
     />
   </div>
 </template>
@@ -443,19 +222,6 @@ const handleSubmitNewAdmission = (newRecordData) => {
   to {
     opacity: 1;
     transform: translateY(0);
-  }
-}
-
-.top-cards-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 330px;
-  gap: 1.25rem;
-  align-items: stretch;
-}
-
-@media (max-width: 1024px) {
-  .top-cards-grid {
-    grid-template-columns: 1fr;
   }
 }
 </style>

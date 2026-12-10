@@ -15,9 +15,15 @@ final class DoctorOptionResource extends JsonResource
         /** @var Doctor $doctor */
         $doctor = $this->resource;
 
+        $name = $doctor->person?->nama;
+        $specializationName = $doctor->specialization?->nama_spesialisasi;
+
         return [
             'id' => $doctor->id,
-            'name' => $doctor->person?->nama,
+            'name' => $name,
+            'label' => ($name !== null && $specializationName !== null && $specializationName !== '')
+                ? "{$name} — {$specializationName}"
+                : $name,
             'specialization_id' => $doctor->id_spesialisasi,
             'specialization_name' => $doctor->specialization?->nama_spesialisasi,
             'specialization' => $doctor->specialization === null ? null : [
