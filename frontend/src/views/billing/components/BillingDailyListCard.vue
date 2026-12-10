@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { ArrowDown, ArrowUp, ArrowUpDown, Eye, List, Plus, SearchX, Volume2 } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, ArrowUpDown, Eye, FileText, SearchX, Volume2 } from 'lucide-vue-next'
 import BaseAlert from '@/components/ui/BaseAlert.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
@@ -9,7 +9,7 @@ import { fieldControlClass } from '@/components/ui/fieldControlClass'
 import {
   BILLING_PER_PAGE_OPTIONS,
   formatBillingTimeWithSeconds,
-  formatDateLong,
+  formatBillingDate,
   formatGuarantorShort,
   formatRupiah,
   getBillingBadgeClass,
@@ -81,15 +81,20 @@ const emit = defineEmits([
 ])
 
 const TABLE_COLUMNS = [
-  { key: 'no', label: 'No.', align: 'text-center', class: 'w-12' },
-  { key: 'antrian', label: 'No. Antrian', sortable: true, class: 'whitespace-nowrap' },
-  { key: 'waktu', label: 'Waktu', sortable: true, class: 'whitespace-nowrap' },
-  { key: 'nama', label: 'Nama', sortable: true, class: 'min-w-60' },
-  { key: 'klinik', label: 'Klinik', sortable: true, class: 'col-clinic whitespace-nowrap' },
-  { key: 'exam_status', label: 'Status Pemeriksaan', sortable: true, class: 'whitespace-nowrap' },
-  { key: 'pharmacy_status', label: 'Status Farmasi', sortable: true, class: 'whitespace-nowrap' },
-  { key: 'payment_status', label: 'Status Bayar', sortable: true, class: 'whitespace-nowrap' },
-  { key: 'actions', label: 'Aksi', align: 'text-center', class: 'w-32' },
+  { key: 'no', label: 'No.', align: 'text-center', class: 'w-10' },
+  { key: 'antrian', label: 'Antrean', sortable: true, class: 'w-18' },
+  { key: 'waktu', label: 'Waktu', sortable: true, class: 'w-25' },
+  { key: 'nama', label: 'Pasien', sortable: true },
+  { key: 'klinik', label: 'Klinik', sortable: true, class: 'w-28' },
+  { key: 'exam_status', label: 'Pemeriksaan', sortable: true, class: 'w-29' },
+  { key: 'pharmacy_status', label: 'Farmasi', sortable: true, class: 'w-27' },
+  { key: 'payment_status', label: 'Status Bayar', sortable: true, class: 'w-28' },
+  {
+    key: 'actions',
+    label: 'Aksi',
+    align: 'text-center',
+    class: 'sticky right-0 z-10 w-34 border-l border-line bg-canvas',
+  },
 ]
 
 const hasActiveFilter = computed(
@@ -106,46 +111,56 @@ const sortIcon = (key) => {
   if (props.sortKey !== key) return ArrowUpDown
   return props.sortDirection === 'desc' ? ArrowDown : ArrowUp
 }
+
+const sortState = (key) => {
+  if (props.sortKey !== key) return undefined
+  return props.sortDirection === 'desc' ? 'descending' : 'ascending'
+}
 </script>
 
 <template>
-  <section class="billing-daily-card overflow-hidden rounded-xl border border-line bg-surface">
-    <header class="flex flex-col gap-3 border-b border-line px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
-      <div class="flex items-center gap-3">
-        <div
-          class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary-subtle text-primary-strong"
-          aria-hidden="true"
-        >
-          <List class="size-5" />
-        </div>
-        <div>
-          <div class="flex flex-wrap items-center gap-2">
-            <h2 class="text-base font-bold text-fg">DAFTAR PASIEN BILLING</h2>
-            <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold" :class="getBillingBadgeClass('primary')">
-              {{ meta.total }} Data
-            </span>
-          </div>
-          <p class="text-xs text-fg-muted">
-            Ringkasan halaman — Terverifikasi:
-            <strong class="font-mono text-fg">{{ formatRupiah(pageVerifiedSubtotal) }}</strong>
-            &bull; Sisa Tagihan:
-            <strong class="font-mono text-fg">{{ formatRupiah(pageRemainingBalance) }}</strong>
-          </p>
-        </div>
+  <section class="billing-daily-card min-w-0 rounded-xl border border-line bg-surface">
+    <header
+      class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-line px-4 py-4 sm:px-5"
+    >
+      <div class="flex min-w-0 flex-col gap-1.5">
+        <h2 class="m-0 text-base font-bold text-fg">Daftar Pasien Billing</h2>
+        <p class="m-0 flex flex-wrap gap-x-3 gap-y-1 text-xs text-fg-muted">
+          <span>Ringkasan halaman</span>
+          <span
+            >Terverifikasi
+            <strong class="text-fg tabular-nums">{{
+              formatRupiah(pageVerifiedSubtotal)
+            }}</strong></span
+          >
+          <span
+            >Sisa tagihan
+            <strong class="text-fg tabular-nums">{{
+              formatRupiah(pageRemainingBalance)
+            }}</strong></span
+          >
+        </p>
       </div>
 
-      <label for="billing-records-perpage" class="flex items-center gap-2 text-sm text-fg-muted">
-        <select
-          id="billing-records-perpage"
-          :value="meta.perPage"
-          aria-label="Jumlah data billing per halaman"
-          :disabled="loading"
-          :class="[fieldControlClass(), 'w-auto']"
-          @change="emit('update:perPage', Number($event.target.value))"
-        >
-          <option v-for="opt in BILLING_PER_PAGE_OPTIONS" :key="opt" :value="opt">{{ opt }}</option>
-        </select>
-        <span>records</span>
+      <label
+        for="billing-records-perpage"
+        class="flex shrink-0 items-center gap-2 text-sm text-fg-muted"
+      >
+        <span class="w-20">
+          <select
+            id="billing-records-perpage"
+            :value="meta.perPage"
+            aria-label="Jumlah data billing per halaman"
+            :disabled="loading"
+            :class="fieldControlClass()"
+            @change="emit('update:perPage', Number($event.target.value))"
+          >
+            <option v-for="opt in BILLING_PER_PAGE_OPTIONS" :key="opt" :value="opt">
+              {{ opt }}
+            </option>
+          </select>
+        </span>
+        <span>per halaman</span>
       </label>
     </header>
 
@@ -160,175 +175,197 @@ const sortIcon = (key) => {
       @reset="emit('reset')"
     />
 
-    <div class="space-y-4 p-5">
-      <BaseAlert v-if="error" tone="danger">
+    <div v-if="error" class="px-4 py-4 sm:px-5">
+      <BaseAlert tone="danger">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <span>{{ error }}</span>
           <BaseButton size="sm" variant="secondary" @click="emit('retry')">Coba Lagi</BaseButton>
         </div>
       </BaseAlert>
+    </div>
 
-      <div class="overflow-hidden rounded-xl border border-line bg-surface">
-        <div class="overflow-x-auto">
-          <table class="w-full border-collapse text-sm">
-            <caption class="sr-only">Tabel Daftar Tagihan Billing Rawat Jalan</caption>
-            <thead class="bg-canvas">
-              <tr>
-                <th
-                  v-for="col in TABLE_COLUMNS"
-                  :key="col.key"
-                  scope="col"
-                  class="border-b border-line px-4 py-3 text-left text-xs font-semibold tracking-wide whitespace-nowrap text-fg-muted uppercase"
-                  :class="[col.align, col.class]"
+    <div
+      v-if="loading || records.length"
+      class="overflow-x-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+      role="region"
+      aria-label="Daftar tagihan rawat jalan"
+      tabindex="0"
+    >
+      <table class="w-full min-w-[60rem] table-fixed border-separate border-spacing-0 text-sm">
+        <caption class="sr-only">
+          Tabel Daftar Tagihan Billing Rawat Jalan
+        </caption>
+        <thead class="bg-canvas">
+          <tr>
+            <th
+              v-for="col in TABLE_COLUMNS"
+              :key="col.key"
+              scope="col"
+              :aria-sort="sortState(col.key)"
+              class="border-b border-line px-2.5 py-3 text-xs font-semibold text-fg-muted"
+              :class="[col.align || 'text-left', col.class]"
+            >
+              <button
+                v-if="col.sortable"
+                type="button"
+                class="inline-flex cursor-pointer items-center gap-1 rounded border-0 bg-transparent p-0 text-left font-sans text-xs font-semibold text-fg-muted hover:text-primary-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                @click="emit('sort', col.key)"
+              >
+                <span>{{ col.label }}</span>
+                <component :is="sortIcon(col.key)" class="size-3.5 shrink-0" aria-hidden="true" />
+              </button>
+              <span v-else>{{ col.label }}</span>
+            </th>
+          </tr>
+        </thead>
+
+        <tbody :aria-busy="loading || undefined">
+          <template v-if="loading">
+            <tr v-for="n in 5" :key="`skeleton-${n}`">
+              <td v-for="col in TABLE_COLUMNS" :key="col.key" class="px-2.5 py-3.5">
+                <div class="h-4 animate-pulse rounded bg-line" />
+              </td>
+            </tr>
+          </template>
+
+          <template v-else>
+            <tr
+              v-for="(row, index) in records"
+              :key="row.visit_id || row.id"
+              class="group transition-colors hover:bg-canvas"
+            >
+              <td
+                class="border-b border-line px-2.5 py-3 text-center text-xs text-fg-muted tabular-nums"
+              >
+                {{ (meta.page - 1) * meta.perPage + index + 1 }}
+              </td>
+
+              <td
+                class="border-b border-line px-2.5 py-3 font-bold text-primary tabular-nums wrap-break-word"
+              >
+                {{ row.queue_number }}
+              </td>
+
+              <td class="border-b border-line px-2.5 py-3 whitespace-nowrap">
+                <div class="text-sm font-medium text-fg">
+                  {{ formatBillingDate(row.service_date) }}
+                </div>
+                <div class="mt-0.5 text-xs text-fg-muted tabular-nums">
+                  {{ formatBillingTimeWithSeconds(row.service_time) }}
+                </div>
+              </td>
+
+              <td class="border-b border-line px-2.5 py-3">
+                <div class="font-semibold text-fg wrap-break-word">{{ row.patient_name }}</div>
+                <div class="mt-1 flex flex-wrap gap-x-1.5 gap-y-0.5 text-xs text-fg-muted">
+                  <span>No. RM {{ row.medical_record_number }}</span>
+                  <span v-if="row.gender">· {{ row.gender }}</span>
+                  <span v-if="row.birth_date">· {{ formatBillingDate(row.birth_date) }}</span>
+                </div>
+                <div class="mt-0.5 text-xs text-fg-muted">
+                  {{ formatGuarantorShort(row.guarantor_type) }}
+                </div>
+              </td>
+
+              <td class="border-b border-line px-2.5 py-3 text-sm text-fg wrap-break-word">
+                {{ row.polyclinic }}
+              </td>
+
+              <td class="border-b border-line px-2.5 py-3">
+                <span
+                  class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                  :class="getBillingBadgeClass(getBillingExamTone(row.exam_status))"
                 >
-                  <button
-                    v-if="col.sortable"
-                    type="button"
-                    class="inline-flex cursor-pointer items-center gap-1 bg-transparent p-0 font-semibold text-fg-muted uppercase hover:text-fg"
-                    @click="emit('sort', col.key)"
-                  >
-                    <span>{{ col.label }}</span>
-                    <component :is="sortIcon(col.key)" class="size-3.5" aria-hidden="true" />
-                  </button>
-                  <span v-else>{{ col.label }}</span>
-                </th>
-              </tr>
-            </thead>
+                  {{ row.exam_status || 'Belum Dilayani' }}
+                </span>
+              </td>
 
-            <tbody class="divide-y divide-line" :aria-busy="loading || undefined">
-              <template v-if="loading">
-                <tr v-for="n in 5" :key="`skeleton-${n}`">
-                  <td v-for="col in TABLE_COLUMNS" :key="col.key" class="px-4 py-3.5">
-                    <div class="h-4 animate-pulse rounded bg-line" />
-                  </td>
-                </tr>
-              </template>
-
-              <tr v-else-if="records.length === 0">
-                <td :colspan="TABLE_COLUMNS.length">
-                  <BaseEmptyState
-                    :icon="SearchX"
-                    :title="hasActiveFilter ? 'Tidak ada data billing sesuai filter.' : 'Belum ada data tagihan rawat jalan.'"
-                    :description="
-                      hasActiveFilter
-                        ? 'Ubah kata kunci pencarian, periode tanggal, status bayar, klinik, atau jaminan.'
-                        : 'Tagihan kunjungan pasien rawat jalan dari database akan tampil di daftar ini.'
-                    "
-                  >
-                    <template v-if="hasActiveFilter" #action>
-                      <BaseButton size="sm" variant="secondary" @click="emit('reset')">Reset Filter</BaseButton>
-                    </template>
-                  </BaseEmptyState>
-                </td>
-              </tr>
-
-              <template v-else>
-                <tr
-                  v-for="(row, index) in records"
-                  :key="row.visit_id || row.id"
-                  class="transition-colors hover:bg-canvas"
+              <td class="border-b border-line px-2.5 py-3">
+                <span
+                  class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                  :class="getBillingBadgeClass(getBillingPharmacyTone(row.pharmacy_status))"
                 >
-                  <td class="px-4 py-3 text-center font-mono text-xs text-fg-muted">
-                    {{ (meta.page - 1) * meta.perPage + index + 1 }}
-                  </td>
+                  {{ row.pharmacy_status || 'Tidak Ada Resep' }}
+                </span>
+              </td>
 
-                  <td class="px-4 py-3 font-mono text-sm font-bold text-primary whitespace-nowrap">
-                    {{ row.queue_number }}
-                  </td>
+              <td class="border-b border-line px-2.5 py-3">
+                <div class="space-y-1">
+                  <span
+                    class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                    :class="getBillingBadgeClass(getBillingPaymentTone(row.status))"
+                  >
+                    {{ row.status }}
+                  </span>
+                  <div class="text-xs font-semibold text-fg tabular-nums">
+                    {{ formatRupiah(row.verified_subtotal) }}
+                  </div>
+                  <div v-if="row.unpriced_item_count > 0" class="text-xs text-warning-strong">
+                    {{ row.unpriced_item_count }} item belum bertarif
+                  </div>
+                </div>
+              </td>
 
-                  <td class="px-4 py-3 whitespace-nowrap">
-                    <div class="text-sm font-medium text-fg">
-                      {{ formatDateLong(row.service_date, { emptyText: '—', padDay: true }) }}
-                    </div>
-                    <div class="font-mono text-xs text-fg-muted">
-                      {{ formatBillingTimeWithSeconds(row.service_time) }}
-                    </div>
-                  </td>
+              <td
+                class="sticky right-0 z-10 border-b border-l border-line bg-surface px-2 py-3 group-hover:bg-canvas"
+              >
+                <div class="flex items-center justify-center gap-1">
+                  <BaseButton
+                    size="icon"
+                    variant="secondary"
+                    class="btn-action-bill"
+                    title="Buka rincian tagihan"
+                    :aria-label="`Buka rincian tagihan ${row.patient_name}`"
+                    @click="emit('open-bill', row)"
+                  >
+                    <FileText class="size-4" aria-hidden="true" />
+                  </BaseButton>
+                  <BaseButton
+                    size="icon"
+                    variant="ghost"
+                    title="Pratinjau tagihan"
+                    :aria-label="`Pratinjau cepat ${row.patient_name}`"
+                    @click="emit('preview-bill', row)"
+                  >
+                    <Eye class="size-4" aria-hidden="true" />
+                  </BaseButton>
+                  <BaseButton
+                    size="icon"
+                    variant="ghost"
+                    class="btn-action-call"
+                    title="Panggil pasien"
+                    :aria-label="`Panggil pasien ${row.patient_name}`"
+                    @click="emit('call-patient', row)"
+                  >
+                    <Volume2 class="size-4" aria-hidden="true" />
+                  </BaseButton>
+                </div>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
 
-                  <td class="px-4 py-3">
-                    <div class="font-semibold text-fg">{{ row.patient_name }}</div>
-                    <div class="text-xs text-fg-muted">
-                      {{ row.medical_record_number }} | {{ row.gender || '—' }} | {{ row.birth_date || '—' }} |
-                      {{ formatGuarantorShort(row.guarantor_type) }}
-                    </div>
-                  </td>
+    <BaseEmptyState
+      v-else-if="!error"
+      :icon="SearchX"
+      :title="
+        hasActiveFilter
+          ? 'Tidak ada data billing sesuai filter.'
+          : 'Belum ada data tagihan rawat jalan.'
+      "
+      :description="
+        hasActiveFilter ? 'Ubah kata kunci atau reset filter untuk melihat tagihan lain.' : ''
+      "
+    >
+      <template v-if="hasActiveFilter" #action>
+        <BaseButton size="sm" variant="secondary" @click="emit('reset')">Reset Filter</BaseButton>
+      </template>
+    </BaseEmptyState>
 
-                  <td class="px-4 py-3 text-sm text-fg whitespace-nowrap">{{ row.polyclinic }}</td>
-
-                  <td class="px-4 py-3 whitespace-nowrap">
-                    <span
-                      class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
-                      :class="getBillingBadgeClass(getBillingExamTone(row.exam_status))"
-                    >
-                      {{ row.exam_status || 'Belum Dilayani' }}
-                    </span>
-                  </td>
-
-                  <td class="px-4 py-3 whitespace-nowrap">
-                    <span
-                      class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
-                      :class="getBillingBadgeClass(getBillingPharmacyTone(row.pharmacy_status))"
-                    >
-                      {{ row.pharmacy_status || 'Tidak Ada Resep' }}
-                    </span>
-                  </td>
-
-                  <td class="px-4 py-3 whitespace-nowrap">
-                    <div class="space-y-1">
-                      <span
-                        class="status-pill inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
-                        :class="getBillingBadgeClass(getBillingPaymentTone(row.status))"
-                      >
-                        {{ row.status }}
-                      </span>
-                      <div class="font-mono text-xs font-semibold text-fg">
-                        {{ formatRupiah(row.verified_subtotal) }}
-                      </div>
-                      <div v-if="row.unpriced_item_count > 0" class="text-[11px] text-amber-700">
-                        {{ row.unpriced_item_count }} item belum bertarif
-                      </div>
-                    </div>
-                  </td>
-
-                  <td class="px-4 py-3">
-                    <div class="flex items-center justify-center gap-1">
-                      <BaseButton
-                        size="icon"
-                        variant="secondary"
-                        class="btn-action-bill"
-                        :aria-label="`Buka rincian tagihan ${row.patient_name}`"
-                        @click="emit('open-bill', row)"
-                      >
-                        <Plus class="size-4" aria-hidden="true" />
-                      </BaseButton>
-                      <BaseButton
-                        size="icon"
-                        variant="ghost"
-                        :aria-label="`Pratinjau cepat ${row.patient_name}`"
-                        @click="emit('preview-bill', row)"
-                      >
-                        <Eye class="size-4" aria-hidden="true" />
-                      </BaseButton>
-                      <BaseButton
-                        size="icon"
-                        variant="ghost"
-                        class="btn-action-call"
-                        :aria-label="`Panggil pasien ${row.patient_name}`"
-                        @click="emit('call-patient', row)"
-                      >
-                        <Volume2 class="size-4" aria-hidden="true" />
-                      </BaseButton>
-                    </div>
-                  </td>
-                </tr>
-              </template>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
+    <div v-if="meta.total > 0 && !error" class="px-4 py-3 sm:px-5">
       <BasePagination
-        v-if="meta.total > 0 && !error"
         :page="meta.page"
         :last-page="meta.lastPage"
         :total="meta.total"

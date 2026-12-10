@@ -34,25 +34,31 @@ const emit = defineEmits(['update:search', 'update-filter', 'search', 'reset'])
 <template>
   <form
     autocomplete="off"
-    class="grid grid-cols-1 gap-4 border-b border-line bg-canvas/50 px-5 py-4 md:grid-cols-2 lg:grid-cols-12"
+    class="grid grid-cols-1 gap-x-4 gap-y-3 border-b border-line bg-canvas/50 px-4 py-4 sm:grid-cols-2 sm:px-5 xl:grid-cols-12"
     @submit.prevent="emit('search')"
   >
-    <div class="lg:col-span-4">
+    <div class="min-w-0 xl:col-span-5">
       <label for="billing-search-input" class="mb-1.5 block text-xs font-semibold text-fg">
-        NIK / No. RM / Nama / No. Invoice
+        Cari pasien atau tagihan
       </label>
       <BaseSearchInput
         id="billing-search-input"
         :model-value="search"
         label="Cari NIK, No. RM, Nama pasien, atau No. Invoice"
-        placeholder="Cari pasien, No. RM, atau INV..."
+        placeholder="Nama, NIK, No. RM, atau No. Invoice"
         @update:model-value="emit('update:search', $event)"
       />
     </div>
 
-    <div class="lg:col-span-4">
-      <span class="mb-1.5 block text-xs font-semibold text-fg">Periode Kunjungan</span>
-      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+    <div class="min-w-0 xl:col-span-7">
+      <span id="billing-date-range-label" class="mb-1.5 block text-xs font-semibold text-fg"
+        >Periode Kunjungan</span
+      >
+      <div
+        role="group"
+        aria-labelledby="billing-date-range-label"
+        class="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2"
+      >
         <BaseInput
           id="billing-start-date"
           type="date"
@@ -70,7 +76,7 @@ const emit = defineEmits(['update:search', 'update-filter', 'search', 'reset'])
       </div>
     </div>
 
-    <div class="lg:col-span-2">
+    <div class="min-w-0 xl:col-span-2">
       <label for="billing-payment-status-filter" class="mb-1.5 block text-xs font-semibold text-fg">
         Status Bayar
       </label>
@@ -87,7 +93,7 @@ const emit = defineEmits(['update:search', 'update-filter', 'search', 'reset'])
       </select>
     </div>
 
-    <div class="lg:col-span-2">
+    <div class="min-w-0 xl:col-span-3">
       <label for="billing-polyclinic-filter" class="mb-1.5 block text-xs font-semibold text-fg">
         Poliklinik
       </label>
@@ -104,7 +110,7 @@ const emit = defineEmits(['update:search', 'update-filter', 'search', 'reset'])
       </select>
     </div>
 
-    <div class="lg:col-span-3">
+    <div class="min-w-0 xl:col-span-3">
       <label for="billing-guarantor-filter" class="mb-1.5 block text-xs font-semibold text-fg">
         Jenis Jaminan
       </label>
@@ -123,13 +129,19 @@ const emit = defineEmits(['update:search', 'update-filter', 'search', 'reset'])
       </select>
     </div>
 
-    <div class="flex flex-wrap items-end gap-2 lg:col-span-9 lg:justify-end">
+    <div class="flex flex-wrap items-end gap-2 sm:justify-end xl:col-span-4">
       <BaseButton type="submit" variant="primary" class="btn-search-billing" :loading="loading">
-        <Search class="size-4" aria-hidden="true" />
+        <template #icon><Search class="size-4" aria-hidden="true" /></template>
         <span>Cari Data Pasien</span>
       </BaseButton>
-      <BaseButton type="button" variant="secondary" class="btn-reset-billing" :disabled="loading" @click="emit('reset')">
-        <RotateCcw class="size-4" aria-hidden="true" />
+      <BaseButton
+        type="button"
+        variant="secondary"
+        class="btn-reset-billing"
+        :disabled="loading"
+        @click="emit('reset')"
+      >
+        <template #icon><RotateCcw class="size-4" aria-hidden="true" /></template>
         <span>Reset Filter</span>
       </BaseButton>
     </div>

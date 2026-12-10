@@ -96,7 +96,7 @@ function handleCallPatient() {
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="flex min-w-0 flex-col gap-5">
     <BasePageHeader
       title="Billing Order"
       description="Rincian tagihan terverifikasi per kunjungan pasien (mode baca saja)."

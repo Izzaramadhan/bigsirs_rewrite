@@ -80,15 +80,15 @@ function handlePrint() {
           </div>
           <div>
             <span class="block text-xs text-fg-muted">Sudah Dibayar</span>
-            <span class="font-mono font-semibold text-emerald-700">{{ formatRupiah(bill.paid_amount) }}</span>
+            <span class="font-mono font-semibold text-success-strong">{{ formatRupiah(bill.paid_amount) }}</span>
           </div>
           <div>
             <span class="block text-xs text-fg-muted">Sisa Tagihan</span>
-            <span class="font-mono font-bold text-rose-700">{{ formatRupiah(bill.remaining_balance) }}</span>
+            <span class="font-mono font-bold text-danger-strong">{{ formatRupiah(bill.remaining_balance) }}</span>
           </div>
         </div>
 
-        <p v-if="bill.unpriced_item_count > 0" class="text-xs text-amber-700">
+        <p v-if="bill.unpriced_item_count > 0" class="text-xs text-warning-strong">
           Catatan: Terdapat {{ bill.unpriced_item_count }} item order yang belum memiliki tarif terverifikasi di server.
         </p>
       </div>

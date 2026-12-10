@@ -76,7 +76,7 @@ function handleConfirm() {
         </div>
         <div>
           <span class="block text-xs text-fg-muted">Sisa Tagihan Server</span>
-          <span class="font-mono font-bold text-rose-700">{{ formatRupiah(bill.remaining_balance) }}</span>
+          <span class="font-mono font-bold text-danger-strong">{{ formatRupiah(bill.remaining_balance) }}</span>
         </div>
       </div>
 

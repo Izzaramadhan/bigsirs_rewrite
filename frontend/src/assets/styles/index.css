@@ -25,3 +25,6 @@
 @source '../../components/ui';
 @source '../../components/master-data/beds';
 @source '../../views/master-data/bed/BedView.vue';
+@source '../../views/billing/{BillingView,BillingOrderView}.vue';
+@source '../../views/billing/components/{BillingDailyListCard,BillingFiltersCard,BillingDetailModal,BillingOrderCategoryTab,BillingOrdersTab,BillingPaymentModal,BillingReceiptModal,BillingVerifyModal}.vue';
+@source '../../composables/billing/billing.helpers.js';

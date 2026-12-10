@@ -96,15 +96,15 @@ function handleConfirmReadOnlyBlocked(actionType) {
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="flex min-w-0 flex-col gap-5">
     <BasePageHeader
       title="Billing Pasien"
-      description="Daftar tagihan kunjungan pasien beserta rincian total terverifikasi dan status layanan."
-      :breadcrumbs="['Home', 'Billing Pasien']"
+      description="Lihat tagihan kunjungan, status layanan, dan sisa tagihan pasien rawat jalan."
+      :breadcrumbs="['Pelayanan Klinis', 'Billing Rawat Jalan']"
     />
 
     <BaseAlert v-if="readOnlyMode" tone="info">
-      <strong>Mode Baca Saja:</strong> {{ BILLING_READ_ONLY_MESSAGE }}
+      <strong>Mode Baca Saja.</strong> Pembayaran, perubahan diskon, dan verifikasi klaim belum tersedia.
     </BaseAlert>
 
     <BillingDailyListCard

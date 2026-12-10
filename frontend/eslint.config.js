@@ -40,6 +40,8 @@ export default defineConfig([
       'src/components/ui/**/*.vue',
       'src/components/master-data/beds/**/*.vue',
       'src/views/master-data/bed/BedView.vue',
+      'src/views/billing/{BillingView,BillingOrderView}.vue',
+      'src/views/billing/components/{BillingDailyListCard,BillingFiltersCard,BillingDetailModal,BillingOrderCategoryTab,BillingOrdersTab,BillingPaymentModal,BillingReceiptModal,BillingVerifyModal}.vue',
     ],
     rules: {
       'vue/no-restricted-block': [

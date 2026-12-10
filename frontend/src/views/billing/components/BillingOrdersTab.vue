@@ -228,7 +228,7 @@ const totalMatchesServer = computed(
           <span class="text-fg-muted">Rekonsiliasi Jumlah Item Bertarif:</span>
           <span class="font-mono text-xs">
             {{ itemsReconciliation.verifiedCount }}/{{ itemsReconciliation.totalItems }} item &bull;
-            <strong :class="totalMatchesServer ? 'text-emerald-700' : 'text-amber-700'">
+            <strong :class="totalMatchesServer ? 'text-success-strong' : 'text-warning-strong'">
               {{ formatRupiah(itemsReconciliation.verifiedSubtotal) }}
             </strong>
           </span>
@@ -242,11 +242,11 @@ const totalMatchesServer = computed(
       <div class="space-y-2 text-sm">
         <div class="flex items-center justify-between">
           <span class="text-fg-muted">Sudah Dibayar:</span>
-          <span class="font-mono font-semibold text-emerald-700">{{ formatRupiah(serverSummary.paid_amount) }}</span>
+          <span class="font-mono font-semibold text-success-strong">{{ formatRupiah(serverSummary.paid_amount) }}</span>
         </div>
         <div class="flex items-center justify-between border-t border-line pt-2 text-base font-bold">
           <span class="text-fg">Sisa Tagihan Server:</span>
-          <span class="font-mono text-rose-700">{{ formatRupiah(serverSummary.remaining_balance) }}</span>
+          <span class="font-mono text-danger-strong">{{ formatRupiah(serverSummary.remaining_balance) }}</span>
         </div>
       </div>
     </div>

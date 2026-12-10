@@ -70,11 +70,11 @@ export function formatGuarantorShort(val) {
 export function getBillingBadgeClass(tone) {
   switch (tone) {
     case 'success':
-      return 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+      return 'border border-success/20 bg-success-subtle text-success-strong'
     case 'warning':
-      return 'bg-amber-50 text-amber-800 border border-amber-200'
+      return 'border border-warning/25 bg-warning-subtle text-warning-strong'
     case 'danger':
-      return 'bg-rose-50 text-rose-700 border border-rose-200'
+      return 'border border-danger/20 bg-danger-subtle text-danger-strong'
     case 'primary':
       return 'bg-primary-subtle text-primary-strong border border-primary/20'
     default:
@@ -93,13 +93,13 @@ export function getBillingPaymentTone(status) {
 export function getBillingExamTone(status) {
   if (status === 'Sudah Dilayani' || status === 'Selesai Dilayani') return 'success'
   if (status === 'Sedang Diperiksa' || status === 'Sedang Dilayani') return 'primary'
-  return 'danger'
+  return 'neutral'
 }
 
 export function getBillingPharmacyTone(status) {
   if (status === 'Sudah Diterima' || status === 'Resep Selesai') return 'success'
   if (status === 'Menunggu Obat') return 'warning'
-  return 'danger'
+  return 'neutral'
 }
 
 export function isOrderItemUnpriced(item) {

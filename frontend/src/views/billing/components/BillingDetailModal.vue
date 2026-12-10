@@ -81,11 +81,11 @@ const itemColumns = [
         </div>
         <div class="rounded-lg border border-line p-3">
           <span class="block text-xs text-fg-muted">Sudah Dibayar</span>
-          <span class="font-mono font-semibold text-emerald-700">{{ formatRupiah(bill.paid_amount) }}</span>
+          <span class="font-mono font-semibold text-success-strong">{{ formatRupiah(bill.paid_amount) }}</span>
         </div>
         <div class="rounded-lg border border-line p-3">
           <span class="block text-xs text-fg-muted">Sisa Tagihan</span>
-          <span class="font-mono font-bold text-rose-700">{{ formatRupiah(bill.remaining_balance) }}</span>
+          <span class="font-mono font-bold text-danger-strong">{{ formatRupiah(bill.remaining_balance) }}</span>
         </div>
       </div>
 
@@ -100,7 +100,7 @@ const itemColumns = [
         caption="Rincian item tagihan kunjungan"
       >
         <template #cell-subtotal="{ row }">
-          <span v-if="computeOrderLineTotal(row) === null" class="text-xs text-amber-700">Belum Bertarif</span>
+          <span v-if="computeOrderLineTotal(row) === null" class="text-xs text-warning-strong">Belum Bertarif</span>
           <span v-else class="font-mono">{{ formatRupiah(computeOrderLineTotal(row)) }}</span>
         </template>
       </BaseDataTable>
