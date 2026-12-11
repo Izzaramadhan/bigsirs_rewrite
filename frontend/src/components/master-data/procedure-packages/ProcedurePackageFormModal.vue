@@ -50,6 +50,7 @@
           </div>
 
           <p v-if="errors.items" class="error-message mb-3">{{ errors.items[0] }}</p>
+          <p v-else-if="form.items.length === 0" class="text-muted mb-3">Klik Tambah Tindakan, lalu pilih tindakan dan isi jumlahnya.</p>
 
           <div class="items-list">
             <div v-for="(item, index) in form.items" :key="item._key" class="item-card">

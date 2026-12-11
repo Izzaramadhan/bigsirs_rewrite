@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import LookupService from '@/services/lookup.service'
 
 const props = defineProps({
@@ -27,6 +27,7 @@ const isOpen = ref(false)
 const searchQuery = ref('')
 const options = ref([])
 const loading = ref(false)
+const lookupError = ref('')
 const selectedOptions = ref([])
 const currentPage = ref(1)
 const lastPage = ref(1)
@@ -34,6 +35,8 @@ const knownOptionsMap = new Map()
 let latestFetchId = 0
 
 const dropdownRef = ref(null)
+const triggerRef = ref(null)
+const searchInputRef = ref(null)
 
 const rememberOptions = (list) => {
   for (const opt of list) {
@@ -52,6 +55,7 @@ const fetchOptions = async (query = '', page = 1, append = false) => {
   if (append && loading.value) return
   const requestId = ++latestFetchId
   loading.value = true
+  lookupError.value = ''
   try {
     const response = await LookupService.getEmployees({
       search: query,
@@ -78,6 +82,7 @@ const fetchOptions = async (query = '', page = 1, append = false) => {
     lastPage.value = response.meta?.last_page ?? 1
   } catch (err) {
     if (requestId !== latestFetchId) return
+    lookupError.value = 'Gagal memuat pegawai.'
     console.error('Failed to fetch employees', err)
   } finally {
     if (requestId === latestFetchId) {
@@ -106,11 +111,21 @@ const handleSearch = (e) => {
   }, 300)
 }
 
-const toggleDropdown = () => {
+const toggleDropdown = async () => {
   isOpen.value = !isOpen.value
   if (isOpen.value && options.value.length === 0) {
-    fetchOptions('', 1, false)
+    fetchOptions(searchQuery.value, 1, false)
   }
+  if (isOpen.value) {
+    await nextTick()
+    searchInputRef.value?.focus()
+  }
+}
+
+const closeWithKeyboard = () => {
+  if (!isOpen.value) return
+  isOpen.value = false
+  triggerRef.value?.focus()
 }
 
 const selectOption = (option) => {
@@ -212,16 +227,13 @@ defineExpose({ setInitialOptions })
 </script>
 
 <template>
-  <div class="custom-select" ref="dropdownRef" :class="{ 'has-error': error }">
+  <div class="custom-select" ref="dropdownRef" :class="{ 'has-error': error }" @keydown.esc.stop="closeWithKeyboard">
     <!-- Selected Items Container (Multiple) -->
     <div 
       v-if="multiple"
       class="selected-tags" 
-      @click="toggleDropdown"
+      @click.self="toggleDropdown"
     >
-      <span v-if="selectedOptions.length === 0" class="placeholder">
-        {{ placeholder }}
-      </span>
       <span 
         v-for="(item, index) in selectedOptions" 
         :key="item.id"
@@ -231,12 +243,24 @@ defineExpose({ setInitialOptions })
         {{ formatOptionLabel(item) }}
         <button class="tag-remove" type="button" @click="removeOption(index)">×</button>
       </span>
+      <button
+        ref="triggerRef"
+        class="tags-trigger"
+        type="button"
+        :aria-expanded="isOpen"
+        @click="toggleDropdown"
+      >
+        {{ selectedOptions.length ? 'Tambah pilihan' : placeholder }}
+      </button>
     </div>
 
     <!-- Single Select Box -->
-    <div 
+    <button
       v-else
+      ref="triggerRef"
+      type="button"
       class="select-box"
+      :aria-expanded="isOpen"
       @click="toggleDropdown"
     >
       <span v-if="selectedOptions.length === 0" class="placeholder">
@@ -248,12 +272,13 @@ defineExpose({ setInitialOptions })
       <svg class="chevron" :class="{ 'chevron-up': isOpen }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <polyline points="6 9 12 15 18 9"></polyline>
       </svg>
-    </div>
+    </button>
 
     <!-- Dropdown Menu -->
     <div v-show="isOpen" class="dropdown-menu">
       <div class="search-container">
         <input autocomplete="off" 
+          ref="searchInputRef"
           type="text" 
           class="search-input" 
           v-model="searchQuery"
@@ -267,26 +292,32 @@ defineExpose({ setInitialOptions })
         <div v-if="loading && options.length === 0" class="loading-state">
           Memuat...
         </div>
-        <div v-else-if="options.length === 0" class="empty-state">
-          Tidak ada data
+        <div v-else-if="lookupError" class="empty-state" role="alert">
+          {{ lookupError }}
+          <button type="button" @click="fetchOptions(searchQuery)">Coba lagi</button>
+        </div>
+        <div v-else-if="options.length === 0" class="empty-state" role="status">
+          Tidak ada pegawai aktif yang cocok.
         </div>
         <template v-else>
-          <div 
+          <button
             v-for="option in options" 
             :key="option.id"
+            type="button"
             class="option-item"
             :class="{ 'selected': isSelected(option) }"
+            :aria-pressed="isSelected(option)"
             @click.stop="selectOption(option)"
           >
-            <div class="option-content">
+            <span class="option-content">
               <span class="option-name">{{ [option.code, option.name, option.profession].filter(Boolean).join(' — ') }}</span>
-            </div>
-            <div v-if="isSelected(option) && multiple" class="check-icon">
+            </span>
+            <span v-if="isSelected(option) && multiple" class="check-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="20 6 9 17 4 12"></polyline>
               </svg>
-            </div>
-          </div>
+            </span>
+          </button>
         </template>
       </div>
     </div>
@@ -297,6 +328,28 @@ defineExpose({ setInitialOptions })
 .custom-select {
   position: relative;
   width: 100%;
+}
+
+.tags-trigger {
+  flex: 1;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.select-box, .option-item {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+}
+
+button.option-item {
+  border: 0;
+  background: white;
 }
 
 .select-box, .selected-tags {

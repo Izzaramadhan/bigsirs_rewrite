@@ -1,0 +1,43 @@
+<?php
+
+return [
+    'after' => ':Attribute harus setelah :date.',
+    'after_or_equal' => ':Attribute harus pada atau setelah :date.',
+    'array' => ':Attribute harus berupa daftar.',
+    'boolean' => ':Attribute harus bernilai ya atau tidak.',
+    'date' => ':Attribute harus berupa tanggal yang valid.',
+    'date_format' => 'Format :attribute harus :format.',
+    'different' => ':Attribute harus berbeda dari :other.',
+    'distinct' => ':Attribute tidak boleh berulang.',
+    'email' => ':Attribute harus berupa alamat email yang valid.',
+    'exists' => ':Attribute yang dipilih tidak ditemukan.',
+    'file' => ':Attribute harus berupa file.',
+    'in' => ':Attribute yang dipilih tidak valid.',
+    'integer' => ':Attribute harus berupa bilangan bulat.',
+    'max' => [
+        'array' => ':Attribute maksimal :max item.',
+        'file' => 'Ukuran :attribute maksimal :max KB.',
+        'numeric' => ':Attribute maksimal :max.',
+        'string' => ':Attribute maksimal :max karakter.',
+    ],
+    'mimes' => 'Format :attribute harus salah satu dari :values.',
+    'min' => [
+        'array' => ':Attribute minimal :min item.',
+        'file' => 'Ukuran :attribute minimal :min KB.',
+        'numeric' => ':Attribute minimal :min.',
+        'string' => ':Attribute minimal :min karakter.',
+    ],
+    'numeric' => ':Attribute harus berupa angka.',
+    'regex' => 'Format :attribute tidak valid.',
+    'required' => ':Attribute wajib diisi.',
+    'required_with' => ':Attribute wajib diisi saat :values diisi.',
+    'string' => ':Attribute harus berupa teks.',
+    'unique' => ':Attribute sudah digunakan.',
+    'attributes' => [
+        'code' => 'kode',
+        'description' => 'deskripsi',
+        'name' => 'nama',
+        'phone' => 'nomor HP',
+        'search' => 'kata kunci pencarian',
+    ],
+];

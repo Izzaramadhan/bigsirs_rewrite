@@ -124,6 +124,17 @@ describe('DoctorScheduleFormModal.vue', () => {
     });
   });
 
+  it('menampilkan pesan untuk pilihan wajib yang kosong tanpa mengirim jadwal', async () => {
+    const wrapper = mountModal();
+    await flushPromises();
+    await wrapper.find('form').trigger('submit.prevent');
+
+    expect(wrapper.emitted('save')).toBeUndefined();
+    expect(wrapper.text()).toContain('Dokter wajib dipilih.');
+    expect(wrapper.text()).toContain('Poliklinik wajib dipilih.');
+    expect(wrapper.text()).toContain('Hari wajib dipilih.');
+  });
+
   it('mengabaikan respons lookup lama yang datang terlambat', async () => {
     let resolveSlowDoctors;
     let callCount = 0;

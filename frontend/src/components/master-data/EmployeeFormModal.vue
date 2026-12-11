@@ -553,7 +553,7 @@ const handleSubmit = async () => {
           </div>
           <div class="form-group">
             <label class="form-label required">Nama Lengkap</label>
-            <input autocomplete="off" type="text" v-model="form.name" class="form-input" :class="{ 'has-error': fieldError('name') }" required>
+            <input autocomplete="off" type="text" v-model="form.name" class="form-input" :class="{ 'has-error': fieldError('name') }" required maxlength="50">
             <div v-if="fieldError('name')" class="error-message">{{ fieldError('name') }}</div>
           </div>
         </div>
@@ -733,7 +733,7 @@ const handleSubmit = async () => {
           </div>
           <div class="form-group">
             <label class="form-label">Nomor HP</label>
-            <input autocomplete="off" type="tel" v-model="form.phone" class="form-input" :class="{ 'has-error': fieldError('phone') }" maxlength="20" placeholder="Contoh: 081234567890">
+            <input autocomplete="off" type="tel" v-model="form.phone" class="form-input" :class="{ 'has-error': fieldError('phone') }" maxlength="50" placeholder="Contoh: 081234567890">
             <div v-if="fieldError('phone')" class="error-message">{{ fieldError('phone') }}</div>
           </div>
         </div>
@@ -750,7 +750,7 @@ const handleSubmit = async () => {
             <div v-if="fieldError('code')" class="error-message">{{ fieldError('code') }}</div>
           </div>
           <div class="form-group">
-            <label class="form-label required">Jabatan</label>
+            <label class="form-label">Jabatan</label>
             <BaseSelect 
               id="position" 
               v-model="form.position_id" 
@@ -759,7 +759,6 @@ const handleSubmit = async () => {
               :hasError="!!positionsError || !!fieldError('position_id')"
               placeholder="Pilih jabatan"
               emptyMessage="Data Jabatan belum tersedia"
-              required
             />
             <div v-if="fieldError('position_id')" class="error-message">{{ fieldError('position_id') }}</div>
           </div>

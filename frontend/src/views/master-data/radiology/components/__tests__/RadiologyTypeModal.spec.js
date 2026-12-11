@@ -23,7 +23,7 @@ describe('RadiologyTypeModal.vue', () => {
   it('renders correctly with default title for new type, placeholder, and default Status Aktif', () => {
     const wrapper = mountModal();
 
-    expect(wrapper.text()).toContain('Tambah Item Radiologi');
+    expect(wrapper.text()).toContain('Tambah Tipe Radiologi');
     const nameInput = wrapper.find('input#name');
     expect(nameInput.element.value).toBe('');
     expect(nameInput.attributes('placeholder')).toBe('Masukkan tipe radiologi');
@@ -51,7 +51,7 @@ describe('RadiologyTypeModal.vue', () => {
 
     const wrapper = mountModal({ type });
 
-    expect(wrapper.text()).toContain('Edit Item Radiologi');
+    expect(wrapper.text()).toContain('Edit Tipe Radiologi');
     expect(wrapper.find('input#name').element.value).toBe('Radiografi Konvensional');
     expect(wrapper.find('textarea#description').element.value).toBe('Foto rontgen umum');
     expect(wrapper.find('input#status_active').element.checked).toBe(true);
@@ -69,7 +69,7 @@ describe('RadiologyTypeModal.vue', () => {
 
     const wrapper = mountModal({ type });
 
-    expect(wrapper.text()).toContain('Edit Item Radiologi');
+    expect(wrapper.text()).toContain('Edit Tipe Radiologi');
     expect(wrapper.find('input#name').element.value).toBe('USG Khusus');
     expect(wrapper.find('textarea#description').element.value).toBe('');
     expect(wrapper.find('input#status_active').element.checked).toBe(false);

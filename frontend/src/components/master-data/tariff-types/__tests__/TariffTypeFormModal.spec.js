@@ -5,7 +5,7 @@ import lookupService from '@/services/lookup.service';
 
 vi.mock('@/services/lookup.service', () => ({
   default: {
-    getTariffComponentsPage: vi.fn()
+    getTariffComponents: vi.fn()
   }
 }));
 
@@ -19,76 +19,42 @@ describe('TariffTypeFormModal.vue (Komponen lookup consumer)', () => {
     vi.useRealTimers();
   });
 
-  it('memakai endpoint lookup komponen, membuang respons usang, dan dapat memuat halaman lookup berikutnya', async () => {
+  it('memakai lookup bersama, mengabaikan respons usang, dan menambahkan opsi tarif', async () => {
     let resolveFirst;
     const firstPromise = new Promise((resolve) => {
       resolveFirst = resolve;
     });
-
-    lookupService.getTariffComponentsPage
+    lookupService.getTariffComponents
       .mockReturnValueOnce(firstPromise)
-      .mockResolvedValueOnce({
-        data: [
-          { id: 10, code: 'KMP-01', name: 'Jasa Medis', is_active: true }
-        ],
-        meta: { current_page: 1, last_page: 2, per_page: 20, total: 2 }
-      })
-      .mockResolvedValueOnce({
-        data: [
-          { id: 20, code: 'KMP-02', name: 'Sarana Prasarana', is_active: true }
-        ],
-        meta: { current_page: 2, last_page: 2, per_page: 20, total: 2 }
-      });
+      .mockResolvedValueOnce([{ id: 20, code: 'KMP-02', name: 'Sarana Prasarana' }]);
 
     const wrapper = mount(TariffTypeFormModal, {
-      props: {
-        isOpen: true,
-        editData: null
-      },
-      global: {
-        stubs: { Teleport: true }
-      }
+      props: { isOpen: true },
+      global: { stubs: { Teleport: true } }
     });
 
-    const searchInput = wrapper.find('input[placeholder="Ketik nama komponen tarif..."]');
-
-    // Ketikan pertama (lambat)
-    await searchInput.setValue('lama');
-    vi.advanceTimersByTime(300);
-
-    // Ketikan kedua (cepat selesai)
-    await searchInput.setValue('baru');
+    await wrapper.find('.selected-box').trigger('click');
+    await wrapper.find('input[placeholder="Ketik nama komponen tarif..."]').setValue('sarana');
     vi.advanceTimersByTime(300);
     await flushPromises();
 
-    // Respons lama datang terlambat -> harus diabaikan
-    resolveFirst({
-      data: [{ id: 99, code: 'OLD', name: 'Komponen Usang', is_active: true }],
-      meta: { current_page: 1, last_page: 1, per_page: 20, total: 1 }
-    });
+    resolveFirst([{ id: 99, code: 'OLD', name: 'Komponen Usang' }]);
     await flushPromises();
 
+    expect(lookupService.getTariffComponents).toHaveBeenLastCalledWith({
+      search: 'sarana', is_active: true, per_page: 100
+    });
     expect(wrapper.text()).not.toContain('Komponen Usang');
-    expect(wrapper.text()).toContain('Jasa Medis');
-
-    // Muat halaman lookup berikutnya dan pilih komponen dari halaman 2
-    const loadMoreBtn = wrapper.findAll('button').find((b) => b.text().includes('Muat lebih banyak'));
-    expect(loadMoreBtn).toBeTruthy();
-    await loadMoreBtn.trigger('mousedown');
-    await flushPromises();
-
-    expect(lookupService.getTariffComponentsPage).toHaveBeenLastCalledWith({
-      search: 'baru',
-      is_active: true,
-      page: 2,
-      per_page: 20
-    });
-    expect(wrapper.text()).toContain('Sarana Prasarana');
-
-    const secondOption = wrapper.findAll('.dropdown-item').find((el) => el.text().includes('Sarana Prasarana'));
-    await secondOption.trigger('mousedown');
+    const option = wrapper.findAll('.option-item').find(element => element.text().includes('Sarana Prasarana'));
+    await option.trigger('click');
 
     expect(wrapper.find('.components-table tbody').text()).toContain('Sarana Prasarana');
+
+    await wrapper.find('#name').setValue('Jenis Tarif Uji');
+    await wrapper.find('.percentage-input input').setValue(80);
+    await wrapper.find('form').trigger('submit.prevent');
+    expect(wrapper.emitted('submit')).toBeUndefined();
+    expect(wrapper.get('[role="alert"]').text()).toBe('Total persentase komponen harus 100%.');
   });
 
   it('memvalidasi batas panjang kode dan mengirim payload komponen bersih termasuk id pivot saat edit', async () => {

@@ -17,7 +17,7 @@ vi.mock('@/services/tariffType', () => ({
 
 vi.mock('@/services/lookup.service', () => ({
   default: {
-    getTariffComponentsPage: vi.fn()
+    getTariffComponents: vi.fn()
   }
 }));
 
@@ -54,10 +54,9 @@ describe('TariffTypeView.vue', () => {
       }
     });
     tariffTypeService.getTariffType.mockResolvedValue({ data: { data: sampleA } });
-    lookupService.getTariffComponentsPage.mockResolvedValue({
-      data: [{ id: 1, code: 'JMD', name: 'Jasa Medis', is_active: true }],
-      meta: { current_page: 1, last_page: 1, per_page: 20, total: 1 }
-    });
+    lookupService.getTariffComponents.mockResolvedValue([
+      { id: 1, code: 'JMD', name: 'Jasa Medis', is_active: true }
+    ]);
   });
 
   const mountView = () => mount(TariffTypeView, {
@@ -115,12 +114,13 @@ describe('TariffTypeView.vue', () => {
     await wrapper.find('#name').setValue('Tarif VIP');
     await wrapper.find('#code').setValue('vip');
 
+    await wrapper.find('.modal-body .selected-box').trigger('click');
     const compSearch = wrapper.find('input[placeholder="Ketik nama komponen tarif..."]');
     await compSearch.setValue('Jasa');
     vi.advanceTimersByTime(300);
     await flushPromises();
 
-    await wrapper.find('.dropdown-item').trigger('mousedown');
+    await wrapper.find('.modal-body .option-item').trigger('click');
     await wrapper.find('.percentage-input input').setValue('100');
     await wrapper.find('form').trigger('submit.prevent');
     await flushPromises();

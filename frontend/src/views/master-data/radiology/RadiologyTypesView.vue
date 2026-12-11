@@ -151,8 +151,8 @@ const handleFormSubmit = async (payload) => {
       type: 'success',
       title: 'Berhasil',
       message: isEditing
-        ? 'Item radiologi berhasil diperbarui.'
-        : 'Item radiologi berhasil ditambahkan.'
+        ? 'Tipe radiologi berhasil diperbarui.'
+        : 'Tipe radiologi berhasil ditambahkan.'
     });
     fetchTypes();
   } else {
@@ -188,7 +188,7 @@ const handleDeleteConfirm = async () => {
     showToast({
       type: 'success',
       title: 'Berhasil',
-      message: 'Item radiologi berhasil dihapus.'
+      message: 'Tipe radiologi berhasil dihapus.'
     });
 
     // Adjust pagination if deleting the only record on later page
@@ -198,7 +198,7 @@ const handleDeleteConfirm = async () => {
 
     fetchTypes();
   } else {
-    let errorMessage = 'Item radiologi gagal dihapus. Silakan coba lagi.';
+    let errorMessage = 'Tipe radiologi gagal dihapus. Silakan coba lagi.';
     if (typeof result.error === 'string') {
       errorMessage = result.error;
     } else if (result.error?.response?.data?.message) {
@@ -232,13 +232,13 @@ onMounted(() => {
 
     <!-- Header -->
     <MasterDataPageHeader 
-      title="Tipe Rad"
+      title="Tipe Radiologi"
       subtitle="Kelola master data tipe radiologi."
       :breadcrumbs="[
         { label: 'Dashboard', active: false },
         { label: 'Master Data', active: false },
         { label: 'Data Radiologi', active: false },
-        { label: 'Tipe Rad', active: true }
+        { label: 'Tipe Radiologi', active: true }
       ]"
     >
       <template #actions>
@@ -247,7 +247,7 @@ onMounted(() => {
             <line x1="12" y1="5" x2="12" y2="19"></line>
             <line x1="5" y1="12" x2="19" y2="12"></line>
           </svg>
-          Tambah Item Rad
+          Tambah Tipe Radiologi
         </button>
       </template>
     </MasterDataPageHeader>
@@ -276,7 +276,7 @@ onMounted(() => {
             <button v-if="hasFilters" type="button" class="btn-outline" @click="resetFilters">
               Atur Ulang Filter
             </button>
-            <button v-else class="btn-primary" @click="openAddModal">Tambah Item Rad</button>
+            <button v-else class="btn-primary" @click="openAddModal">Tambah Tipe Radiologi</button>
           </template>
         </MasterDataEmptyState>
         
@@ -315,7 +315,7 @@ onMounted(() => {
     
     <MasterDataDeleteDialog 
       :is-open="deleteDialogOpen"
-      title="Hapus Item Radiologi"
+      title="Hapus Tipe Radiologi"
       :item-name="typeToDelete ? typeToDelete.name : ''"
       warning-message="Pastikan data yang dipilih sudah benar. Data yang dihapus tidak dapat dikembalikan."
       :is-submitting="submitting"

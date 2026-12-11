@@ -20,12 +20,15 @@
           id="name"
           v-model="form.name"
           maxlength="50"
-          class="form-control"
-          :class="{ 'is-invalid': fieldError('name') }"
+          class="form-input"
+          :class="{ 'has-error': fieldError('name') }"
+          aria-required="true"
+          :aria-invalid="Boolean(fieldError('name'))"
+          :aria-describedby="fieldError('name') ? 'letter-name-error' : undefined"
           placeholder="Masukkan nama surat"
           @input="clearFieldError('name')"
         />
-        <div v-if="fieldError('name')" class="invalid-feedback">{{ fieldError('name') }}</div>
+        <div v-if="fieldError('name')" id="letter-name-error" class="invalid-feedback" role="alert">{{ fieldError('name') }}</div>
       </div>
 
       <div class="form-group">
@@ -34,8 +37,8 @@
           id="description"
           v-model="form.description"
           maxlength="255"
-          class="form-control form-textarea"
-          :class="{ 'is-invalid': fieldError('description') }"
+          class="form-textarea"
+          :class="{ 'has-error': fieldError('description') }"
           placeholder="Masukkan deskripsi (opsional)"
           rows="3"
           @input="clearFieldError('description')"
@@ -51,8 +54,8 @@
           id="legacy_resource"
           v-model="form.legacy_resource"
           maxlength="255"
-          class="form-control"
-          :class="{ 'is-invalid': fieldError('legacy_resource') }"
+          class="form-input"
+          :class="{ 'has-error': fieldError('legacy_resource') }"
           placeholder="Masukkan resource"
           @input="clearFieldError('legacy_resource')"
         />

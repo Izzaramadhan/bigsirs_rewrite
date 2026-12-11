@@ -260,6 +260,7 @@ const fieldError = (field) => {
             class="form-control form-textarea"
             :class="{ 'is-invalid': fieldError('name') }"
             placeholder="Nama lengkap prosedur ICD-9"
+            maxlength="65535"
             rows="3"
             @input="clearFieldError('name')"
             required
@@ -292,6 +293,7 @@ const fieldError = (field) => {
             class="form-control"
             :class="{ 'is-invalid': fieldError('inacbg_name') }"
             placeholder="Deskripsi kelompok INACBG (opsional)"
+            maxlength="65535"
           >
           <div v-if="fieldError('inacbg_name')" class="invalid-feedback">{{ fieldError('inacbg_name') }}</div>
         </div>

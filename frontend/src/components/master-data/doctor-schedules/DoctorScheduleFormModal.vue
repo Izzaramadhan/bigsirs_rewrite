@@ -17,6 +17,9 @@ const rawDoctors = ref([]);
 const rawPolyclinics = ref([]);
 const lookupLoading = ref(false);
 const lookupError = ref('');
+const ONLINE_QUOTA_MAX = 2147483647;
+const clientErrors = ref({});
+const formErrors = computed(() => ({ ...props.errors, ...clientErrors.value }));
 let latestLookupRequest = 0;
 
 const doctorOptions = computed(() => {
@@ -155,12 +158,26 @@ watch(() => props.isOpen, async (newVal) => {
     };
   }
 
+  clientErrors.value = {};
   await loadOptions();
 }, { immediate: true });
 
 const save = () => {
   const payload = { ...formData.value };
-  if (payload.online_quota === '') payload.online_quota = null;
+  const errors = {};
+  if (!payload.doctor_id) errors.doctor_id = ['Dokter wajib dipilih.'];
+  if (!payload.polyclinic_id) errors.polyclinic_id = ['Poliklinik wajib dipilih.'];
+  if (!payload.day_of_week) errors.day_of_week = ['Hari wajib dipilih.'];
+  if (!payload.start_time) errors.start_time = ['Jam mulai wajib diisi.'];
+  if (!payload.end_time) errors.end_time = ['Jam selesai wajib diisi.'];
+  if (payload.online_quota === '') {
+    payload.online_quota = null;
+  } else if (!Number.isInteger(Number(payload.online_quota)) || payload.online_quota < 0 || payload.online_quota > ONLINE_QUOTA_MAX) {
+    errors.online_quota = [`Kuota online harus berupa bilangan bulat dari 0 sampai ${ONLINE_QUOTA_MAX}.`];
+  }
+
+  clientErrors.value = errors;
+  if (Object.keys(errors).length) return;
   emit('save', payload);
 };
 </script>
@@ -181,8 +198,8 @@ const save = () => {
           Coba Lagi
         </button>
       </div>
-      <div v-if="errors?.general" class="alert-error" style="margin-bottom: 1rem; color: #991b1b; background: #fef2f2; border: 1px solid #f87171; padding: 0.75rem; border-radius: 6px;">
-        {{ errors.general }}
+      <div v-if="formErrors?.general" class="alert-error" style="margin-bottom: 1rem; color: #991b1b; background: #fef2f2; border: 1px solid #f87171; padding: 0.75rem; border-radius: 6px;">
+        {{ formErrors.general }}
       </div>
 
       <div class="form-grid">
@@ -193,9 +210,9 @@ const save = () => {
             :options="doctorOptions"
             :loading="lookupLoading"
             placeholder="Pilih Dokter"
-            :is-invalid="!!errors?.doctor_id"
+            :is-invalid="!!formErrors?.doctor_id"
           />
-          <div class="error-message" v-if="errors?.doctor_id">{{ errors.doctor_id[0] }}</div>
+          <div class="error-message" v-if="formErrors?.doctor_id">{{ formErrors.doctor_id[0] }}</div>
         </div>
 
         <div class="form-group">
@@ -205,9 +222,9 @@ const save = () => {
             :options="polyclinicOptions"
             :loading="lookupLoading"
             placeholder="Pilih Poliklinik"
-            :is-invalid="!!errors?.polyclinic_id"
+            :is-invalid="!!formErrors?.polyclinic_id"
           />
-          <div class="error-message" v-if="errors?.polyclinic_id">{{ errors.polyclinic_id[0] }}</div>
+          <div class="error-message" v-if="formErrors?.polyclinic_id">{{ formErrors.polyclinic_id[0] }}</div>
         </div>
 
         <div class="form-group">
@@ -216,9 +233,9 @@ const save = () => {
             v-model="formData.day_of_week"
             :options="dayOptions"
             placeholder="Pilih Hari"
-            :is-invalid="!!errors?.day_of_week"
+            :is-invalid="!!formErrors?.day_of_week"
           />
-          <div class="error-message" v-if="errors?.day_of_week">{{ errors.day_of_week[0] }}</div>
+          <div class="error-message" v-if="formErrors?.day_of_week">{{ formErrors.day_of_week[0] }}</div>
         </div>
 
         <div class="form-row" style="display: flex; gap: 1rem;">
@@ -228,9 +245,9 @@ const save = () => {
               type="time" 
               v-model="formData.start_time" 
               class="form-input" 
-              :class="{ 'has-error': !!errors?.start_time }"
+              :class="{ 'has-error': !!formErrors?.start_time }"
             />
-            <div class="error-message" v-if="errors?.start_time">{{ errors.start_time[0] }}</div>
+            <div class="error-message" v-if="formErrors?.start_time">{{ formErrors.start_time[0] }}</div>
           </div>
           
           <div class="form-group" style="flex: 1;">
@@ -239,9 +256,9 @@ const save = () => {
               type="time" 
               v-model="formData.end_time" 
               class="form-input"
-              :class="{ 'has-error': !!errors?.end_time }"
+              :class="{ 'has-error': !!formErrors?.end_time }"
             />
-            <div class="error-message" v-if="errors?.end_time">{{ errors.end_time[0] }}</div>
+            <div class="error-message" v-if="formErrors?.end_time">{{ formErrors.end_time[0] }}</div>
           </div>
         </div>
 
@@ -250,25 +267,26 @@ const save = () => {
           <select 
             v-model="formData.is_holiday" 
             class="form-select"
-            :class="{ 'has-error': !!errors?.is_holiday }"
+            :class="{ 'has-error': !!formErrors?.is_holiday }"
           >
             <option :value="false">Praktik</option>
             <option :value="true">Libur</option>
           </select>
-          <div class="error-message" v-if="errors?.is_holiday">{{ errors.is_holiday[0] }}</div>
+          <div class="error-message" v-if="formErrors?.is_holiday">{{ formErrors.is_holiday[0] }}</div>
         </div>
 
         <div class="form-group">
           <label class="form-label">Kuota Online</label>
           <input autocomplete="off" 
             type="number" 
-            v-model="formData.online_quota" 
+            v-model="formData.online_quota"
+            :max="ONLINE_QUOTA_MAX"
             class="form-input" 
             min="0" 
             placeholder="Kosongkan jika tidak ada batas kuota"
-            :class="{ 'has-error': !!errors?.online_quota }"
+            :class="{ 'has-error': !!formErrors?.online_quota }"
           />
-          <div class="error-message" v-if="errors?.online_quota">{{ errors.online_quota[0] }}</div>
+          <div class="error-message" v-if="formErrors?.online_quota">{{ formErrors.online_quota[0] }}</div>
         </div>
       </div>
     </div>

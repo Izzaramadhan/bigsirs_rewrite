@@ -155,7 +155,8 @@ describe('Icd9CmFormModal.vue', () => {
     const wrapper = mountModal();
 
     expect(wrapper.find('#code').attributes('maxlength')).toBe('255');
-    expect(wrapper.find('#name').attributes('maxlength')).toBeUndefined();
+    expect(wrapper.find('#name').attributes('maxlength')).toBe('65535');
+    expect(wrapper.find('#inacbg_name').attributes('maxlength')).toBe('65535');
     expect(wrapper.find('#inacbg_code').attributes('maxlength')).toBe('100');
 
     await wrapper.find('#code').setValue('89.52');

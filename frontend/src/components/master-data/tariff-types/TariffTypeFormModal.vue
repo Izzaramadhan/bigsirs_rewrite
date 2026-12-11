@@ -1,5 +1,6 @@
 <script setup>
 import { reactive, watch, computed, ref } from 'vue';
+import SearchableSelect from '@/components/common/SearchableSelect.vue';
 import lookupService from '@/services/lookup.service';
 import MasterDataFormModal from '@/components/master-data/shared/MasterDataFormModal.vue';
 
@@ -24,10 +25,7 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'submit']);
 
-const tariffComponents = ref([]);
-const searchLoading = ref(false);
-const lookupMeta = ref({ current_page: 1, last_page: 1 });
-let latestLookupRequest = 0;
+const submitError = ref('');
 
 const form = reactive({
   name: '',
@@ -35,10 +33,6 @@ const form = reactive({
   description: '',
   components: []
 });
-
-const searchQuery = ref('');
-const isDropdownOpen = ref(false);
-const searchTimeout = ref(null);
 
 const populateForm = (data) => {
   form.name = data.name || '';
@@ -70,106 +64,54 @@ watch(
     } else {
       resetForm();
     }
-    searchQuery.value = '';
-    tariffComponents.value = [];
-    lookupMeta.value = { current_page: 1, last_page: 1 };
-    latestLookupRequest += 1;
-    isDropdownOpen.value = false;
+    submitError.value = '';
   },
   { immediate: true }
 );
 
-const loadLookupComponents = async ({ page = 1, append = false } = {}) => {
-  const requestId = ++latestLookupRequest;
-  searchLoading.value = true;
+const fetchComponents = ({ search }) => lookupService.getTariffComponents({
+  search,
+  is_active: true,
+  per_page: 100
+});
 
-  try {
-    const response = await lookupService.getTariffComponentsPage({
-      search: searchQuery.value,
-      is_active: true,
-      page,
-      per_page: 20
-    });
-    if (requestId !== latestLookupRequest) return;
+const selectComponent = (id, component) => {
+  if (!component || form.components.some(item => item.tariff_component_id === id)) return;
 
-    const list = response?.data || [];
-    tariffComponents.value = append ? [...tariffComponents.value, ...list] : list;
-    lookupMeta.value = response?.meta || { current_page: page, last_page: page };
-  } catch (err) {
-    if (requestId === latestLookupRequest && !append) {
-      tariffComponents.value = [];
-      lookupMeta.value = { current_page: 1, last_page: 1 };
-    }
-    console.error('Gagal memuat komponen tindakan:', err);
-  } finally {
-    if (requestId === latestLookupRequest) {
-      searchLoading.value = false;
-    }
-  }
-};
-
-const handleSearch = (e) => {
-  searchQuery.value = e.target.value;
-  isDropdownOpen.value = true;
-
-  if (searchTimeout.value) {
-    clearTimeout(searchTimeout.value);
-  }
-
-  searchTimeout.value = setTimeout(() => {
-    loadLookupComponents({ page: 1, append: false });
-  }, 300);
-};
-
-const loadMoreComponents = () => {
-  if (searchLoading.value || lookupMeta.value.current_page >= lookupMeta.value.last_page) {
-    return;
-  }
-  loadLookupComponents({ page: lookupMeta.value.current_page + 1, append: true });
-};
-
-const selectComponent = (comp) => {
-  const isExisting = form.components.find(c => c.tariff_component_id === comp.id);
-  if (isExisting) {
-    isDropdownOpen.value = false;
-    searchQuery.value = '';
-    return;
-  }
-  
   form.components.push({
     id: null,
-    tariff_component_id: comp.id,
-    name: comp.name,
+    tariff_component_id: id,
+    name: component.name,
     percentage: 0,
     needs_review: false
   });
-  
-  searchQuery.value = '';
-  isDropdownOpen.value = false;
 };
 
 const removeComponent = (index) => {
   form.components.splice(index, 1);
 };
 
-const closeDropdown = () => {
-  setTimeout(() => {
-    isDropdownOpen.value = false;
-  }, 200);
-};
-
 const totalPercentage = computed(() => {
   return form.components.reduce((sum, comp) => sum + Number(comp.percentage || 0), 0);
 });
 
+const totalIsValid = computed(() => Math.abs(totalPercentage.value - 100) <= 0.000001);
+
 const percentageStatus = computed(() => {
   const total = totalPercentage.value;
-  if (total === 100) return 'success';
+  if (totalIsValid.value) return 'success';
   if (total < 100) return 'warning';
   return 'danger';
 });
 
 const handleSubmit = () => {
+  submitError.value = '';
+  if (!totalIsValid.value) {
+    submitError.value = form.components.length === 0
+      ? 'Pilih minimal satu komponen pembentuk tarif.'
+      : 'Total persentase komponen harus 100%.';
+    return;
+  }
   const trimmedCode = form.code ? form.code.trim().toUpperCase() : '';
   const trimmedDescription = form.description ? form.description.trim() : '';
   const payload = {
@@ -256,43 +198,18 @@ const fieldError = (field) => {
         <h3 class="section-title">Komponen Pembentuk Tarif</h3>
         
         <div class="form-group">
-          <label class="form-label required">Cari & Tambah Komponen</label>
-          <div class="combobox-wrapper">
-            <input autocomplete="off" 
-              type="text" 
-              v-model="searchQuery"
-              @input="handleSearch"
-              @focus="handleSearch"
-              @blur="closeDropdown"
-              class="form-control" 
-              placeholder="Ketik nama komponen tarif..."
-            />
-            
-            <div class="combobox-dropdown" v-if="isDropdownOpen">
-              <div v-if="searchLoading && tariffComponents.length === 0" class="dropdown-item text-center text-muted">Mencari...</div>
-              <div v-else-if="tariffComponents.length === 0" class="dropdown-item text-center text-muted">Tidak ditemukan.</div>
-              <template v-else>
-                <div 
-                  v-for="comp in tariffComponents" 
-                  :key="comp.id" 
-                  class="dropdown-item"
-                  @mousedown.prevent="selectComponent(comp)"
-                >
-                  <span v-if="comp.code" class="text-muted">[{{ comp.code }}] </span>{{ comp.name }}
-                </div>
-                <button
-                  v-if="lookupMeta.current_page < lookupMeta.last_page"
-                  type="button"
-                  class="dropdown-item text-center text-primary w-full"
-                  :disabled="searchLoading"
-                  @mousedown.prevent="loadMoreComponents"
-                >
-                  {{ searchLoading ? 'Memuat...' : 'Muat lebih banyak...' }}
-                </button>
-              </template>
-            </div>
+          <label for="tariff-component" class="form-label required">Cari & Tambah Komponen</label>
+          <SearchableSelect
+            id="tariff-component"
+            placeholder="Pilih komponen tarif"
+            search-placeholder="Ketik nama komponen tarif..."
+            :fetch-options="fetchComponents"
+            @update:model-value="selectComponent"
+          />
+          <div v-if="!totalIsValid && (submitError || fieldError('components_total'))" class="invalid-feedback block mt-1" role="alert">
+            {{ submitError || fieldError('components_total') }}
           </div>
-          <div v-if="fieldError('components')" class="invalid-feedback block mt-1">{{ fieldError('components') }}</div>
+          <div v-if="fieldError('components')" class="invalid-feedback block mt-1" role="alert">{{ fieldError('components') }}</div>
         </div>
 
         <div class="components-table-wrapper">
@@ -352,8 +269,8 @@ const fieldError = (field) => {
               </tr>
             </tfoot>
           </table>
-          <div v-if="totalPercentage !== 100 && form.components.length > 0" class="alert-warning mt-2">
-            Peringatan: Total persentase komponen idealnya adalah 100%. Saat ini {{ totalPercentage }}%.
+          <div v-if="!totalIsValid && form.components.length > 0" class="alert-warning mt-2">
+            Total persentase komponen harus 100%. Saat ini {{ totalPercentage }}%.
           </div>
         </div>
       </div>
@@ -476,40 +393,6 @@ const fieldError = (field) => {
   font-weight: 600;
   color: var(--color-text-navy);
   margin: 0 0 1rem 0;
-}
-
-/* Combobox styles */
-.combobox-wrapper {
-  position: relative;
-}
-
-.combobox-dropdown {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  right: 0;
-  background: white;
-  border: 1px solid var(--color-border-soft);
-  border-radius: 6px;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
-  margin-top: 4px;
-  max-height: 200px;
-  overflow-y: auto;
-  z-index: 100;
-}
-
-.dropdown-item {
-  padding: 0.75rem 1rem;
-  cursor: pointer;
-  border-bottom: 1px solid #f1f5f9;
-}
-
-.dropdown-item:last-child {
-  border-bottom: none;
-}
-
-.dropdown-item:hover {
-  background-color: #f8fafc;
 }
 
 /* Table styles inside modal */

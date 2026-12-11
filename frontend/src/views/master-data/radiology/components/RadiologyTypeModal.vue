@@ -133,7 +133,7 @@ const handleSubmit = () => {
 <template>
   <MasterDataFormModal
     :is-open="isOpen"
-    :title="type || isLoadingDetail || detailError ? 'Edit Item Radiologi' : 'Tambah Item Radiologi'"
+    :title="type || isLoadingDetail || detailError ? 'Edit Tipe Radiologi' : 'Tambah Tipe Radiologi'"
     :submit-text="isLoadingDetail ? 'Memuat...' : (type ? 'Simpan Perubahan' : 'Simpan')"
     :is-submitting="isSubmitting"
     :is-submit-disabled="isLoadingDetail || Boolean(detailError)"

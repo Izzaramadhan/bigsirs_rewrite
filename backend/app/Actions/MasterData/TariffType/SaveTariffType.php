@@ -65,6 +65,13 @@ final class SaveTariffType
     /** @param array<int, array{id: int|null, tariff_component_id: int, percentage: float}> $components */
     private function syncComponents(TariffType $tariffType, array $components): void
     {
+        $totalPercentage = array_sum(array_column($components, 'percentage'));
+        if (abs($totalPercentage - 100) > 0.000001) {
+            throw ValidationException::withMessages([
+                'components_total' => 'Total persentase komponen harus 100%.',
+            ]);
+        }
+
         $existingPivots = TariffTypeComponent::query()
             ->where('id_jenis_tarif', $tariffType->id)
             ->lockForUpdate()

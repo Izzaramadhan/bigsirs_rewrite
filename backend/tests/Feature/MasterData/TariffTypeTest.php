@@ -252,15 +252,25 @@ it('memvalidasi batas kolom, karakter latin1, keunikan kode atau nama, komponen 
         ->assertUnprocessable()
         ->assertJsonValidationErrors(['components.0.id']);
 
+    $this->putJson(route('v1.master-data.tariff-types.update', $firstId), [
+        'code' => 'JKN',
+        'name' => 'Perubahan dengan persentase tidak lengkap',
+        'components' => [
+            ['id' => $firstPivotId, 'tariff_component_id' => $activeComp->id, 'percentage' => 80],
+        ],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['components_total']);
+
+    $this->assertDatabaseHas('ref_jenis_tarif', ['id' => $firstId, 'nama' => 'BPJS Kesehatan']);
+
     // Komponen yang sudah terpasang tetap dapat dipertahankan saat update meski status master komponen belakangan dinonaktifkan
     $activeComp->update(['status' => ActiveFlag::Inactive]);
     $this->putJson(route('v1.master-data.tariff-types.update', $firstId), [
         'code' => 'JKN',
         'name' => 'BPJS Kesehatan',
         'components' => [
-            ['id' => $firstPivotId, 'tariff_component_id' => $activeComp->id, 'percentage' => 80],
+            ['id' => $firstPivotId, 'tariff_component_id' => $activeComp->id, 'percentage' => 100],
         ],
-    ])->assertOk()->assertJsonPath('data.components.0.percentage', 80);
+    ])->assertOk()->assertJsonPath('data.components.0.percentage', 100);
 
     // Keunikan kode dan nama case-insensitive
     $this->postJson(route('v1.master-data.tariff-types.store'), [

@@ -27,6 +27,29 @@ defineProps({
 });
 
 defineEmits(['close', 'submit']);
+
+const localizedInputs = new WeakSet();
+
+const localizeValidation = ({ target }) => {
+  if (!target.validity || target.validity.customError) return;
+
+  const { valueMissing, typeMismatch, badInput, rangeOverflow, rangeUnderflow, stepMismatch, tooLong } = target.validity;
+  let message = 'Periksa kembali isian ini.';
+  if (valueMissing) message = 'Kolom ini wajib diisi.';
+  else if (typeMismatch) message = 'Format isian tidak valid.';
+  else if (badInput) message = 'Masukkan angka yang valid.';
+  else if (rangeOverflow) message = `Nilai maksimal ${target.max}.`;
+  else if (rangeUnderflow) message = `Nilai minimal ${target.min}.`;
+  else if (stepMismatch) message = 'Masukkan angka dengan kelipatan yang sesuai.';
+  else if (tooLong) message = `Maksimal ${target.maxLength} karakter.`;
+
+  target.setCustomValidity(message);
+  localizedInputs.add(target);
+};
+
+const clearLocalizedValidation = ({ target }) => {
+  if (localizedInputs.delete(target)) target.setCustomValidity('');
+};
 </script>
 
 <template>
@@ -43,7 +66,14 @@ defineEmits(['close', 'submit']);
           </button>
         </div>
         
-        <form @submit.prevent="$emit('submit')" class="modal-form-wrapper" autocomplete="off">
+        <form
+          @submit.prevent="$emit('submit')"
+          @invalid.capture="localizeValidation"
+          @input="clearLocalizedValidation"
+          @change="clearLocalizedValidation"
+          class="modal-form-wrapper"
+          autocomplete="off"
+        >
           <div class="modal-body">
             <slot></slot>
           </div>

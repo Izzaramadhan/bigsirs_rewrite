@@ -175,7 +175,7 @@ const handleSubmit = async () => {
     :is-open="isModalOpen"
     :title="isEditMode ? 'Edit Mapping Tindakan User' : 'Tambah Mapping Tindakan User'"
     :is-submitting="submitting"
-    :is-submit-disabled="loadingDetail || Boolean(detailError) || (!isEditMode && !form.procedure_id) || form.employee_ids.length === 0"
+    :is-submit-disabled="loadingDetail || Boolean(detailError)"
     :submit-text="isEditMode ? 'Simpan Perubahan' : 'Simpan'"
     size="md"
     @close="handleClose"

@@ -14,6 +14,10 @@ const props = defineProps({
   placeholder: {
     type: String,
     default: 'Cari Tindakan...'
+  },
+  disabled: {
+    type: Boolean,
+    default: false
   }
 });
 
@@ -116,6 +120,7 @@ function closeDropdown() {
 }
 
 const toggleDropdown = () => {
+  if (props.disabled) return;
   if (isOpen.value) {
     closeDropdown();
     return;
@@ -143,15 +148,15 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="searchable-select" ref="dropdownRef">
-    <div class="selected-box" @click="toggleDropdown">
-      <div v-if="!selectedItem" class="placeholder">{{ placeholder }}</div>
-      <div v-else class="selected-text">
+  <div class="searchable-select" ref="dropdownRef" @keydown.esc.stop="closeDropdown">
+    <button type="button" class="selected-box" :disabled="disabled" :aria-expanded="isOpen" @click="toggleDropdown">
+      <span v-if="!selectedItem" class="placeholder">{{ placeholder }}</span>
+      <span v-else class="selected-text">
         <span v-if="selectedItem.is_visible === false" class="badge-inactive">Tidak Aktif</span>
         {{ getDisplayName(selectedItem) }}
-      </div>
-      <div class="caret">▼</div>
-    </div>
+      </span>
+      <span class="caret" aria-hidden="true">▼</span>
+    </button>
     
     <div v-if="isOpen" class="dropdown-menu">
       <div class="search-box">
@@ -168,7 +173,7 @@ onUnmounted(() => {
       <div class="options-list" @scroll="onScroll">
         <div v-if="loading && options.length === 0" class="status-msg">Memuat data...</div>
         <div v-else-if="error" class="status-msg text-red-500">{{ error }}</div>
-        <div v-else-if="options.length === 0" class="status-msg">Tidak ada Tindakan ditemukan</div>
+        <div v-else-if="options.length === 0" class="status-msg" role="status">Tidak ada tindakan aktif yang cocok. Ubah pencarian atau aktifkan tindakan di Master Data.</div>
         
         <template v-else>
           <div 
@@ -200,6 +205,9 @@ onUnmounted(() => {
 }
 
 .selected-box {
+  width: 100%;
+  text-align: left;
+  font: inherit;
   min-height: 34px;
   padding: 0.3rem 2rem 0.3rem 0.6rem;
   border: 1px solid var(--color-border-soft, #cbd5e1);

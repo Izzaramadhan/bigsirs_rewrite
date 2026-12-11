@@ -19,7 +19,7 @@ onMounted(() => {
     <div class="page-header">
       <div class="header-content">
         <h1 class="page-title">Kelompok Laporan</h1>
-        <p class="page-subtitle">Master Data Kelompok Laporan (Read-only sementara)</p>
+        <p class="page-subtitle">Daftar referensi kelompok laporan yang digunakan pada master tindakan. Halaman ini hanya untuk melihat data.</p>
       </div>
     </div>
 
