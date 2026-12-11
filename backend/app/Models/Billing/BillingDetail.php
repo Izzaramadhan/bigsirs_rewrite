@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Table;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * Rincian item tagihan (`trx_billing_detail`). Memakai trigger BEFORE INSERT INSERTJASPELTDK di MySQL.
@@ -110,5 +111,11 @@ final class BillingDetail extends Model implements MarksDeletedRows
     public function discountRecord(): BelongsTo
     {
         return $this->belongsTo(BillingDetailDiscount::class, 'id_billing_detail_diskon');
+    }
+
+    /** @return HasOne<BillingItemLink, $this> */
+    public function itemLink(): HasOne
+    {
+        return $this->hasOne(BillingItemLink::class, 'id_billing_detail');
     }
 }

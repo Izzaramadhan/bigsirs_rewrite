@@ -298,9 +298,15 @@ const sortState = (key) => {
                     {{ row.status }}
                   </span>
                   <div class="text-xs font-semibold text-fg tabular-nums">
-                    {{ formatRupiah(row.verified_subtotal) }}
+                    {{ formatRupiah(row.net_total ?? row.verified_subtotal) }}
                   </div>
-                  <div v-if="row.unpriced_item_count > 0" class="text-xs text-warning-strong">
+                  <div v-if="row.remaining_balance > 0 && row.paid_amount > 0" class="text-xs text-danger-strong tabular-nums">
+                    Sisa {{ formatRupiah(row.remaining_balance) }}
+                  </div>
+                  <div v-if="row.needs_reconciliation" class="text-xs font-semibold text-warning-strong">
+                    Header lama ambigu (tanpa id_visit)
+                  </div>
+                  <div v-else-if="row.unpriced_item_count > 0" class="text-xs text-warning-strong">
                     {{ row.unpriced_item_count }} item belum bertarif
                   </div>
                 </div>

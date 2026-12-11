@@ -164,6 +164,10 @@ final class ExaminationOperationController
 
     public function billingSummary(int $visit, GetBillingDetail $getBilling): BillingDetailResource
     {
-        return BillingDetailResource::make($getBilling->handle($visit));
+        return BillingDetailResource::make($getBilling->handle(
+            visitId: $visit,
+            outpatientOnly: false,
+            readOnlyContext: true,
+        ));
     }
 }

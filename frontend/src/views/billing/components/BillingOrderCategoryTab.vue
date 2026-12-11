@@ -1,14 +1,13 @@
 <script setup>
 import { computed } from 'vue'
 import { ClipboardList } from 'lucide-vue-next'
-import BaseAlert from '@/components/ui/BaseAlert.vue'
 import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
 import {
-  BILLING_READ_ONLY_MESSAGE,
   computeOrderLineTotal,
   formatRupiah,
   getBillingBadgeClass,
+  getPriceStageBadge,
   summarizeBillingItems,
   verifiedBillingPriceOrNull,
 } from '@/composables/billing/billing.helpers'
@@ -26,10 +25,6 @@ const props = defineProps({
     type: Array,
     default: () => [],
   },
-  readOnlyMode: {
-    type: Boolean,
-    default: true,
-  },
 })
 
 const categoryOrders = computed(() =>
@@ -42,6 +37,7 @@ const columns = [
   { key: 'no', label: 'No', align: 'center', class: 'w-12' },
   { key: 'jenis', label: 'Jenis' },
   { key: 'name', label: 'Nama Layanan / Order' },
+  { key: 'price_stage', label: 'Status Tarif' },
   { key: 'qty', label: 'Jumlah', align: 'center', class: 'font-mono' },
   { key: 'price', label: 'Harga Satuan', align: 'right', class: 'font-mono' },
   { key: 'subtotal', label: 'Subtotal', align: 'right', class: 'font-mono' },
@@ -62,14 +58,10 @@ const columns = [
         </span>
       </div>
       <div class="text-sm text-fg-muted">
-        Total Terverifikasi {{ title }}:
+        Total {{ title }}:
         <strong class="font-mono text-fg">{{ formatRupiah(summary.verifiedSubtotal) }}</strong>
       </div>
     </div>
-
-    <BaseAlert v-if="readOnlyMode" tone="info">
-      <strong>Mode Baca Saja:</strong> {{ BILLING_READ_ONLY_MESSAGE }} Item kategori ini diambil langsung dari transaksi kunjungan di server.
-    </BaseAlert>
 
     <BaseDataTable
       :columns="columns"
@@ -93,6 +85,11 @@ const columns = [
       </template>
       <template #cell-name="{ row }">
         <span class="font-medium text-fg">{{ row.name }}</span>
+      </template>
+      <template #cell-price_stage="{ row }">
+        <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold" :class="getBillingBadgeClass(getPriceStageBadge(row).tone)">
+          {{ getPriceStageBadge(row).label }}
+        </span>
       </template>
       <template #cell-price="{ row }">
         <span

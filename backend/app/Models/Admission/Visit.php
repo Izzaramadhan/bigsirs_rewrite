@@ -3,7 +3,11 @@
 namespace App\Models\Admission;
 
 use App\Models\Billing\Billing;
+use App\Models\Billing\BillingAuditLog;
 use App\Models\Billing\BillingDetail;
+use App\Models\Billing\BillingItemLink;
+use App\Models\Billing\BillingPayment;
+use App\Models\Billing\BillingVisitState;
 use App\Models\Concerns\HasDeletedMarker;
 use App\Models\Concerns\TracksEditor;
 use App\Models\Contracts\MarksDeletedRows;
@@ -232,6 +236,30 @@ final class Visit extends Model implements MarksDeletedRows
         return $this->hasMany(BillingDetail::class, 'id_visit')
             ->where('status', 1)
             ->orderBy('id');
+    }
+
+    /** @return HasOne<BillingVisitState, $this> */
+    public function billingVisitState(): HasOne
+    {
+        return $this->hasOne(BillingVisitState::class, 'id_visit');
+    }
+
+    /** @return HasMany<BillingItemLink, $this> */
+    public function billingItemLinks(): HasMany
+    {
+        return $this->hasMany(BillingItemLink::class, 'id_visit')->orderBy('id');
+    }
+
+    /** @return HasMany<BillingPayment, $this> */
+    public function billingPayments(): HasMany
+    {
+        return $this->hasMany(BillingPayment::class, 'id_visit')->orderByDesc('id');
+    }
+
+    /** @return HasMany<BillingAuditLog, $this> */
+    public function billingAuditLogs(): HasMany
+    {
+        return $this->hasMany(BillingAuditLog::class, 'id_visit')->orderByDesc('id');
     }
 
     /** @return HasMany<ProcedureOrder, $this> */

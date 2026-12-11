@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * Header tagihan pasien (`trx_billing`). Memakai deleted_at = NULL untuk baris aktif.
@@ -110,5 +111,23 @@ final class Billing extends Model implements MarksDeletedRows
     public function discountRecords(): HasMany
     {
         return $this->hasMany(BillingDetailDiscount::class, 'id_billing')->orderBy('id');
+    }
+
+    /** @return HasOne<BillingVisitState, $this> */
+    public function visitState(): HasOne
+    {
+        return $this->hasOne(BillingVisitState::class, 'id_billing');
+    }
+
+    /** @return HasMany<BillingPayment, $this> */
+    public function payments(): HasMany
+    {
+        return $this->hasMany(BillingPayment::class, 'id_billing')->orderByDesc('id');
+    }
+
+    /** @return HasMany<BillingAuditLog, $this> */
+    public function auditLogs(): HasMany
+    {
+        return $this->hasMany(BillingAuditLog::class, 'id_billing')->orderByDesc('id');
     }
 }

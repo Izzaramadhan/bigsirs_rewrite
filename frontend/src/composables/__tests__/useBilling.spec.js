@@ -2,15 +2,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useBilling } from '../useBilling'
 import { billingService } from '@/services/billing/billing.service'
 import lookupService from '@/services/lookup.service'
-import {
-  BILLING_READ_ONLY_MESSAGE,
-  summarizeBillingItems,
-} from '@/composables/billing/billing.helpers'
+import { summarizeBillingItems } from '@/composables/billing/billing.helpers'
 
 vi.mock('@/services/billing/billing.service', () => ({
   billingService: {
     list: vi.fn(),
     get: vi.fn(),
+    generate: vi.fn(),
+    confirm: vi.fn(),
+    storePayment: vi.fn(),
+    reversePayment: vi.fn(),
+    cancelBill: vi.fn(),
+    verifyClaim: vi.fn(),
+    history: vi.fn(),
   },
 }))
 
@@ -20,7 +24,7 @@ vi.mock('@/services/lookup.service', () => ({
   },
 }))
 
-describe('useBilling composable (Tahap Baca API)', () => {
+describe('useBilling composable (Integrasi Billing Rawat Jalan)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
@@ -44,12 +48,13 @@ describe('useBilling composable (Tahap Baca API)', () => {
           pharmacy_status: 'Sudah Diterima',
           status: 'Dibayar Sebagian',
           verified_subtotal: 125000,
-          recorded_discount: 5000,
+          bill_discount: 5000,
+          net_total: 120000,
           paid_amount: 50000,
           remaining_balance: 70000,
           unpriced_item_count: 0,
-          read_only_mode: true,
-          payment_enabled: false,
+          read_only_mode: false,
+          payment_enabled: true,
         },
       ],
       meta: {
@@ -59,8 +64,8 @@ describe('useBilling composable (Tahap Baca API)', () => {
         total: 12,
         from: 1,
         to: 10,
-        read_only_mode: true,
-        payment_enabled: false,
+        read_only_mode: false,
+        payment_enabled: true,
       },
     })
 
@@ -72,10 +77,10 @@ describe('useBilling composable (Tahap Baca API)', () => {
     expect(billing.items.value[0].visit_id).toBe(11)
     expect(billing.meta.total).toBe(12)
     expect(billing.meta.lastPage).toBe(2)
-    expect(billing.pageVerifiedSubtotal.value).toBe(125000)
+    expect(billing.pageVerifiedSubtotal.value).toBe(120000)
     expect(billing.pageRemainingBalance.value).toBe(70000)
-    expect(billing.readOnlyMode.value).toBe(true)
-    expect(billing.paymentEnabled.value).toBe(false)
+    expect(billing.readOnlyMode.value).toBe(false)
+    expect(billing.paymentEnabled.value).toBe(true)
     expect(billing.loadError.value).toBe('')
   })
 
@@ -129,18 +134,40 @@ describe('useBilling composable (Tahap Baca API)', () => {
     expect(res.message).toContain('tidak ditemukan')
   })
 
-  it('menjaga aksi pembayaran dan verifikasi tetap terkunci pada mode baca saja', () => {
-    const billing = useBilling()
-    const payRes = billing.processPayment(11)
-    const verifyRes = billing.verifyBill(11)
-
-    expect(payRes).toEqual({
-      success: false,
-      disabled: true,
-      readOnly: true,
-      message: BILLING_READ_ONLY_MESSAGE,
+  it('mengirim pembentukan tagihan, konfirmasi, pembayaran dengan idempotency_key, dan pembalikan ke API', async () => {
+    billingService.generate.mockResolvedValue({
+      message: 'Tagihan dibentuk.',
+      data: { id: 11, visit_id: 11, billing_id: 501, status: 'Belum Bayar' },
     })
-    expect(verifyRes.disabled).toBe(true)
+    billingService.confirm.mockResolvedValue({
+      message: 'Tagihan dikonfirmasi.',
+      data: { id: 11, visit_id: 11, bill_status: 'confirmed', can_pay: true },
+    })
+    billingService.storePayment.mockResolvedValue({
+      message: 'Pembayaran tersimpan.',
+      meta: { payment_id: 77 },
+      data: { id: 11, visit_id: 11, status: 'Lunas', paid_amount: 120000, remaining_balance: 0 },
+    })
+
+    const billing = useBilling()
+    const genRes = await billing.generateBill(11)
+    expect(genRes.success).toBe(true)
+    expect(billingService.generate).toHaveBeenCalledWith(11, expect.objectContaining({ idempotency_key: expect.any(String) }))
+
+    const cfmRes = await billing.confirmBill(11)
+    expect(cfmRes.success).toBe(true)
+
+    const payRes = await billing.processPayment(11, { payment_method: 'Tunai', amount: 120000, tendered_amount: 150000 })
+    expect(payRes.success).toBe(true)
+    expect(billingService.storePayment).toHaveBeenCalledWith(
+      11,
+      expect.objectContaining({
+        payment_method: 'Tunai',
+        amount: 120000,
+        tendered_amount: 150000,
+        idempotency_key: expect.any(String),
+      }),
+    )
   })
 
   it('memuat daftar poliklinik aktif dari lookup tanpa fallback mock', async () => {

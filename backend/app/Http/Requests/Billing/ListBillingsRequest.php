@@ -144,9 +144,15 @@ final class ListBillingsRequest extends ListRequest
                     return;
                 }
                 if (str_contains($raw, 'bpjs')) {
-                    $query->whereRaw("LOWER(COALESCE(ref_jenis_asuransi.jenis_asuransi, '')) LIKE '%bpjs%' OR LOWER(COALESCE(ref_jenis_asuransi.type, '')) LIKE '%bpjs%'");
+                    $query->where(static function (Builder $sub): void {
+                        $sub->whereRaw("LOWER(COALESCE(ref_jenis_asuransi.jenis_asuransi, '')) LIKE '%bpjs%'")
+                            ->orWhereRaw("LOWER(COALESCE(ref_jenis_asuransi.type, '')) LIKE '%bpjs%'");
+                    });
                 } elseif (str_contains($raw, 'inhealth')) {
-                    $query->whereRaw("(LOWER(COALESCE(ref_jenis_asuransi.jenis_asuransi, '')) LIKE '%inhealth%' OR LOWER(COALESCE(ref_jenis_asuransi.type, '')) LIKE '%inhealth%')");
+                    $query->where(static function (Builder $sub): void {
+                        $sub->whereRaw("LOWER(COALESCE(ref_jenis_asuransi.jenis_asuransi, '')) LIKE '%inhealth%'")
+                            ->orWhereRaw("LOWER(COALESCE(ref_jenis_asuransi.type, '')) LIKE '%inhealth%'");
+                    });
                 } elseif (str_contains($raw, 'umum')) {
                     $query->where(static function (Builder $sub): void {
                         $sub->whereNull('trx_admisi.id_jenis_asuransi')
@@ -163,44 +169,117 @@ final class ListBillingsRequest extends ListRequest
             },
             'status' => static function (Builder $query, mixed $value): void {
                 $label = strtolower(trim((string) $value));
-                $rawStatus = match ($label) {
+                $target = match ($label) {
+                    'perlu rekonsiliasi', 'rekonsiliasi' => 'reconcile',
+                    'dibatalkan', 'batal' => 'cancelled',
                     'lunas', 'sudah bayar' => 'sudah bayar',
                     'dibayar sebagian', 'kurang bayar' => 'kurang bayar',
                     'menunggu verifikasi', 'menunggu bayar' => 'menunggu bayar',
                     'belum bayar', 'siap dibayar', 'belum lengkap' => 'belum bayar',
                     default => null,
                 };
-                if ($rawStatus === null) {
+                if ($target === null) {
                     return;
                 }
-                $query->where(static function (Builder $sub) use ($rawStatus): void {
-                    $sub->whereExists(static function ($exists) use ($rawStatus): void {
-                        $exists->selectRaw('1')
-                            ->from('trx_billing')
-                            ->where('trx_billing.status', '=', '1')
-                            ->whereNull('trx_billing.deleted_at')
-                            ->where(static function ($link): void {
-                                $link->whereColumn('trx_billing.id_visit', 'trx_visit.id')
-                                    ->orWhere(static function ($adm): void {
-                                        $adm->whereNull('trx_billing.id_visit')
-                                            ->whereColumn('trx_billing.id_admisi', 'trx_visit.id_admisi');
-                                    });
-                            })
-                            ->where('trx_billing.status_lunas', '=', $rawStatus);
-                    })->orWhere(static function (Builder $fallback) use ($rawStatus): void {
-                        $fallback->whereNotExists(static function ($noBilling): void {
-                            $noBilling->selectRaw('1')
-                                ->from('trx_billing')
-                                ->where('trx_billing.status', '=', '1')
-                                ->whereNull('trx_billing.deleted_at')
-                                ->where(static function ($link): void {
-                                    $link->whereColumn('trx_billing.id_visit', 'trx_visit.id')
-                                        ->orWhere(static function ($adm): void {
-                                            $adm->whereNull('trx_billing.id_visit')
-                                                ->whereColumn('trx_billing.id_admisi', 'trx_visit.id_admisi');
-                                        });
+
+                // Ekspresi korelasi untuk mendeteksi header ambigu (id_visit IS NULL dengan multikunjungan atau header ganda)
+                $ambiguousExpr = 'EXISTS (
+                    SELECT 1 FROM trx_billing tb_amb
+                    WHERE tb_amb.id_admisi = trx_visit.id_admisi
+                      AND tb_amb.id_visit IS NULL
+                      AND tb_amb.status = \'1\'
+                      AND tb_amb.deleted_at IS NULL
+                      AND (
+                          (SELECT COUNT(*) FROM trx_visit tv_cnt WHERE tv_cnt.id_admisi = trx_visit.id_admisi AND tv_cnt.status = 1) > 1
+                          OR (SELECT COUNT(*) FROM trx_billing tb_cnt WHERE tb_cnt.id_admisi = trx_visit.id_admisi AND tb_cnt.id_visit IS NULL AND tb_cnt.status = \'1\' AND tb_cnt.deleted_at IS NULL) > 1
+                          OR EXISTS (SELECT 1 FROM trx_billing tb_v WHERE tb_v.id_visit = trx_visit.id AND tb_v.status = \'1\' AND tb_v.deleted_at IS NULL)
+                      )
+                )';
+
+                if ($target === 'reconcile') {
+                    $query->whereRaw($ambiguousExpr);
+
+                    return;
+                }
+
+                // Visit yang ambigu selalu tampil sebagai "Perlu Rekonsiliasi", jadi tidak boleh muncul pada filter status lain.
+                $query->whereRaw("NOT ({$ambiguousExpr})");
+
+                // Ekspresi resolved primary billing status_lunas (header visit langsung atau legacy single-visit)
+                $resolvedBillingExists = 'EXISTS (
+                    SELECT 1 FROM trx_billing tb_act
+                    WHERE tb_act.status = \'1\'
+                      AND tb_act.deleted_at IS NULL
+                      AND (
+                          tb_act.id_visit = trx_visit.id
+                          OR (tb_act.id_visit IS NULL AND tb_act.id_admisi = trx_visit.id_admisi)
+                      )
+                )';
+
+                $cancelledExpr = "(NOT ({$resolvedBillingExists})) AND (
+                    billing_visit_states.bill_status = 'cancelled'
+                    OR EXISTS (
+                        SELECT 1 FROM trx_billing tb_inact
+                        WHERE tb_inact.id_visit = trx_visit.id
+                          AND tb_inact.status = '0'
+                    )
+                )";
+
+                if ($target === 'cancelled') {
+                    $query->whereRaw($cancelledExpr);
+
+                    return;
+                }
+
+                $query->whereRaw("NOT ({$cancelledExpr})");
+
+                if ($target === 'menunggu bayar') {
+                    $query->where(static function (Builder $sub) use ($resolvedBillingExists): void {
+                        $sub->whereRaw("({$resolvedBillingExists}) AND (
+                            SELECT LOWER(TRIM(COALESCE(tb_latest.status_lunas, '')))
+                            FROM trx_billing tb_latest
+                            WHERE tb_latest.status = '1'
+                              AND tb_latest.deleted_at IS NULL
+                              AND (
+                                  tb_latest.id_visit = trx_visit.id
+                                  OR (tb_latest.id_visit IS NULL AND tb_latest.id_admisi = trx_visit.id_admisi)
+                              )
+                            ORDER BY tb_latest.id DESC
+                            LIMIT 1
+                        ) = 'menunggu bayar'")->orWhere(static function (Builder $stateSub) use ($resolvedBillingExists): void {
+                            $stateSub->whereRaw("NOT ({$resolvedBillingExists})")
+                                ->where(static function (Builder $inner): void {
+                                    $inner->where('billing_visit_states.guarantor_claim_status', '=', 'pending')
+                                        ->orWhereRaw("LOWER(COALESCE(trx_visit.cek_lunas_visit, 'belum bayar')) = 'menunggu bayar'");
                                 });
-                        })->whereRaw("LOWER(COALESCE(trx_visit.cek_lunas_visit, 'belum bayar')) = ?", [$rawStatus]);
+                        });
+                    });
+
+                    return;
+                }
+
+                $query->where(static function (Builder $sub) use ($target, $resolvedBillingExists): void {
+                    $sub->whereRaw("({$resolvedBillingExists}) AND (
+                        SELECT CASE
+                            WHEN TRIM(COALESCE(tb_latest.status_lunas, '')) <> '' THEN LOWER(TRIM(tb_latest.status_lunas))
+                            ELSE LOWER(COALESCE(trx_visit.cek_lunas_visit, 'belum bayar'))
+                        END
+                        FROM trx_billing tb_latest
+                        WHERE tb_latest.status = '1'
+                          AND tb_latest.deleted_at IS NULL
+                          AND (
+                              tb_latest.id_visit = trx_visit.id
+                              OR (tb_latest.id_visit IS NULL AND tb_latest.id_admisi = trx_visit.id_admisi)
+                          )
+                        ORDER BY tb_latest.id DESC
+                        LIMIT 1
+                    ) = ?", [$target])->orWhere(static function (Builder $fallback) use ($target, $resolvedBillingExists): void {
+                        $fallback->whereRaw("NOT ({$resolvedBillingExists})")
+                            ->where(static function (Builder $stateGuard): void {
+                                $stateGuard->whereNull('billing_visit_states.guarantor_claim_status')
+                                    ->orWhere('billing_visit_states.guarantor_claim_status', '!=', 'pending');
+                            })
+                            ->whereRaw("LOWER(COALESCE(trx_visit.cek_lunas_visit, 'belum bayar')) = ?", [$target]);
                     });
                 });
             },

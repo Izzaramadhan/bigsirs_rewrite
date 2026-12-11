@@ -2,32 +2,29 @@
 
 namespace App\Actions\Billing;
 
-use App\Enums\ActiveFlag;
-use App\Models\Admission\Visit;
-use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\ModelNotFoundException;
+use App\Actions\Billing\Support\BillingSupport;
 
 final class GetBillingDetail
 {
-    public function __construct(private readonly BillingReconciler $reconciler) {}
+    public function __construct(
+        private readonly BillingSupport $support,
+        private readonly BillingReconciler $reconciler,
+    ) {}
 
     /** @return array<string, mixed> */
-    public function handle(int $visitId): array
+    public function handle(int $visitId, bool $outpatientOnly = true, bool $readOnlyContext = false): array
     {
-        $visit = Visit::query()
-            ->whereKey($visitId)
-            ->where('status', 1)
-            ->where('id_admisi', '>', 0)
-            ->whereHas('admission', static function (Builder $admissionQuery): void {
-                $admissionQuery->where('status', ActiveFlag::Active->value);
-            })
-            ->with(BillingReconciler::relations())
-            ->first();
+        $visit = $this->support->findVisitOrFail(
+            visitId: $visitId,
+            with: BillingSupport::relations(),
+            lock: false,
+            outpatientOnly: $outpatientOnly,
+        );
 
-        if (! $visit instanceof Visit || $visit->admission === null) {
-            throw (new ModelNotFoundException)->setModel(Visit::class, [$visitId]);
-        }
-
-        return $this->reconciler->reconcile($visit, includeItems: true);
+        return $this->reconciler->reconcile(
+            visit: $visit,
+            includeItems: true,
+            readOnlyContext: $readOnlyContext,
+        );
     }
 }

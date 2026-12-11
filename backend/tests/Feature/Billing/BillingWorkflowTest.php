@@ -1,0 +1,761 @@
+<?php
+
+use App\Enums\ActiveFlag;
+use App\Enums\GuarantorType;
+use App\Enums\PolyclinicServiceType;
+use App\Models\Access\UserGroup;
+use App\Models\Admission\Admission;
+use App\Models\Admission\Queue;
+use App\Models\Admission\Visit;
+use App\Models\Billing\Billing;
+use App\Models\Billing\BillingDetail;
+use App\Models\Examination\ClinicalExamination;
+use App\Models\Examination\LabOrder;
+use App\Models\Examination\LabOrderItem;
+use App\Models\Examination\PrescriptionOrder;
+use App\Models\Examination\PrescriptionOrderItem;
+use App\Models\Examination\ProcedureOrder;
+use App\Models\Logistics\Invoice;
+use App\Models\Logistics\InvoiceDetail;
+use App\Models\Logistics\StockLog;
+use App\Models\MasterData\Doctor;
+use App\Models\MasterData\Employee;
+use App\Models\MasterData\Guarantor;
+use App\Models\MasterData\LaboratoryCategory;
+use App\Models\MasterData\LaboratoryGroup;
+use App\Models\MasterData\LaboratoryItem;
+use App\Models\MasterData\MasterPersonIndex;
+use App\Models\MasterData\MedicalProcedure;
+use App\Models\MasterData\MedicalProcedureTariffComponent;
+use App\Models\MasterData\Medicine;
+use App\Models\MasterData\MedicineCategory;
+use App\Models\MasterData\MedicineUnit;
+use App\Models\MasterData\Polyclinic;
+use App\Models\MasterData\Position;
+use App\Models\MasterData\ProcedureCategory;
+use App\Models\MasterData\Specialization;
+use App\Models\MasterData\Supplier;
+use App\Models\MasterData\TariffComponent;
+use App\Models\MasterData\TariffType;
+use App\Models\MasterData\TariffTypeComponent;
+use App\Models\MasterData\Warehouse;
+use App\Models\Registration\Patient;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Tests\Support\Auth;
+
+beforeEach(function () {
+    $this->cashier = User::factory()->create(['nama' => 'Kasir Utama']);
+
+    $this->umum = Guarantor::create([
+        'jenis_asuransi' => 'UMUM',
+        'pemerintah' => false,
+        'type' => GuarantorType::Umum,
+        'id_inacbg' => '',
+        'kode' => 'UMUM',
+        'status' => 1,
+    ]);
+
+    $this->bpjs = Guarantor::create([
+        'jenis_asuransi' => 'BPJS Kesehatan',
+        'pemerintah' => true,
+        'type' => GuarantorType::Bpjs,
+        'id_inacbg' => '3',
+        'kode' => 'BPJS',
+        'status' => 1,
+    ]);
+
+    $this->polyUmum = Polyclinic::create([
+        'kode' => 'POLI-UMUM',
+        'nama' => 'Poliklinik Umum',
+        'jenis' => PolyclinicServiceType::RawatJalan,
+        'tampil' => true,
+        'status' => ActiveFlag::Active,
+    ]);
+
+    $this->polyGigi = Polyclinic::create([
+        'kode' => 'POLI-GIGI',
+        'nama' => 'Poliklinik Gigi',
+        'jenis' => PolyclinicServiceType::RawatJalan,
+        'tampil' => true,
+        'status' => ActiveFlag::Active,
+    ]);
+
+    $this->polyRanap = Polyclinic::create([
+        'kode' => 'POLI-RANAP',
+        'nama' => 'Bangsal Rawat Inap',
+        'jenis' => PolyclinicServiceType::RawatInap,
+        'tampil' => true,
+        'status' => ActiveFlag::Active,
+    ]);
+
+    $spec = Specialization::create([
+        'kode' => 'PD',
+        'nama_spesialisasi' => 'Penyakit Dalam',
+        'status' => ActiveFlag::Active,
+    ]);
+
+    $docPerson = MasterPersonIndex::create([
+        'nama' => 'dr. Ahmad Pratama, Sp.PD',
+        'no_hp' => '08111111111',
+        'status' => ActiveFlag::Active,
+    ]);
+    $this->doctor = Doctor::create([
+        'id_mpi' => $docPerson->id,
+        'id_spesialisasi' => $spec->id,
+        'no_str' => 'STR-WF-01',
+        'status' => ActiveFlag::Active,
+    ]);
+
+    $p1 = MasterPersonIndex::create([
+        'nama' => 'Ani Kusuma',
+        'no_ktp' => '3174012004860111',
+        'gender' => 'P',
+        'tgl_lahir' => '1991-02-14',
+        'no_hp' => '08190000111',
+        'status' => ActiveFlag::Active,
+    ]);
+    $this->patientOne = Patient::create([
+        'id_mpi' => $p1->id,
+        'no_rm' => '00-11-22-33',
+        'id_jenis_asuransi' => $this->umum->id,
+        'status' => ActiveFlag::Active,
+    ]);
+    $this->admissionOne = Admission::create([
+        'id_pasien' => $this->patientOne->id,
+        'id_jenis_asuransi' => $this->umum->id,
+        'waktu_admisi' => '2026-12-11 08:00:00',
+        'cara_masuk' => 'poliklinik',
+        'status' => ActiveFlag::Active,
+        'created_at' => '2026-12-11 08:00:00',
+    ]);
+    $this->visitOne = Visit::create([
+        'id_admisi' => $this->admissionOne->id,
+        'id_poliklinik' => $this->polyUmum->id,
+        'id_dokter' => $this->doctor->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Ya',
+        'cek_farmasi' => 'Ya',
+        'cek_lunas_visit' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-11 08:00:00',
+    ]);
+    Queue::create([
+        'id_poliklinik' => $this->polyUmum->id,
+        'no_rm' => $this->patientOne->no_rm,
+        'id_dokter' => $this->doctor->id,
+        'no_antrian' => 'A-010',
+        'tanggal' => '2026-12-11',
+        'id_admisi' => $this->admissionOne->id,
+        'id_visit' => $this->visitOne->id,
+        'dilayani' => '1',
+        'status_panggil' => '0',
+        'status' => ActiveFlag::Active,
+        'created_at' => '2026-12-11 08:00:00',
+    ]);
+
+    $p2 = MasterPersonIndex::create([
+        'nama' => 'Bambang Wijaya',
+        'no_ktp' => '3174012004860222',
+        'gender' => 'L',
+        'tgl_lahir' => '1988-08-19',
+        'no_hp' => '08190000222',
+        'status' => ActiveFlag::Active,
+    ]);
+    $this->patientTwo = Patient::create([
+        'id_mpi' => $p2->id,
+        'no_rm' => '00-44-55-66',
+        'id_jenis_asuransi' => $this->bpjs->id,
+        'status' => ActiveFlag::Active,
+    ]);
+    $this->admissionTwo = Admission::create([
+        'id_pasien' => $this->patientTwo->id,
+        'id_jenis_asuransi' => $this->bpjs->id,
+        'waktu_admisi' => '2026-12-11 09:00:00',
+        'cara_masuk' => 'poliklinik',
+        'status' => ActiveFlag::Active,
+        'created_at' => '2026-12-11 09:00:00',
+    ]);
+    $this->visitTwo = Visit::create([
+        'id_admisi' => $this->admissionTwo->id,
+        'id_poliklinik' => $this->polyGigi->id,
+        'id_dokter' => $this->doctor->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Proses',
+        'cek_farmasi' => 'Tidak',
+        'cek_lunas_visit' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-11 09:00:00',
+    ]);
+    Queue::create([
+        'id_poliklinik' => $this->polyGigi->id,
+        'no_rm' => $this->patientTwo->no_rm,
+        'id_dokter' => $this->doctor->id,
+        'no_antrian' => 'B-020',
+        'tanggal' => '2026-12-11',
+        'id_admisi' => $this->admissionTwo->id,
+        'id_visit' => $this->visitTwo->id,
+        'dilayani' => '1',
+        'status_panggil' => '0',
+        'status' => ActiveFlag::Active,
+        'created_at' => '2026-12-11 09:00:00',
+    ]);
+
+    // Kunjungan Non-Rawat-Jalan (Rawat Inap) harus keluar dari cakupan Billing Rawat Jalan
+    $ranapAdm = Admission::create([
+        'id_pasien' => $this->patientTwo->id,
+        'id_jenis_asuransi' => $this->umum->id,
+        'waktu_admisi' => '2026-12-11 10:00:00',
+        'cara_masuk' => 'poliklinik',
+        'status' => ActiveFlag::Active,
+        'created_at' => '2026-12-11 10:00:00',
+    ]);
+    $this->ranapVisit = Visit::create([
+        'id_admisi' => $ranapAdm->id,
+        'id_poliklinik' => $this->polyRanap->id,
+        'id_dokter' => $this->doctor->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Proses',
+        'status' => 1,
+        'created_at' => '2026-12-11 10:00:00',
+    ]);
+});
+
+it('memperbaiki sort kolom join MySQL 3065, cakupan Rawat Jalan, pengelompokan BPJS, dan paritas filter status', function () {
+    // Tambahkan antrean kedua di visitOne untuk menguji tidak ada baris ganda tanpa DISTINCT
+    Queue::create([
+        'id_poliklinik' => $this->polyUmum->id,
+        'no_rm' => $this->patientOne->no_rm,
+        'id_dokter' => $this->doctor->id,
+        'no_antrian' => 'A-011',
+        'tanggal' => '2026-12-11',
+        'id_admisi' => $this->admissionOne->id,
+        'id_visit' => $this->visitOne->id,
+        'dilayani' => '1',
+        'status_panggil' => '0',
+        'status' => ActiveFlag::Active,
+        'created_at' => '2026-12-11 08:15:00',
+    ]);
+
+    Auth::signIn($this->cashier, [Billing::MENU_LINK]);
+
+    foreach (['antrian', 'waktu', 'nama', 'klinik', 'exam_status', 'pharmacy_status', 'payment_status', 'id'] as $sortKey) {
+        foreach (['asc', 'desc'] as $dir) {
+            $res = $this->getJson("/api/v1/billings?sort={$sortKey}&direction={$dir}&per_page=10")->assertOk();
+            $visitIds = collect($res->json('data'))->pluck('visit_id')->all();
+            expect($visitIds)->toContain($this->visitOne->id, $this->visitTwo->id)
+                ->and($visitIds)->not->toContain($this->ranapVisit->id)
+                ->and(count($visitIds))->toBe(2);
+        }
+    }
+
+    // Visit non-rawat-jalan wajib 404 pada modul Billing Rawat Jalan
+    $this->getJson("/api/v1/billings/{$this->ranapVisit->id}")->assertNotFound();
+
+    // Filter BPJS + Poliklinik tidak boleh bocor ke visitOne walaupun BPJS menggunakan OR type/name
+    $bpjsFiltered = $this->getJson('/api/v1/billings?guarantor=BPJS&polyclinic=Poliklinik+Umum')->assertOk();
+    expect($bpjsFiltered->json('data'))->toHaveCount(0);
+
+    $bpjsMatch = $this->getJson('/api/v1/billings?guarantor=BPJS&polyclinic=Poliklinik+Gigi')->assertOk();
+    expect($bpjsMatch->json('data'))->toHaveCount(1)
+        ->and($bpjsMatch->json('data.0.visit_id'))->toBe($this->visitTwo->id);
+
+    // Visit dengan dua header lama & baru: filter status harus sama persis dengan status terbaru yg ditampilkan
+    Billing::create([
+        'id_admisi' => $this->admissionOne->id,
+        'id_visit' => $this->visitOne->id,
+        'no_invoice' => 'INV-OLD-PAID',
+        'status_lunas' => 'sudah bayar',
+        'status' => '1',
+        'created_at' => '2026-12-11 08:01:00',
+    ]);
+    Billing::create([
+        'id_admisi' => $this->admissionOne->id,
+        'id_visit' => $this->visitOne->id,
+        'no_invoice' => 'INV-NEW-PARTIAL',
+        'status_lunas' => 'kurang bayar',
+        'status' => '1',
+        'created_at' => '2026-12-11 08:05:00',
+    ]);
+
+    expect($this->getJson('/api/v1/billings?status=Lunas')->json('data'))->toHaveCount(0);
+    $partialList = $this->getJson('/api/v1/billings?status=Dibayar+Sebagian')->assertOk();
+    expect($partialList->json('data'))->toHaveCount(1)
+        ->and($partialList->json('data.0.visit_id'))->toBe($this->visitOne->id)
+        ->and($partialList->json('data.0.status'))->toBe('Dibayar Sebagian');
+});
+
+it('menangani header lama tanpa id_visit secara konsisten dan memaksa rekonsiliasi saat admisi multikunjungan', function () {
+    $visitOneB = Visit::create([
+        'id_admisi' => $this->admissionOne->id,
+        'id_poliklinik' => $this->polyGigi->id,
+        'id_dokter' => $this->doctor->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Proses',
+        'status' => 1,
+        'created_at' => '2026-12-11 11:00:00',
+    ]);
+
+    $legacyHeader = Billing::create([
+        'id_admisi' => $this->admissionOne->id,
+        'id_visit' => null,
+        'no_invoice' => 'INV-LEGACY-AMBIGU',
+        'bayar' => 50000,
+        'status_lunas' => 'sudah bayar',
+        'status' => '1',
+        'created_at' => '2026-12-11 11:05:00',
+    ]);
+
+    Auth::signIn($this->cashier, [Billing::MENU_LINK]);
+
+    // Kedua visit tampil sebagai Perlu Rekonsiliasi (tidak salah klaim Lunas), dapat dicari by no_invoice, dan diblokir tulis 422
+    $searchRes = $this->getJson('/api/v1/billings?q=INV-LEGACY-AMBIGU')->assertOk();
+    expect(collect($searchRes->json('data'))->pluck('visit_id')->all())->toContain($this->visitOne->id, $visitOneB->id);
+
+    $reconList = $this->getJson('/api/v1/billings?status=Perlu+Rekonsiliasi')->assertOk();
+    expect($reconList->json('data'))->toHaveCount(2);
+    expect($this->getJson('/api/v1/billings?status=Lunas')->json('data'))->toHaveCount(0);
+
+    $this->getJson("/api/v1/billings/{$visitOneB->id}")->assertOk()
+        ->assertJsonPath('data.needs_reconciliation', true)
+        ->assertJsonPath('data.status', 'Perlu Rekonsiliasi')
+        ->assertJsonPath('data.paid_amount', 0)
+        ->assertJsonCount(1, 'data.ambiguous_billings');
+
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/generate")->assertUnprocessable();
+
+    // Tautkan header lama secara eksplisit ke visitOne -> ambiguity hilang di kedua visit
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/reconcile-legacy", [
+        'billing_id' => $legacyHeader->id,
+        'reason' => 'Tautkan header lama milik Poli Umum',
+    ])->assertOk()
+        ->assertJsonPath('data.needs_reconciliation', false)
+        ->assertJsonPath('data.billing_id', $legacyHeader->id)
+        ->assertJsonPath('data.paid_amount', 50000);
+
+    $this->getJson("/api/v1/billings/{$visitOneB->id}")->assertOk()
+        ->assertJsonPath('data.needs_reconciliation', false)
+        ->assertJsonPath('data.billing_id', null)
+        ->assertJsonPath('data.paid_amount', 0);
+});
+
+it('mendeduplikasi item resep dan lab parsial, mengunci snapshot tarif, memisahkan diskon, serta menyalurkan alur konfirmasi hingga cetak kuitansi & pembalikan', function () {
+    // Master & order klinis visitOne
+    $tariffType = TariffType::create(['kode' => 'REG', 'nama' => 'Reguler', 'deskripsi' => 'Reguler', 'status' => 1]);
+    $procCat = ProcedureCategory::create(['kode' => 'POL', 'nama' => 'Poliklinik', 'deskripsi' => 'Poliklinik', 'status' => 1]);
+    $jaspelComp = TariffComponent::create(['kode' => 'jaspel', 'nama' => 'Jaspel', 'deskripsi' => 'Jaspel', 'status' => ActiveFlag::Active]);
+    $mapTypeComp = TariffTypeComponent::create(['id_jenis_tarif' => $tariffType->id, 'id_komponen' => $jaspelComp->id, 'persen' => 40, 'status' => ActiveFlag::Active]);
+
+    $proc = MedicalProcedure::create([
+        'id_jenis_tarif' => $tariffType->id,
+        'id_kategori' => $procCat->id,
+        'kode' => 'TDK-KSL',
+        'nama' => 'Konsultasi Dokter Umum',
+        'harga' => 80000,
+        'status' => '1',
+    ]);
+    MedicalProcedureTariffComponent::create([
+        'id_tarif_tindakan' => $proc->id,
+        'id_map_jenis_tarif_komponen' => $mapTypeComp->id,
+        'harga' => 30000,
+        'status' => '1',
+    ]);
+
+    $extraProc = MedicalProcedure::create([
+        'id_jenis_tarif' => $tariffType->id,
+        'id_kategori' => $procCat->id,
+        'kode' => 'TDK-NEB',
+        'nama' => 'Nebulizer',
+        'harga' => 40000,
+        'status' => '1',
+    ]);
+
+    // Lab dengan 2 grup dalam 1 order trx_lab (1 grup sudah tertagih, 1 grup belum tertagih)
+    $labCat = LaboratoryCategory::create(['nama' => 'Kimia', 'status' => '1']);
+    $labGrpA = LaboratoryGroup::create(['nama' => 'Darah Rutin', 'id_kategori_lab' => $labCat->id, 'harga' => 60000, 'diskon' => 0, 'harga_jaspel' => 12000, 'status' => '1']);
+    $labGrpB = LaboratoryGroup::create(['nama' => 'GDP', 'id_kategori_lab' => $labCat->id, 'harga' => 30000, 'diskon' => 0, 'harga_jaspel' => 6000, 'status' => '1']);
+    $labItemA = LaboratoryItem::create(['nama' => 'Hb', 'satuan' => 'g/dL', 'status' => '1']);
+    $labItemB = LaboratoryItem::create(['nama' => 'Glukosa', 'satuan' => 'mg/dL', 'status' => '1']);
+
+    $trxLab = LabOrder::create(['id_visit' => $this->visitOne->id, 'status_pemeriksaan' => 'selesai']);
+    LabOrderItem::create(['id_trx_lab' => $trxLab->id, 'id_grup_lab' => $labGrpA->id, 'id_item_lab' => $labItemA->id, 'nama_grup_lab' => 'Darah Rutin']);
+    LabOrderItem::create(['id_trx_lab' => $trxLab->id, 'id_grup_lab' => $labGrpB->id, 'id_item_lab' => $labItemB->id, 'nama_grup_lab' => 'GDP']);
+
+    // Resep dengan 2 obat dalam 1 order trx_resep (1 obat sudah tertagih, 1 obat belum tertagih)
+    $medCat = MedicineCategory::create(['nama' => 'Analgesik', 'deskripsi' => 'Analgesik', 'status' => '1']);
+    $medUnit = MedicineUnit::create(['nama' => 'Tablet', 'deskripsi' => 'Tablet', 'status' => '1']);
+    $medA = Medicine::create(['id_kategori_obat' => $medCat->id, 'id_satuan_obat' => $medUnit->id, 'kode' => 'OBT-A', 'nama' => 'Paracetamol 500', 'status' => '1']);
+    $medB = Medicine::create(['id_kategori_obat' => $medCat->id, 'id_satuan_obat' => $medUnit->id, 'kode' => 'OBT-B', 'nama' => 'Vitamin C', 'status' => '1']);
+    $sup = Supplier::create(['nama' => 'PBF A', 'telp' => '021111', 'alamat' => 'Jakarta', 'status' => 1]);
+    $wh = Warehouse::create(['kode' => 'GDG-A', 'nama' => 'Apotek', 'deskripsi' => 'Apotek', 'status' => ActiveFlag::Active]);
+    $inv = Invoice::create(['nomor' => 'FAK-WF-1', 'id_supplier' => $sup->id, 'tanggal' => '2026-12-01', 'jumlah' => 10000, 'diskon' => 0, 'ppn' => 0, 'total' => 10000, 'jatuh_tempo' => '2026-12-31', 'status' => 1]);
+    $invDetA = InvoiceDetail::create(['id_lgs_faktur' => $inv->id, 'id_obat' => $medA->id, 'qty' => 50, 'harga_beli' => 1000, 'ed' => '2028-12-31', 'batch' => 'BA', 'status' => 1]);
+    $invDetB = InvoiceDetail::create(['id_lgs_faktur' => $inv->id, 'id_obat' => $medB->id, 'qty' => 50, 'harga_beli' => 500, 'ed' => '2028-12-31', 'batch' => 'BB', 'status' => 1]);
+    $stockA = StockLog::create(['id_lgs_faktur_detail' => $invDetA->id, 'id_gudang' => $wh->id, 'qty' => 50, 'tanggal_transaksi' => '2026-12-01 00:00:00', 'harga_jual' => 2000, 'status' => 1]);
+    $stockB = StockLog::create(['id_lgs_faktur_detail' => $invDetB->id, 'id_gudang' => $wh->id, 'qty' => 50, 'tanggal_transaksi' => '2026-12-01 00:00:00', 'harga_jual' => 1500, 'status' => 1]);
+
+    $trxProc = ProcedureOrder::create(['id_visit' => $this->visitOne->id, 'id_tindakan' => $proc->id, 'qty' => 1, 'diskon' => 0, 'group' => 'umum']);
+    $trxRx = PrescriptionOrder::create(['id_visit' => $this->visitOne->id, 'penyerahan_obat' => 'Sudah']);
+    PrescriptionOrderItem::create(['id_resep' => $trxRx->id, 'id_lgs_log_stok' => $stockA->id, 'jml_item' => 10]); // 20.000
+    PrescriptionOrderItem::create(['id_resep' => $trxRx->id, 'id_lgs_log_stok' => $stockB->id, 'jml_item' => 4]); // 6.000
+
+    // Header pre-existing yang baru memasukkan sebagian lab & sebagian resep
+    $preBilling = Billing::create([
+        'id_admisi' => $this->admissionOne->id,
+        'id_visit' => $this->visitOne->id,
+        'no_invoice' => 'INV-PARTIAL-SRC',
+        'status_lunas' => 'belum bayar',
+        'status' => '1',
+        'created_at' => '2026-12-11 08:10:00',
+    ]);
+    BillingDetail::create([
+        'id_billing' => $preBilling->id,
+        'id_visit' => $this->visitOne->id,
+        'jenis' => 'LAB',
+        'ref_id' => $labGrpA->id,
+        'ref_id_trx_lab' => $trxLab->id,
+        'nama' => 'Darah Rutin',
+        'harga' => 60000,
+        'jumlah_item' => 1,
+        'total' => 60000,
+        'diskon' => 0,
+        'sub_total' => 60000,
+        'status_lunas' => 'belum bayar',
+    ]);
+    BillingDetail::create([
+        'id_billing' => $preBilling->id,
+        'id_visit' => $this->visitOne->id,
+        'jenis' => 'OBT',
+        'ref_id' => $medA->id,
+        'id_trx_resep' => $trxRx->id,
+        'nama' => 'Paracetamol 500',
+        'harga' => 2000,
+        'jumlah_item' => 10,
+        'total' => 20000,
+        'diskon' => 0,
+        'sub_total' => 20000,
+        'status_lunas' => 'belum bayar',
+    ]);
+
+    Auth::signIn($this->cashier, [Billing::MENU_LINK]);
+
+    // Sebelum generate penuh: 2 billed + 3 unbilled (TDK 80k, LAB GDP 30k, OBT Vit C 6k) = 196.000
+    $beforeGen = $this->getJson("/api/v1/billings/{$this->visitOne->id}")->assertOk()->json('data');
+    expect($beforeGen['verified_subtotal'])->toBe(196000)
+        ->and($beforeGen['reconciliation']['billed_detail_count'])->toBe(2)
+        ->and($beforeGen['reconciliation']['unbilled_source_count'])->toBe(3)
+        ->and($beforeGen['can_pay'])->toBeFalse();
+
+    // Pembayaran wajib ditolak sebelum konfirmasi (BR-24)
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 50000,
+    ])->assertUnprocessable();
+
+    // Generate / sinkronkan dengan idempotency
+    $genRes = $this->postJson("/api/v1/billings/{$this->visitOne->id}/generate", [
+        'idempotency_key' => 'gen-visit-1',
+    ])->assertOk();
+    expect($genRes->json('meta.inserted_count'))->toBe(3)
+        ->and($genRes->json('data.verified_subtotal'))->toBe(196000)
+        ->and($genRes->json('data.reconciliation.billed_detail_count'))->toBe(5)
+        ->and($genRes->json('data.reconciliation.unbilled_source_count'))->toBe(0);
+
+    // Replay idempotency generate tidak boleh menggandakan item
+    $genReplay = $this->postJson("/api/v1/billings/{$this->visitOne->id}/generate", [
+        'idempotency_key' => 'gen-visit-1',
+    ])->assertOk();
+    expect($genReplay->json('meta.idempotent_replay'))->toBeTrue()
+        ->and($genReplay->json('data.reconciliation.billed_detail_count'))->toBe(5);
+
+    // Ubah master tarif setelah terbentuk tagihan -> snapshot harga tagihan TIDAK berubah (AC-BIL-03)
+    $proc->update(['harga' => 150000]);
+    $labGrpB->update(['harga' => 99000]);
+    $afterMasterChange = $this->getJson("/api/v1/billings/{$this->visitOne->id}")->assertOk()->json('data');
+    expect($afterMasterChange['verified_subtotal'])->toBe(196000);
+
+    // Verifikasi trigger INSERTJASPELTDK di MySQL 5.7 tetap mengisi harga_jaspel
+    if (DB::connection()->getDriverName() === 'mysql') {
+        $tdkRow = BillingDetail::query()->where('id_visit', $this->visitOne->id)->where('jenis', 'TDK')->first();
+        $gdpRow = BillingDetail::query()->where('id_visit', $this->visitOne->id)->where('jenis', 'LAB')->where('ref_id', $labGrpB->id)->first();
+        expect((int) $tdkRow?->harga_jaspel)->toBe(30000)
+            ->and((int) $gdpRow?->harga_jaspel)->toBe(6000);
+    }
+
+    // Tambah biaya ADM 10.000 & TDK Nebulizer (katalog 40.000) -> total menjadi 246.000
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/items", [
+        'jenis' => 'ADM',
+        'name' => 'Biaya Administrasi Loket',
+        'price' => 10000,
+        'qty' => 1,
+        'reason' => 'Biaya administrasi kunjungan rawat jalan',
+    ])->assertCreated()
+        ->assertJsonPath('data.verified_subtotal', 206000);
+
+    $addTdk = $this->postJson("/api/v1/billings/{$this->visitOne->id}/items", [
+        'jenis' => 'TDK',
+        'procedure_id' => $extraProc->id,
+        'qty' => 1,
+        'reason' => 'Tambahan tindakan inhalasi susulan',
+    ])->assertCreated();
+    expect($addTdk->json('data.verified_subtotal'))->toBe(246000);
+
+    // Cari detail_id Vitamin C (6.000) & Nebulizer (40.000)
+    $items = collect($addTdk->json('data.items'));
+    $vitItem = $items->firstWhere('name', 'Vitamin C');
+    $nebItem = $items->firstWhere('name', 'Nebulizer');
+    $tdkDetailId = (int) $nebItem['billing_detail_id'];
+    $vitDetailId = (int) $vitItem['billing_detail_id'];
+
+    // Koreksi item Nebulizer: beri diskon item Rp 10.000 (wajib alasan) -> item subtotal 30.000 -> total 236.000
+    $this->patchJson("/api/v1/billings/{$this->visitOne->id}/items/{$tdkDetailId}", [
+        'discount' => 10000,
+        'reason' => 'Keringanan diskon tindakan khusus',
+    ])->assertOk()
+        ->assertJsonPath('data.detail_discount_total', 10000)
+        ->assertJsonPath('data.verified_subtotal', 236000)
+        ->assertJsonPath('data.bill_discount', 0)
+        ->assertJsonPath('data.net_total', 236000);
+
+    // Cross-visit item edit wajib 404!
+    $this->patchJson("/api/v1/billings/{$this->visitTwo->id}/items/{$tdkDetailId}", [
+        'discount' => 5000,
+        'reason' => 'Percobaan lintas visit',
+    ])->assertNotFound();
+
+    // Batalkan item Vitamin C (6.000) -> wajib alasan -> total jadi 230.000 dan tidak muncul lagi sebagai unbilled!
+    $this->deleteJson("/api/v1/billings/{$this->visitOne->id}/items/{$vitDetailId}", [
+        'reason' => 'Obat dibatalkan atas permintaan pasien',
+    ])->assertOk()
+        ->assertJsonPath('data.verified_subtotal', 230000)
+        ->assertJsonPath('data.reconciliation.unbilled_source_count', 0);
+
+    // Beri diskon tagihan (header) Rp 30.000 -> diskon item (10k) + diskon tagihan (30k) tidak double-counted -> net_total = 200.000
+    $this->putJson("/api/v1/billings/{$this->visitOne->id}/discount", [
+        'discount' => 30000,
+        'reason' => 'Potongan tagihan kebijakan kasir',
+    ])->assertOk()
+        ->assertJsonPath('data.verified_subtotal', 230000)
+        ->assertJsonPath('data.bill_discount', 30000)
+        ->assertJsonPath('data.total_discount', 40000)
+        ->assertJsonPath('data.net_total', 200000)
+        ->assertJsonPath('data.remaining_balance', 200000);
+
+    // Konfirmasi komponen terpisah dari verifikasi klaim penjamin
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/confirm", [
+        'notes' => 'Rincian lengkap dan telah diperiksa pasien',
+        'idempotency_key' => 'confirm-v1',
+    ])->assertOk()
+        ->assertJsonPath('data.bill_status', 'confirmed')
+        ->assertJsonPath('data.can_pay', true);
+
+    // Edit/hapus item atau diskon setelah konfirmasi ditolak 422
+    $this->patchJson("/api/v1/billings/{$this->visitOne->id}/items/{$tdkDetailId}", [
+        'discount' => 0,
+        'reason' => 'Ubah setelah konfirmasi',
+    ])->assertUnprocessable();
+
+    // Pembayaran melebihi sisa (250k > 200k) ditolak 422 (AC-BIL-07)
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 250000,
+    ])->assertUnprocessable();
+
+    // Pembayaran parsial Rp 80.000 dengan idempotency key
+    $pay1 = $this->postJson("/api/v1/billings/{$this->visitOne->id}/payments", [
+        'payment_method' => 'QRIS',
+        'amount' => 80000,
+        'reference_number' => 'QR-88991',
+        'notes' => 'Cicilan pertama via QRIS',
+        'idempotency_key' => 'pay-part-1',
+    ])->assertCreated();
+    expect($pay1->json('data.status'))->toBe('Dibayar Sebagian')
+        ->and($pay1->json('data.paid_amount'))->toBe(80000)
+        ->and($pay1->json('data.remaining_balance'))->toBe(120000);
+
+    // Replay idempotency key yang sama tidak menggandakan pembayaran
+    $pay1Replay = $this->postJson("/api/v1/billings/{$this->visitOne->id}/payments", [
+        'payment_method' => 'QRIS',
+        'amount' => 80000,
+        'reference_number' => 'QR-88991',
+        'notes' => 'Cicilan pertama via QRIS',
+        'idempotency_key' => 'pay-part-1',
+    ])->assertOk();
+    expect($pay1Replay->json('meta.idempotent_replay'))->toBeTrue()
+        ->and($pay1Replay->json('data.paid_amount'))->toBe(80000);
+
+    $payment1Id = (int) $pay1->json('meta.payment_id');
+
+    // Pelunasan sisa Rp 120.000 tunai dengan uang Rp 150.000 -> kembali Rp 30.000
+    $pay2 = $this->postJson("/api/v1/billings/{$this->visitOne->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 120000,
+        'tendered_amount' => 150000,
+        'idempotency_key' => 'pay-part-2',
+    ])->assertCreated();
+    expect($pay2->json('data.status'))->toBe('Lunas')
+        ->and($pay2->json('data.paid_amount'))->toBe(200000)
+        ->and($pay2->json('data.tendered_amount'))->toBe(230000)
+        ->and($pay2->json('data.change_amount'))->toBe(30000)
+        ->and($pay2->json('data.remaining_balance'))->toBe(0);
+
+    $payment2Id = (int) $pay2->json('meta.payment_id');
+    expect($this->visitOne->fresh()->cek_lunas_visit)->toBe('sudah bayar');
+
+    // Cetak ulang kuitansi 1 konsisten (nomor, nominal, dan timestamp identik), dan cross-visit 404
+    $receiptA = $this->getJson("/api/v1/billings/{$this->visitOne->id}/payments/{$payment1Id}/receipt")->assertOk()->json('data');
+    $receiptB = $this->getJson("/api/v1/billings/{$this->visitOne->id}/payments/{$payment1Id}/receipt")->assertOk()->json('data');
+    expect($receiptA['receipt_number'])->toBe($receiptB['receipt_number'])
+        ->and($receiptA['amount'])->toBe(80000)
+        ->and($receiptA['payment_date'])->toBe($receiptB['payment_date']);
+    $this->getJson("/api/v1/billings/{$this->visitTwo->id}/payments/{$payment1Id}/receipt")->assertNotFound();
+
+    // Invoice resmi tersedia & sesuai data tersimpan
+    $this->getJson("/api/v1/billings/{$this->visitOne->id}/invoice")->assertOk()
+        ->assertJsonPath('data.invoice_number', 'INV-PARTIAL-SRC')
+        ->assertJsonPath('data.net_total', 200000)
+        ->assertJsonPath('data.paid_amount', 200000);
+
+    // Pembatalan tagihan ditolak 422 selama masih ada pembayaran aktif (BR-27)
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/cancel", [
+        'reason' => 'Ingin batal langsung',
+    ])->assertUnprocessable();
+
+    // Pembalikan kedua pembayaran (alasan wajib) menghitung ulang saldo dan tetap menjaga riwayat
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/payments/{$payment2Id}/reverse", [
+        'reason' => 'Kesalahan input nominal pelunasan tunai',
+    ])->assertOk()
+        ->assertJsonPath('data.status', 'Dibayar Sebagian')
+        ->assertJsonPath('data.paid_amount', 80000)
+        ->assertJsonPath('data.remaining_balance', 120000);
+
+    // Kuitansi pembayaran yg sudah dibalikkan ditolak 422
+    $this->getJson("/api/v1/billings/{$this->visitOne->id}/payments/{$payment2Id}/receipt")->assertUnprocessable();
+
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/payments/{$payment1Id}/reverse", [
+        'reason' => 'Pembatalan pembayaran QRIS oleh supervisor',
+    ])->assertOk()
+        ->assertJsonPath('data.status', 'Belum Bayar')
+        ->assertJsonPath('data.paid_amount', 0)
+        ->assertJsonPath('data.remaining_balance', 200000);
+
+    // Riwayat kasir tetap mencatat kedua pembayaran dalam status reversed
+    $history = $this->getJson("/api/v1/billings/history?visit_id={$this->visitOne->id}")->assertOk();
+    expect($history->json('data'))->toHaveCount(2);
+
+    // Setelah semua pembayaran dibalik, pembatalan tagihan berhasil dan riwayat tetap terjaga
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/cancel", [
+        'reason' => 'Kunjungan dibatalkan setelah konfirmasi kasir',
+    ])->assertOk()
+        ->assertJsonPath('data.status', 'Dibatalkan')
+        ->assertJsonPath('data.bill_status', 'cancelled')
+        ->assertJsonCount(2, 'data.payments');
+
+    expect($this->getJson('/api/v1/billings?status=Dibatalkan')->json('data.0.visit_id'))->toBe($this->visitOne->id);
+
+    // Export CSV mengembalikan stream CSV yang valid
+    $csvRes = $this->get('/api/v1/billings/export');
+    $csvRes->assertOk();
+    expect(strtolower((string) $csvRes->headers->get('content-type')))->toContain('text/csv');
+});
+
+it('memisahkan konfirmasi komponen dan verifikasi penjamin serta menegakkan izin peran dan 401/403', function () {
+    // Visit Two: BPJS
+    ProcedureOrder::create([
+        'id_visit' => $this->visitTwo->id,
+        'id_tindakan' => MedicalProcedure::create([
+            'id_jenis_tarif' => TariffType::create(['kode' => 'R2', 'nama' => 'Reg', 'deskripsi' => 'Reg', 'status' => 1])->id,
+            'id_kategori' => ProcedureCategory::create(['kode' => 'K2', 'nama' => 'Poli', 'deskripsi' => 'Poli', 'status' => 1])->id,
+            'kode' => 'TDK-BPJS',
+            'nama' => 'Tindakan Gigi',
+            'harga' => 100000,
+            'status' => '1',
+        ])->id,
+        'qty' => 1,
+        'diskon' => 0,
+        'group' => 'gigi',
+    ]);
+
+    // 401 Unauthenticated
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/generate")->assertUnauthorized();
+
+    // 403 Akun hanya punya menu pemeriksaan/ mencoba endpoint tulis billing
+    Auth::signIn($this->cashier, [ClinicalExamination::MENU_LINK]);
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/generate")->assertForbidden();
+    // Examination summary tetap baca-saja untuk pemeriksaan/
+    $this->getJson("/api/v1/examinations/{$this->visitTwo->id}/billing")
+        ->assertOk()
+        ->assertJsonPath('data.read_only_mode', true);
+
+    // 403 Perawat dengan menu billing/ tidak boleh memproses transaksi kasir
+    $nursePos = Position::create(['kode' => 'PRW', 'jabatan' => 'Perawat Pelaksana', 'deskripsi' => 'Keperawatan', 'status' => ActiveFlag::Active]);
+    $nurseEmp = Employee::create([
+        'id_mpi' => MasterPersonIndex::create(['nama' => 'Ns. Budi', 'no_hp' => '0812', 'status' => ActiveFlag::Active])->id,
+        'nip' => '999001',
+        'id_jabatan' => $nursePos->id,
+        'status' => ActiveFlag::Active,
+    ]);
+    $nurseUser = User::factory()->create(['id_pegawai' => $nurseEmp->id, 'nama' => 'Ns. Budi']);
+    Auth::signIn($nurseUser, [Billing::MENU_LINK]);
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/generate")->assertForbidden();
+
+    // 403 Grup Read-Only tidak boleh mengubah tagihan
+    $viewerGroup = UserGroup::factory()->create(['nama' => 'Viewer Billing']);
+    Auth::signIn($this->cashier, [Billing::MENU_LINK], $viewerGroup);
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/generate")->assertForbidden();
+
+    // 403 Petugas Loket boleh generate, tidak boleh reverse/cancel bill
+    $loketPos = Position::create(['kode' => 'LKT', 'jabatan' => 'Petugas Loket Pendaftaran', 'deskripsi' => 'Loket', 'status' => ActiveFlag::Active]);
+    $loketEmp = Employee::create([
+        'id_mpi' => MasterPersonIndex::create(['nama' => 'Staf Loket', 'no_hp' => '0813', 'status' => ActiveFlag::Active])->id,
+        'nip' => '999002',
+        'id_jabatan' => $loketPos->id,
+        'status' => ActiveFlag::Active,
+    ]);
+    $loketUser = User::factory()->create(['id_pegawai' => $loketEmp->id, 'nama' => 'Staf Loket']);
+    Auth::signIn($loketUser, [Billing::MENU_LINK]);
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/generate")->assertOk();
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/cancel", ['reason' => 'Percobaan loket membatalkan tagihan'])->assertForbidden();
+
+    // Verifikasi klaim penjamin pending membuat status Menunggu Verifikasi & konsisten pada filter status
+    Auth::signIn($this->cashier, [Billing::MENU_LINK]);
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/verify-claim", [
+        'claim_status' => 'pending',
+        'notes' => 'Menunggu kelengkapan SEP BPJS',
+    ])->assertOk()
+        ->assertJsonPath('data.guarantor_claim_status', 'pending')
+        ->assertJsonPath('data.status', 'Menunggu Verifikasi');
+
+    expect($this->getJson('/api/v1/billings?status=Menunggu+Verifikasi')->json('data.0.visit_id'))->toBe($this->visitTwo->id);
+
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/verify-claim", [
+        'claim_status' => 'verified',
+        'notes' => 'SEP terverifikasi lokal',
+    ])->assertOk()
+        ->assertJsonPath('data.guarantor_claim_status', 'verified')
+        ->assertJsonPath('data.status', 'Belum Bayar');
+
+    // Lookups prosedur tetap bisa diakses kasir tanpa CRUD Master Data
+    $this->getJson('/api/v1/lookups/procedures')->assertOk();
+    $this->getJson('/api/v1/master-data/procedures')->assertForbidden();
+});

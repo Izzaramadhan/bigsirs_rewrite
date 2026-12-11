@@ -1,7 +1,7 @@
 <script setup>
 import { formatRupiah } from '@/utils/billingFormatters';
 
-const props = defineProps({
+defineProps({
   isOpen: {
     type: Boolean,
     default: false

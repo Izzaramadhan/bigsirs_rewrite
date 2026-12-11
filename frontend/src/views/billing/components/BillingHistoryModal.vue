@@ -1,323 +1,160 @@
 <script setup>
-import { ref, computed } from 'vue';
-import { formatRupiah } from '@/utils/billingFormatters';
+import { ref, watch } from 'vue'
+import BaseAlert from '@/components/ui/BaseAlert.vue'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseModal from '@/components/ui/BaseModal.vue'
+import BaseSearchInput from '@/components/ui/BaseSearchInput.vue'
+import { fieldControlClass } from '@/components/ui/fieldControlClass'
+import {
+  BILLING_PAYMENT_METHODS,
+  formatRupiah,
+  getBillingBadgeClass,
+} from '@/composables/billing/billing.helpers'
 
 const props = defineProps({
   isOpen: {
     type: Boolean,
-    default: false
+    default: false,
   },
-  records: {
-    type: Array,
-    default: () => []
+  fetchHistoryFn: {
+    type: Function,
+    required: true,
+  },
+})
+
+const emit = defineEmits(['close', 'open-visit'])
+
+const searchQuery = ref('')
+const statusFilter = ref('')
+const methodFilter = ref('')
+const rows = ref([])
+const loading = ref(false)
+const error = ref('')
+
+async function loadHistory() {
+  loading.value = true
+  error.value = ''
+  const res = await props.fetchHistoryFn({
+    q: searchQuery.value.trim() || undefined,
+    status: statusFilter.value || undefined,
+    payment_method: methodFilter.value || undefined,
+    per_page: 25,
+  })
+  loading.value = false
+  if (!res.success) {
+    error.value = res.message || 'Gagal memuat riwayat transaksi.'
+    rows.value = []
+    return
   }
-});
+  rows.value = res.data || []
+}
 
-const emit = defineEmits(['close']);
-
-const searchHistory = ref('');
-
-// Filter paid and partial records as historical transactions
-const historyTransactions = computed(() => {
-  const list = props.records.filter((b) => b.status === 'Lunas' || b.status === 'Dibayar Sebagian' || b.paid_amount > 0);
-  if (!searchHistory.value || searchHistory.value.trim() === '') {
-    return list.slice(0, 20);
-  }
-  const q = searchHistory.value.toLowerCase().trim();
-  return list.filter((b) =>
-    b.patient_name.toLowerCase().includes(q) ||
-    b.invoice_number.toLowerCase().includes(q) ||
-    b.medical_record_number.toLowerCase().includes(q)
-  ).slice(0, 20);
-});
+watch(
+  () => props.isOpen,
+  (open) => {
+    if (open) loadHistory()
+  },
+)
 </script>
 
 <template>
-  <div v-if="isOpen" class="modal-backdrop" @click.self="emit('close')">
-    <div class="modal-card history-modal-card" role="dialog" aria-modal="true" aria-labelledby="history-title">
-      <!-- Header -->
-      <div class="modal-header">
-        <div class="header-left">
-          <div class="header-icon icon-teal">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 8v4l3 3"></path>
-              <circle cx="12" cy="12" r="9"></circle>
-              <path d="M3.05 11a9 9 0 0 1 .5-2m14-5.05A9 9 0 0 1 21 12"></path>
-            </svg>
-          </div>
-          <div>
-            <h3 id="history-title" class="title">Riwayat Transaksi Kasir Rawat Jalan</h3>
-            <p class="subtitle">Log pencatatan transaksi pelunasan pasien pada loket kasir</p>
-          </div>
+  <BaseModal
+    :open="isOpen"
+    title="Riwayat Transaksi Pembayaran Kasir"
+    description="Catatan pembayaran dan pembalikan pembayaran tersimpan pada database SIMRS."
+    size="lg"
+    @close="emit('close')"
+  >
+    <div class="space-y-4 text-sm">
+      <div class="grid grid-cols-1 gap-2 sm:grid-cols-4">
+        <div class="sm:col-span-2">
+          <BaseSearchInput
+            id="billing-history-search"
+            v-model="searchQuery"
+            label="Cari riwayat"
+            placeholder="No. Kuitansi, No. Invoice, Pasien, No. RM..."
+            @keyup.enter="loadHistory"
+          />
         </div>
-
-        <button type="button" class="btn-close" @click="emit('close')" aria-label="Tutup">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
-        </button>
+        <select v-model="methodFilter" aria-label="Filter Metode Pembayaran" :class="fieldControlClass()" @change="loadHistory">
+          <option value="">Semua Metode</option>
+          <option v-for="m in BILLING_PAYMENT_METHODS" :key="m.value" :value="m.value">{{ m.value }}</option>
+        </select>
+        <select v-model="statusFilter" aria-label="Filter Status Transaksi" :class="fieldControlClass()" @change="loadHistory">
+          <option value="">Semua Status</option>
+          <option value="posted">Sah (Posted)</option>
+          <option value="reversed">Dibalikkan (Reversed)</option>
+        </select>
       </div>
 
-      <!-- Search Input -->
-      <div class="search-bar-wrap">
-        <input autocomplete="off"
-          type="text"
-          v-model="searchHistory"
-          class="history-search-input"
-          placeholder="Cari riwayat nama pasien, No. RM, atau nomor invoice..."
-        />
+      <div class="flex justify-end">
+        <BaseButton size="sm" variant="secondary" :loading="loading" @click="loadHistory">
+          Terapkan Filter
+        </BaseButton>
       </div>
 
-      <!-- Body / Table -->
-      <div class="modal-body">
-        <div class="history-table-wrapper">
-          <table class="history-table">
-            <thead>
-              <tr>
-                <th>No. Kuitansi / Tagihan</th>
-                <th>Waktu</th>
-                <th>Pasien & No. RM</th>
-                <th>Metode</th>
-                <th class="text-right">Nominal</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="tx in historyTransactions" :key="tx.id">
-                <td class="font-mono font-medium">
-                  <div>KWT-{{ tx.invoice_number.replace('INV-RJ-', '') }}</div>
-                  <span class="text-muted text-xs">{{ tx.invoice_number }}</span>
-                </td>
-                <td class="font-mono text-xs">
-                  <div>{{ tx.service_date }}</div>
-                  <span class="text-muted">{{ tx.service_time }}</span>
-                </td>
-                <td>
-                  <div class="font-semibold">{{ tx.patient_name }}</div>
-                  <span class="text-muted font-mono text-xs">{{ tx.medical_record_number }} &bull; {{ tx.polyclinic }}</span>
-                </td>
-                <td>
-                  <span class="method-chip">{{ tx.payment_method || 'Transfer' }}</span>
-                </td>
-                <td class="text-right font-mono font-bold">
-                  {{ formatRupiah(tx.paid_amount || tx.total_amount) }}
-                </td>
-                <td>
-                  <span class="status-chip chip-paid">Sukses ({{ tx.status }})</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+      <BaseAlert v-if="error" tone="danger">{{ error }}</BaseAlert>
+
+      <div v-else-if="loading" class="py-8 text-center text-sm text-fg-muted">
+        Memuat riwayat transaksi kasir...
       </div>
 
-      <!-- Footer -->
-      <div class="modal-footer">
-        <button type="button" class="btn-secondary" @click="emit('close')">
-          Tutup
-        </button>
+      <div v-else-if="rows.length === 0" class="rounded-lg border border-line bg-canvas p-6 text-center text-sm text-fg-muted">
+        Belum ada transaksi pembayaran yang cocok dengan filter saat ini.
+      </div>
+
+      <div v-else class="max-h-96 overflow-auto rounded-lg border border-line">
+        <table class="w-full text-left text-xs">
+          <thead class="sticky top-0 bg-canvas text-fg-muted">
+            <tr>
+              <th class="px-3 py-2">Kuitansi / Invoice</th>
+              <th class="px-3 py-2">Waktu</th>
+              <th class="px-3 py-2">Pasien</th>
+              <th class="px-3 py-2">Metode</th>
+              <th class="px-3 py-2 text-right">Nominal</th>
+              <th class="px-3 py-2">Status</th>
+              <th class="px-3 py-2 text-center">Aksi</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-line">
+            <tr v-for="tx in rows" :key="tx.id">
+              <td class="px-3 py-2 font-mono">
+                <div class="font-semibold text-fg">{{ tx.receipt_number }}</div>
+                <div class="text-fg-muted">{{ tx.invoice_number || '—' }}</div>
+              </td>
+              <td class="px-3 py-2 font-mono text-fg-muted">{{ tx.payment_date }}</td>
+              <td class="px-3 py-2">
+                <div class="font-semibold text-fg">{{ tx.patient_name }}</div>
+                <div class="text-fg-muted">{{ tx.medical_record_number }} &bull; {{ tx.polyclinic }}</div>
+              </td>
+              <td class="px-3 py-2">
+                <div>{{ tx.payment_method }}</div>
+                <div v-if="tx.reference_number" class="font-mono text-fg-muted">{{ tx.reference_number }}</div>
+              </td>
+              <td class="px-3 py-2 text-right font-mono font-bold text-fg">
+                {{ formatRupiah(tx.amount) }}
+              </td>
+              <td class="px-3 py-2">
+                <span
+                  class="inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                  :class="getBillingBadgeClass(tx.status === 'posted' ? 'success' : 'neutral')"
+                >
+                  {{ tx.status === 'posted' ? 'Sah' : 'Dibalikkan' }}
+                </span>
+              </td>
+              <td class="px-3 py-2 text-center">
+                <BaseButton size="sm" variant="ghost" @click="emit('open-visit', tx.visit_id)">
+                  Buka
+                </BaseButton>
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </div>
-  </div>
+
+    <template #footer>
+      <BaseButton variant="secondary" @click="emit('close')">Tutup</BaseButton>
+    </template>
+  </BaseModal>
 </template>
-
-<style scoped>
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 23, 42, 0.6);
-  backdrop-filter: blur(4px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 9999;
-  padding: 1.5rem;
-}
-
-.history-modal-card {
-  width: 100%;
-  max-width: 820px;
-  max-height: 85vh;
-  background: #ffffff;
-  border-radius: 14px;
-  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  animation: modalScale 0.2s ease-out;
-}
-
-@keyframes modalScale {
-  from {
-    opacity: 0;
-    transform: scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-.modal-header {
-  padding: 1.25rem 1.5rem;
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  border-bottom: 1px solid #e2e8f0;
-}
-
-.header-left {
-  display: flex;
-  gap: 0.85rem;
-  align-items: center;
-}
-
-.header-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.icon-teal {
-  background: var(--color-primary-light, #e6f6f5);
-  color: var(--color-primary, #087f78);
-}
-
-.title {
-  margin: 0 0 0.2rem 0;
-  font-size: 1.15rem;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.subtitle {
-  margin: 0;
-  font-size: 0.8rem;
-  color: #64748b;
-}
-
-.btn-close {
-  background: transparent;
-  border: none;
-  color: #94a3b8;
-  cursor: pointer;
-  padding: 0.25rem;
-  border-radius: 6px;
-}
-
-.btn-close:hover {
-  color: #0f172a;
-  background: #f1f5f9;
-}
-
-.btn-close svg {
-  width: 20px;
-  height: 20px;
-}
-
-.search-bar-wrap {
-  padding: 0.85rem 1.5rem 0.5rem;
-  background: #f8fafc;
-  border-bottom: 1px solid #e2e8f0;
-}
-
-.history-search-input {
-  width: 100%;
-  height: 38px;
-  padding: 0 0.85rem;
-  font-size: 0.85rem;
-  color: #1e293b;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-}
-
-.history-search-input:focus {
-  outline: none;
-  border-color: var(--color-primary, #087f78);
-}
-
-.modal-body {
-  padding: 1.25rem 1.5rem;
-  overflow-y: auto;
-  flex: 1;
-}
-
-.history-table-wrapper {
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  overflow-x: auto;
-}
-
-.history-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.8rem;
-}
-
-.history-table th {
-  background: #f8fafc;
-  padding: 0.65rem 0.85rem;
-  border-bottom: 1px solid #e2e8f0;
-  color: #475569;
-  font-weight: 700;
-  text-align: left;
-}
-
-.history-table td {
-  padding: 0.65rem 0.85rem;
-  border-bottom: 1px solid #f1f5f9;
-  color: #334155;
-  vertical-align: middle;
-}
-
-.method-chip {
-  font-size: 0.72rem;
-  padding: 0.15rem 0.45rem;
-  background: #e0f2fe;
-  color: #0369a1;
-  border-radius: 4px;
-  font-weight: 600;
-}
-
-.status-chip {
-  font-size: 0.72rem;
-  padding: 0.15rem 0.45rem;
-  border-radius: 4px;
-  font-weight: 600;
-}
-
-.chip-paid {
-  background: #dcfce7;
-  color: #15803d;
-}
-
-.modal-footer {
-  padding: 0.85rem 1.5rem;
-  background: #f8fafc;
-  border-top: 1px solid #e2e8f0;
-  display: flex;
-  justify-content: flex-end;
-}
-
-.btn-secondary {
-  height: 36px;
-  padding: 0 1.25rem;
-  font-size: 0.85rem;
-  font-weight: 600;
-  border-radius: 6px;
-  cursor: pointer;
-  background: #ffffff;
-  color: #475569;
-  border: 1px solid #cbd5e1;
-}
-
-.btn-secondary:hover {
-  background: #f1f5f9;
-  color: #0f172a;
-}
-</style>

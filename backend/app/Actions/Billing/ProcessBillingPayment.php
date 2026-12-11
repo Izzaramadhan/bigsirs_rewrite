@@ -1,0 +1,284 @@
+<?php
+
+namespace App\Actions\Billing;
+
+use App\Actions\Billing\Support\BillingAuthorizer;
+use App\Actions\Billing\Support\BillingSupport;
+use App\Exceptions\BusinessRuleException;
+use App\Models\Billing\Billing;
+use App\Models\Billing\BillingDetail;
+use App\Models\Billing\BillingDetailDiscount;
+use App\Models\Billing\BillingPayment;
+use App\Models\Billing\BillingVisitState;
+use App\Models\User;
+use Carbon\Carbon;
+
+/**
+ * Memproses pembayaran penuh atau sebagian pada tagihan kunjungan rawat jalan secara atomik,
+ * dengan penguncian baris kunjungan & billing, kunci idempotensi, dan riwayat pembayaran permanen.
+ */
+final class ProcessBillingPayment
+{
+    public function __construct(
+        private readonly BillingSupport $support,
+        private readonly BillingAuthorizer $authorizer,
+        private readonly BillingReconciler $reconciler,
+    ) {}
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public function handle(int $visitId, array $payload, User $actor): array
+    {
+        $this->authorizer->authorize($actor, BillingAuthorizer::OP_WRITE);
+
+        $outcome = $this->support->transaction(function () use ($visitId, $payload, $actor): array {
+            $visit = $this->support->findVisitOrFail(
+                visitId: $visitId,
+                with: BillingSupport::relations(),
+                lock: true,
+                outpatientOnly: true,
+            );
+
+            return $this->support->runIdempotent(
+                visitId: $visit->id,
+                scope: 'payment',
+                idempotencyKey: $payload['idempotency_key'] ?? null,
+                payload: $payload,
+                callback: function () use ($visit, $payload, $actor): array {
+                    $now = now('Asia/Jakarta');
+                    $headerResolution = $this->support->resolveVisitBillingHeaders($visit);
+
+                    if ($headerResolution['needs_reconciliation']) {
+                        throw new BusinessRuleException(
+                            $headerResolution['reconciliation_reason'] ?? 'Header billing lama memerlukan rekonsiliasi kunjungan sebelum pembayaran diproses.',
+                        );
+                    }
+
+                    /** @var Billing|null $billing */
+                    $billing = $headerResolution['billings']->first();
+                    if (! $billing instanceof Billing) {
+                        throw new BusinessRuleException('Tagihan kunjungan belum terbentuk. Bentuk dan konfirmasi tagihan sebelum melakukan pembayaran.');
+                    }
+
+                    // Kunci header billing secara eksplisit sebelum memeriksa saldo.
+                    $billing = Billing::query()
+                        ->whereKey($billing->id)
+                        ->where('status', '1')
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (! $billing instanceof Billing) {
+                        throw new BusinessRuleException('Header tagihan tidak aktif.');
+                    }
+
+                    $state = $this->support->findOrCreateVisitState($visit, $billing, $now);
+                    if ($state->bill_status === BillingVisitState::STATUS_CANCELLED) {
+                        throw new BusinessRuleException('Tagihan yang sudah dibatalkan tidak dapat dibayar.');
+                    }
+                    if ($state->bill_status !== BillingVisitState::STATUS_CONFIRMED) {
+                        throw new BusinessRuleException('Pembayaran hanya dapat diproses setelah seluruh komponen biaya dikonfirmasi.');
+                    }
+
+                    $activeDetails = BillingDetail::query()
+                        ->where('id_billing', $billing->id)
+                        ->where('status', 1)
+                        ->lockForUpdate()
+                        ->get();
+
+                    if ($activeDetails->isEmpty()) {
+                        throw new BusinessRuleException('Tagihan tidak memiliki item rincian aktif.');
+                    }
+
+                    $unbilledCheck = $this->support->collectUnbilledOrderCandidates($visit, $activeDetails);
+                    if ($unbilledCheck['unbilled_items'] !== []) {
+                        throw new BusinessRuleException('Terdapat komponen klinis baru yang belum disinkronkan dan dikonfirmasi ulang sebelum pembayaran.');
+                    }
+
+                    // Jika terdapat pembayaran historis legacy sebelum billing_payments dipakai, catat saldo awal historis agar tidak hilang.
+                    $existingPayments = BillingPayment::query()
+                        ->where('id_billing', $billing->id)
+                        ->lockForUpdate()
+                        ->get();
+
+                    if ($existingPayments->isEmpty() && (int) ($billing->bayar ?? 0) > 0) {
+                        $legacyPaid = (int) $billing->bayar;
+                        $legacyTendered = max($legacyPaid, (int) ($billing->total_bayar ?? $legacyPaid));
+                        $legacyChange = max(0, $legacyTendered - $legacyPaid);
+                        BillingPayment::create([
+                            'id_visit' => $visit->id,
+                            'id_billing' => $billing->id,
+                            'payment_number' => $this->support->nextPaymentSequenceNumber('PAY-LGC', 'payment_number', $now),
+                            'receipt_number' => $this->support->nextPaymentSequenceNumber('KWT-LGC', 'receipt_number', $now),
+                            'payment_method' => 'Tunai',
+                            'payment_method_code' => BillingPayment::METHOD_CODES['Tunai'],
+                            'bill_total_snapshot' => 0,
+                            'remaining_before' => $legacyPaid,
+                            'amount' => $legacyPaid,
+                            'tendered_amount' => $legacyTendered,
+                            'change_amount' => $legacyChange,
+                            'remaining_after' => 0,
+                            'payment_date' => $billing->created_at,
+                            'notes' => 'Saldo pembayaran historis sebelum migrasi buku kasir',
+                            'status' => BillingPayment::STATUS_POSTED,
+                            'id_user' => (int) ($billing->id_user ?? $actor->id),
+                            'cashier_name' => 'Kasir Historis',
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ]);
+                    }
+
+                    $verifiedSubtotal = 0;
+                    foreach ($activeDetails as $detail) {
+                        $qty = max(1, (int) ($detail->jumlah_item ?? 1));
+                        $price = $detail->harga !== null ? (int) round((float) $detail->harga) : null;
+                        if ($price === null || $price < 0) {
+                            throw new BusinessRuleException('Terdapat item tagihan yang belum memiliki tarif valid.');
+                        }
+                        $discount = max(0, (int) ($detail->diskon ?? 0));
+                        $verifiedSubtotal += max(0, ($price * $qty) - $discount);
+                    }
+
+                    $billDiscount = max(0, (int) ($billing->diskon ?? 0));
+                    $netTotal = max(0, $verifiedSubtotal - $billDiscount);
+
+                    $postedPaid = (int) BillingPayment::query()
+                        ->where('id_billing', $billing->id)
+                        ->where('status', BillingPayment::STATUS_POSTED)
+                        ->lockForUpdate()
+                        ->sum('amount');
+
+                    $remainingBefore = max(0, $netTotal - $postedPaid);
+                    if ($remainingBefore <= 0 || strtolower((string) $billing->status_lunas) === 'sudah bayar') {
+                        throw new BusinessRuleException('Tagihan kunjungan ini sudah lunas.');
+                    }
+
+                    $amount = (int) $payload['amount'];
+                    if ($amount <= 0) {
+                        throw new BusinessRuleException('Nominal pembayaran harus lebih besar dari Rp 0.');
+                    }
+                    if ($amount > $remainingBefore) {
+                        throw new BusinessRuleException('Nominal pembayaran melebihi sisa tagihan yang harus dibayar.');
+                    }
+
+                    $method = (string) $payload['payment_method'];
+                    $tenderedAmount = array_key_exists('tendered_amount', $payload) && $payload['tendered_amount'] !== null
+                        ? (int) $payload['tendered_amount']
+                        : $amount;
+
+                    if ($tenderedAmount < $amount) {
+                        throw new BusinessRuleException('Nominal uang diterima tidak boleh lebih kecil dari nominal pembayaran.');
+                    }
+                    if ($method !== 'Tunai' && $tenderedAmount !== $amount) {
+                        throw new BusinessRuleException('Uang kembalian hanya berlaku untuk metode pembayaran Tunai.');
+                    }
+
+                    $changeAmount = $tenderedAmount - $amount;
+                    $remainingAfter = max(0, $remainingBefore - $amount);
+
+                    $paymentDate = ! empty($payload['payment_date'])
+                        ? Carbon::parse((string) $payload['payment_date'], 'Asia/Jakarta')
+                        : $now;
+
+                    $nextChecklist = ((int) BillingDetailDiscount::query()
+                        ->where('id_billing', $billing->id)
+                        ->lockForUpdate()
+                        ->max('checklist_ke')) + 1;
+
+                    $discountRecord = BillingDetailDiscount::create([
+                        'id_billing' => $billing->id,
+                        'diskon_total' => $billDiscount,
+                        'harga_total' => $verifiedSubtotal,
+                        'total_bayar' => $tenderedAmount,
+                        'sisa_bayar' => $remainingAfter,
+                        'catatan' => ! empty($payload['notes']) ? trim((string) $payload['notes']) : null,
+                        'status' => '1',
+                        'checklist_ke' => $nextChecklist,
+                        'cara_bayar' => BillingPayment::LEGACY_METHODS[$method] ?? strtolower($method),
+                        'tgl_transaksi' => $paymentDate->format('Y-m-d H:i:s'),
+                        'no_invoice' => $billing->no_invoice,
+                        'created_at' => $now,
+                    ]);
+
+                    $paymentNumber = $this->support->nextPaymentSequenceNumber('PAY', 'payment_number', $paymentDate);
+                    $receiptNumber = $this->support->nextPaymentSequenceNumber('KWT', 'receipt_number', $paymentDate);
+
+                    $payment = BillingPayment::create([
+                        'id_visit' => $visit->id,
+                        'id_billing' => $billing->id,
+                        'id_discount_record' => $discountRecord->id,
+                        'payment_number' => $paymentNumber,
+                        'receipt_number' => $receiptNumber,
+                        'payment_method' => $method,
+                        'payment_method_code' => BillingPayment::METHOD_CODES[$method] ?? 1,
+                        'reference_number' => ! empty($payload['reference_number']) ? trim((string) $payload['reference_number']) : null,
+                        'bill_total_snapshot' => $netTotal,
+                        'remaining_before' => $remainingBefore,
+                        'amount' => $amount,
+                        'tendered_amount' => $tenderedAmount,
+                        'change_amount' => $changeAmount,
+                        'remaining_after' => $remainingAfter,
+                        'payment_date' => $paymentDate,
+                        'notes' => ! empty($payload['notes']) ? trim((string) $payload['notes']) : null,
+                        'status' => BillingPayment::STATUS_POSTED,
+                        'id_user' => $actor->id,
+                        'cashier_name' => $actor->nama,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ]);
+
+                    // Pastikan $billing->id_visit selalu terisi pada header yang diproses Rewrite.
+                    if ($billing->id_visit === null) {
+                        $billing->id_visit = $visit->id;
+                    }
+                    $billing->save();
+
+                    foreach ($activeDetails as $detail) {
+                        if ($detail->id_billing_detail_diskon === null) {
+                            $detail->id_billing_detail_diskon = $discountRecord->id;
+                            $detail->save();
+                        }
+                    }
+
+                    $this->support->recalculateAndSyncBalances($billing, $visit, $now);
+
+                    $this->support->audit(
+                        visitId: $visit->id,
+                        billingId: $billing->id,
+                        entityType: 'payment',
+                        entityId: $payment->id,
+                        action: 'payment',
+                        reason: ! empty($payload['notes']) ? trim((string) $payload['notes']) : "Pembayaran {$method} sebesar Rp ".number_format($amount, 0, ',', '.'),
+                        before: ['remaining_balance' => $remainingBefore, 'paid_amount' => $postedPaid],
+                        after: [
+                            'payment_id' => $payment->id,
+                            'payment_number' => $paymentNumber,
+                            'receipt_number' => $receiptNumber,
+                            'method' => $method,
+                            'amount' => $amount,
+                            'tendered_amount' => $tenderedAmount,
+                            'change_amount' => $changeAmount,
+                            'remaining_balance' => $remainingAfter,
+                        ],
+                    );
+
+                    return ['payment_id' => $payment->id];
+                },
+            );
+        });
+
+        $freshVisit = $this->support->findVisitOrFail(
+            visitId: $visitId,
+            with: BillingSupport::relations(),
+            lock: false,
+            outpatientOnly: true,
+        );
+
+        return [
+            'replayed' => $outcome['replayed'],
+            'payment_id' => $outcome['payload']['payment_id'] ?? null,
+            'billing' => $this->reconciler->reconcile($freshVisit, includeItems: true, readOnlyContext: false),
+        ];
+    }
+}

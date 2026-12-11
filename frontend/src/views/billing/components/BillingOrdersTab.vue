@@ -1,6 +1,18 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { ArrowLeft, ClipboardList, CreditCard, Printer, ShieldCheck } from 'lucide-vue-next'
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ClipboardList,
+  CreditCard,
+  Percent,
+  Plus,
+  Printer,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  XCircle,
+} from 'lucide-vue-next'
 import BaseAlert from '@/components/ui/BaseAlert.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDataTable from '@/components/ui/BaseDataTable.vue'
@@ -10,16 +22,20 @@ import BaseSearchInput from '@/components/ui/BaseSearchInput.vue'
 import { fieldControlClass } from '@/components/ui/fieldControlClass'
 import {
   BILLING_PER_PAGE_OPTIONS,
-  BILLING_READ_ONLY_MESSAGE,
   computeOrderLineTotal,
   formatDateLong,
   formatRupiah,
   getBillingBadgeClass,
+  getPriceStageBadge,
   isOrderItemUnpriced,
   summarizeBillingItems,
 } from '@/composables/billing/billing.helpers'
 
 const props = defineProps({
+  bill: {
+    type: Object,
+    required: true,
+  },
   orders: {
     type: Array,
     default: () => [],
@@ -28,17 +44,25 @@ const props = defineProps({
     type: Object,
     required: true,
   },
-  readOnlyMode: {
-    type: Boolean,
-    default: true,
-  },
-  paymentEnabled: {
+  mutating: {
     type: Boolean,
     default: false,
   },
 })
 
-const emit = defineEmits(['print-order', 'open-verify', 'submit-payment', 'cancel'])
+const emit = defineEmits([
+  'generate-bill',
+  'add-charge',
+  'edit-item',
+  'cancel-item',
+  'edit-discount',
+  'confirm-bill',
+  'open-verify',
+  'submit-payment',
+  'print-invoice',
+  'cancel-bill',
+  'cancel',
+])
 
 const typeFilter = ref('All')
 const searchQuery = ref('')
@@ -49,11 +73,13 @@ const TABLE_COLUMNS = [
   { key: 'order_date', label: 'Tgl Order', class: 'whitespace-nowrap' },
   { key: 'jenis', label: 'Jenis', class: 'whitespace-nowrap' },
   { key: 'name', label: 'Nama Layanan / Item' },
-  { key: 'qty', label: 'Jumlah', align: 'center', class: 'whitespace-nowrap' },
+  { key: 'price_stage', label: 'Status Tarif', class: 'whitespace-nowrap' },
+  { key: 'qty', label: 'Qty', align: 'center', class: 'whitespace-nowrap' },
   { key: 'price', label: 'Harga Satuan', align: 'right', class: 'whitespace-nowrap' },
-  { key: 'discount', label: 'Diskon', align: 'right', class: 'whitespace-nowrap' },
+  { key: 'discount', label: 'Diskon Item', align: 'right', class: 'whitespace-nowrap' },
   { key: 'total', label: 'Subtotal', align: 'right', class: 'whitespace-nowrap' },
   { key: 'status', label: 'Status', align: 'center', class: 'whitespace-nowrap' },
+  { key: 'actions', label: 'Aksi', align: 'center', class: 'whitespace-nowrap' },
 ]
 
 const filteredOrders = computed(() => {
@@ -106,18 +132,42 @@ const itemsReconciliation = computed(() => summarizeBillingItems(props.orders))
 const totalMatchesServer = computed(
   () => itemsReconciliation.value.verifiedSubtotal === Number(props.serverSummary.verified_subtotal ?? 0),
 )
+
+const canModifyBeforeConfirm = computed(() => {
+  const writePerm = props.bill?.permissions?.can_write !== false
+  return (
+    writePerm &&
+    !props.bill?.needs_reconciliation &&
+    props.bill?.bill_status === 'open' &&
+    (Number(props.bill?.paid_amount) || 0) === 0
+  )
+})
+
+const canGenerateOrSync = computed(() => {
+  const writePerm = props.bill?.permissions?.can_write !== false
+  return (
+    writePerm &&
+    !props.bill?.needs_reconciliation &&
+    props.bill?.bill_status !== 'cancelled' &&
+    props.bill?.status !== 'Lunas' &&
+    (Number(props.bill?.unbilled_priced_count) > 0 || !props.bill?.billing_id)
+  )
+})
 </script>
 
 <template>
   <div class="space-y-5">
-    <BaseAlert v-if="readOnlyMode" tone="info">
-      <strong>Mode Baca Saja:</strong> {{ BILLING_READ_ONLY_MESSAGE }}
-      <span v-if="serverSummary.unpriced_item_count > 0">
-        Terdapat {{ serverSummary.unpriced_item_count }} item order yang belum memiliki tarif di database.
-      </span>
+    <BaseAlert v-if="bill.bill_status === 'cancelled'" tone="danger">
+      <strong>Tagihan Dibatalkan:</strong> {{ bill.cancellation_reason || 'Tagihan dibatalkan kasir.' }}
+    </BaseAlert>
+    <BaseAlert v-else-if="serverSummary.unpriced_item_count > 0" tone="warning">
+      Terdapat <strong>{{ serverSummary.unpriced_item_count }} item order</strong> yang belum memiliki tarif di server sehingga konfirmasi &amp; pembayaran belum dapat dilanjutkan.
+    </BaseAlert>
+    <BaseAlert v-else-if="bill.unbilled_priced_count > 0" tone="info">
+      Terdapat <strong>{{ bill.unbilled_priced_count }} item order bertarif (perkiraan)</strong> yang belum disinkronkan menjadi snapshot rincian tagihan. Klik <strong>Bentuk / Sinkronkan Tagihan</strong> terlebih dahulu.
     </BaseAlert>
 
-    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
       <div class="flex flex-wrap items-center gap-3">
         <label for="billing-orders-perpage" class="flex items-center gap-2 text-xs text-fg-muted">
           <select id="billing-orders-perpage" v-model.number="perPage" aria-label="Order per halaman" :class="[fieldControlClass(), 'w-auto']">
@@ -139,13 +189,36 @@ const totalMatchesServer = computed(
         </select>
       </div>
 
-      <div class="w-full sm:w-72">
-        <BaseSearchInput
-          id="billing-orders-search"
-          v-model="searchQuery"
-          label="Cari item order tagihan"
-          placeholder="Cari layanan, jenis, atau tanggal..."
-        />
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="w-full sm:w-64">
+          <BaseSearchInput
+            id="billing-orders-search"
+            v-model="searchQuery"
+            label="Cari item order tagihan"
+            placeholder="Cari layanan, jenis, atau tanggal..."
+          />
+        </div>
+        <BaseButton
+          size="sm"
+          variant="secondary"
+          class="btn-add-charge"
+          :disabled="!canModifyBeforeConfirm || mutating"
+          @click="emit('add-charge')"
+        >
+          <Plus class="size-4" aria-hidden="true" />
+          <span>Tambah Biaya</span>
+        </BaseButton>
+        <BaseButton
+          v-if="bill.billing_id"
+          size="sm"
+          variant="secondary"
+          class="btn-edit-discount"
+          :disabled="!canModifyBeforeConfirm || mutating"
+          @click="emit('edit-discount')"
+        >
+          <Percent class="size-4" aria-hidden="true" />
+          <span>Diskon Tagihan</span>
+        </BaseButton>
       </div>
     </div>
 
@@ -167,7 +240,19 @@ const totalMatchesServer = computed(
       </template>
 
       <template #cell-name="{ row }">
-        <span class="font-medium text-fg">{{ row.name }}</span>
+        <div class="font-medium text-fg">{{ row.name }}</div>
+        <div v-if="row.charge_reason" class="mt-0.5 text-xs text-fg-muted">
+          Catatan: {{ row.charge_reason }}
+        </div>
+      </template>
+
+      <template #cell-price_stage="{ row }">
+        <span
+          class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
+          :class="getBillingBadgeClass(getPriceStageBadge(row).tone)"
+        >
+          {{ getPriceStageBadge(row).label }}
+        </span>
       </template>
 
       <template #cell-price="{ row }">
@@ -193,10 +278,22 @@ const totalMatchesServer = computed(
       <template #cell-status="{ row }">
         <span
           class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
-          :class="getBillingBadgeClass(row.status === 'Lunas' ? 'success' : 'danger')"
+          :class="getBillingBadgeClass(row.status === 'Lunas' ? 'success' : row.status === 'Dibayar Sebagian' ? 'warning' : 'danger')"
         >
-          {{ row.status === 'Lunas' ? 'sudah bayar' : 'belum bayar' }}
+          {{ row.status }}
         </span>
+      </template>
+
+      <template #cell-actions="{ row }">
+        <div v-if="row.source === 'trx_billing_detail' && row.editable" class="flex items-center justify-center gap-1">
+          <BaseButton size="sm" variant="ghost" :disabled="mutating" @click="emit('edit-item', row)">
+            Koreksi
+          </BaseButton>
+          <BaseButton size="icon" variant="ghost-danger" title="Batalkan Item" aria-label="Batalkan Item" :disabled="mutating" @click="emit('cancel-item', row)">
+            <Trash2 class="size-3.5" aria-hidden="true" />
+          </BaseButton>
+        </div>
+        <span v-else class="text-xs text-fg-muted">—</span>
       </template>
 
       <template #empty>
@@ -221,25 +318,34 @@ const totalMatchesServer = computed(
     <div class="grid grid-cols-1 gap-4 rounded-xl border border-line bg-canvas p-5 md:grid-cols-2">
       <div class="space-y-2 text-sm">
         <div class="flex items-center justify-between">
-          <span class="text-fg-muted">Subtotal Terverifikasi (Server):</span>
+          <span class="text-fg-muted">Subtotal Kotor Layanan:</span>
+          <span class="font-mono text-fg">{{ formatRupiah(bill.gross_subtotal) }}</span>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-fg-muted">Diskon Item (Sudah Mengurangi Subtotal Item):</span>
+          <span class="font-mono text-fg">{{ formatRupiah(bill.detail_discount_total) }}</span>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-fg-muted">Subtotal Item Terverifikasi:</span>
           <strong class="font-mono text-fg">{{ formatRupiah(serverSummary.verified_subtotal) }}</strong>
         </div>
         <div class="flex items-center justify-between">
-          <span class="text-fg-muted">Rekonsiliasi Jumlah Item Bertarif:</span>
-          <span class="font-mono text-xs">
-            {{ itemsReconciliation.verifiedCount }}/{{ itemsReconciliation.totalItems }} item &bull;
-            <strong :class="totalMatchesServer ? 'text-success-strong' : 'text-warning-strong'">
-              {{ formatRupiah(itemsReconciliation.verifiedSubtotal) }}
-            </strong>
-          </span>
+          <span class="text-fg-muted">Diskon Tingkat Tagihan:</span>
+          <span class="font-mono text-fg">{{ formatRupiah(bill.bill_discount ?? serverSummary.recorded_discount) }}</span>
         </div>
-        <div class="flex items-center justify-between">
-          <span class="text-fg-muted">Diskon Tercatat:</span>
-          <span class="font-mono text-fg">{{ formatRupiah(serverSummary.recorded_discount) }}</span>
+        <div class="flex items-center justify-between text-xs text-fg-muted">
+          <span>Rekonsiliasi Rincian ({{ itemsReconciliation.verifiedCount }}/{{ itemsReconciliation.totalItems }} bertarif):</span>
+          <strong :class="totalMatchesServer ? 'text-success-strong' : 'text-warning-strong'">
+            {{ formatRupiah(itemsReconciliation.verifiedSubtotal) }}
+          </strong>
         </div>
       </div>
 
       <div class="space-y-2 text-sm">
+        <div class="flex items-center justify-between">
+          <span class="text-fg-muted">Total Tagihan Bersih:</span>
+          <strong class="font-mono text-fg">{{ formatRupiah(bill.net_total) }}</strong>
+        </div>
         <div class="flex items-center justify-between">
           <span class="text-fg-muted">Sudah Dibayar:</span>
           <span class="font-mono font-semibold text-success-strong">{{ formatRupiah(serverSummary.paid_amount) }}</span>
@@ -252,34 +358,74 @@ const totalMatchesServer = computed(
     </div>
 
     <div class="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
-      <BaseButton variant="secondary" class="btn-cancel-order" @click="emit('cancel')">
-        <ArrowLeft class="size-4" aria-hidden="true" />
-        <span>Kembali</span>
-      </BaseButton>
+      <div class="flex flex-wrap items-center gap-2">
+        <BaseButton variant="secondary" class="btn-cancel-order" @click="emit('cancel')">
+          <ArrowLeft class="size-4" aria-hidden="true" />
+          <span>Kembali</span>
+        </BaseButton>
+        <BaseButton
+          v-if="bill.can_cancel_bill && bill.permissions?.can_cancel !== false"
+          variant="danger"
+          class="btn-cancel-bill"
+          :disabled="mutating"
+          @click="emit('cancel-bill')"
+        >
+          <XCircle class="size-4" aria-hidden="true" />
+          <span>Batalkan Tagihan</span>
+        </BaseButton>
+      </div>
 
       <div class="flex flex-wrap items-center gap-2">
         <BaseButton
+          v-if="canGenerateOrSync"
           variant="secondary"
-          :disabled="!paymentEnabled"
-          :title="!paymentEnabled ? BILLING_READ_ONLY_MESSAGE : ''"
+          class="btn-generate-bill"
+          :loading="mutating"
+          @click="emit('generate-bill')"
+        >
+          <RefreshCw class="size-4" aria-hidden="true" />
+          <span>{{ bill.billing_id ? 'Sinkronkan Order ke Tagihan' : 'Bentuk Tagihan' }}</span>
+        </BaseButton>
+
+        <BaseButton
+          variant="secondary"
+          :disabled="bill.needs_reconciliation || bill.bill_status === 'cancelled' || mutating"
           @click="emit('open-verify')"
         >
           <ShieldCheck class="size-4" aria-hidden="true" />
-          <span>Verifikasi Klaim</span>
+          <span>Verifikasi Penjamin</span>
         </BaseButton>
+
+        <BaseButton
+          v-if="bill.can_confirm"
+          variant="primary"
+          class="btn-confirm-bill"
+          :loading="mutating"
+          @click="emit('confirm-bill')"
+        >
+          <CheckCircle2 class="size-4" aria-hidden="true" />
+          <span>Konfirmasi Tagihan</span>
+        </BaseButton>
+
         <BaseButton
           variant="primary"
           class="btn-submit-order"
-          :disabled="!paymentEnabled"
-          :title="!paymentEnabled ? BILLING_READ_ONLY_MESSAGE : ''"
+          :disabled="!bill.can_pay || mutating"
+          :title="!bill.can_pay ? 'Pastikan seluruh komponen sudah dibentuk, bertarif, dan dikonfirmasi' : ''"
           @click="emit('submit-payment')"
         >
           <CreditCard class="size-4" aria-hidden="true" />
           <span>Proses Pembayaran</span>
         </BaseButton>
-        <BaseButton variant="secondary" class="btn-print-order" @click="emit('print-order')">
+
+        <BaseButton
+          variant="secondary"
+          class="btn-print-order"
+          :disabled="!bill.billing_id || bill.bill_status === 'cancelled'"
+          @click="emit('print-invoice')"
+        >
           <Printer class="size-4" aria-hidden="true" />
-          <span>Cetak Pratinjau</span>
+          <span>Cetak Invoice</span>
         </BaseButton>
       </div>
     </div>

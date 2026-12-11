@@ -2,58 +2,42 @@
 
 namespace App\Actions\Billing;
 
+use App\Actions\Billing\Support\BillingAuthorizer;
+use App\Actions\Billing\Support\BillingSupport;
 use App\Enums\GuarantorType;
 use App\Models\Admission\Admission;
 use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
 use App\Models\Billing\Billing;
+use App\Models\Billing\BillingAuditLog;
 use App\Models\Billing\BillingDetail;
 use App\Models\Billing\BillingDetailDiscount;
-use App\Models\Examination\LabOrder;
-use App\Models\Examination\LabOrderItem;
+use App\Models\Billing\BillingPayment;
+use App\Models\Billing\BillingVisitState;
 use App\Models\Examination\PrescriptionOrder;
-use App\Models\Examination\ProcedureOrder;
-use App\Models\Examination\RadiologyOrder;
+use App\Models\User;
 use Illuminate\Support\Collection;
 
 /**
  * Merekonsiliasi tagihan kunjungan (`trx_visit`) dari `trx_billing`,
- * `trx_billing_detail`, `trx_billing_detail_diskon`, dan order klinis
- * (`trx_tindakan`, `trx_resep`, `trx_lab`, `trx_rad`) tanpa menghitung ganda.
+ * `trx_billing_detail`, `trx_billing_detail_diskon`, `billing_visit_states`,
+ * `billing_payments`, serta order klinis (`trx_tindakan`, `trx_resep`, `trx_lab`, `trx_rad`).
  */
 final class BillingReconciler
 {
+    public function __construct(
+        private readonly BillingSupport $support,
+        private readonly BillingAuthorizer $authorizer,
+    ) {}
+
     /** @return array<int, string> */
     public static function relations(): array
     {
-        return [
-            'polyclinic:id,kode,nama,status',
-            'doctor:id,id_mpi,id_spesialisasi,status',
-            'doctor.person:id,nama',
-            'admission:id,id_pasien,id_jenis_asuransi,waktu_admisi,keterangan,status,deleted_at',
-            'admission.patient:id,id_mpi,id_jenis_asuransi,no_rm,status,deleted_at',
-            'admission.patient.person:id,nama,no_ktp,gender,tempat_lahir,tgl_lahir,alamat,no_hp',
-            'admission.guarantor:id,jenis_asuransi,type',
-            'queue:id,id_admisi,id_visit,no_antrian,dilayani,status_panggil,status',
-            'admission.queue:id,id_admisi,id_visit,no_antrian,dilayani,status_panggil,status',
-            'billings.discountRecords',
-            'billings.details.billing:id,id_admisi,id_visit,status,deleted_at',
-            'admission.billings.discountRecords',
-            'admission.billings.details.billing:id,id_admisi,id_visit,status,deleted_at',
-            'billingDetails.billing:id,id_admisi,id_visit,status,deleted_at',
-            'procedureOrders.procedure:id,kode,nama,harga',
-            'prescriptionOrders.details.compound:id,name,jml_item,jml_item_farmasi,harga',
-            'prescriptionOrders.details.stockLog:id,id_lgs_faktur_detail,harga_jual',
-            'prescriptionOrders.details.stockLog.invoiceDetail:id,id_obat',
-            'prescriptionOrders.details.stockLog.invoiceDetail.medicine:id,kode,nama,harga_jual',
-            'labOrders.details.group:id,nama,harga,diskon,harga_jaspel',
-            'labOrders.details.item:id,nama',
-            'radiologyOrders.details.group:id,nama,harga,harga_interpretasi',
-        ];
+        return BillingSupport::relations();
     }
 
     /** @return array<string, mixed> */
-    public function reconcile(Visit $visit, bool $includeItems = false): array
+    public function reconcile(Visit $visit, bool $includeItems = false, bool $readOnlyContext = false): array
     {
         $admission = $visit->admission instanceof Admission ? $visit->admission : null;
         $patient = $admission?->patient;
@@ -62,38 +46,20 @@ final class BillingReconciler
         $polyclinic = $visit->polyclinic;
         $doctorPerson = $visit->doctor?->person;
 
-        $billings = $this->resolveActiveBillings($visit);
+        $headerResolution = $this->support->resolveVisitBillingHeaders($visit);
+        /** @var Collection<int, Billing> $billings */
+        $billings = $headerResolution['billings'];
+        /** @var Collection<int, Billing> $ambiguousBillings */
+        $ambiguousBillings = $headerResolution['ambiguous_billings'];
+        $needsReconciliation = $headerResolution['needs_reconciliation'];
         /** @var Billing|null $primaryBilling */
         $primaryBilling = $billings->first();
 
-        $visitDetails = $visit->relationLoaded('billingDetails')
-            ? $visit->billingDetails
-            : collect();
-        $headerDetails = $billings->flatMap(
-            static fn (Billing $b): Collection => $b->relationLoaded('details') ? $b->details : collect(),
-        );
-        $rawDetails = $visitDetails->concat($headerDetails);
-        $activeBillingIds = $billings->pluck('id')->all();
+        $visitState = $visit->relationLoaded('billingVisitState') && $visit->billingVisitState instanceof BillingVisitState
+            ? $visit->billingVisitState
+            : null;
 
-        $billingDetails = $rawDetails
-            ->filter(static function (BillingDetail $detail) use ($activeBillingIds, $visit): bool {
-                if ((int) $detail->status !== 1) {
-                    return false;
-                }
-                if ($detail->id_visit !== null && (int) $detail->id_visit !== (int) $visit->id) {
-                    return false;
-                }
-                if ($detail->id_billing === null) {
-                    return true;
-                }
-                if (in_array((int) $detail->id_billing, $activeBillingIds, true)) {
-                    return true;
-                }
-
-                return $detail->billing instanceof Billing && $detail->billing->isActive();
-            })
-            ->unique('id')
-            ->values();
+        $billingDetails = $this->support->collectActiveVisitDetails($visit, $billings, $needsReconciliation);
 
         $displayTime = ($primaryBilling !== null ? $primaryBilling->tgl_transaksi : null)
             ?? ($admission !== null ? $admission->waktu_admisi : null)
@@ -112,7 +78,99 @@ final class BillingReconciler
             : ($admission?->queue instanceof Queue ? $admission->queue : null);
         $queueNumber = $queue?->no_antrian ?: '—';
 
-        [$items, $reconciledStats] = $this->reconcileLineItems($visit, $billingDetails, $serviceDate);
+        $isConfirmedBill = $visitState?->bill_status === BillingVisitState::STATUS_CONFIRMED;
+        $isCancelledBill = $this->isBillCancelled($visit, $visitState, $primaryBilling, $needsReconciliation);
+
+        $items = [];
+        $grossSubtotal = 0;
+        $detailDiscountTotal = 0;
+        $verifiedSubtotal = 0;
+        $billedCount = 0;
+
+        foreach ($billingDetails as $detail) {
+            $billedCount++;
+            $jenis = strtoupper((string) ($detail->jenis ?? 'TDK'));
+            $qty = max(1, (int) ($detail->jumlah_item ?? 1));
+            $unitPrice = null;
+
+            if ($detail->harga !== null && (float) $detail->harga > 0) {
+                $unitPrice = (int) round((float) $detail->harga);
+            } elseif ($detail->total !== null && (float) $detail->total > 0 && ((int) ($detail->jumlah_item ?? 0)) === 0) {
+                $unitPrice = (int) round((float) $detail->total);
+                $qty = 1;
+            } elseif ($detail->harga !== null && (float) $detail->harga === 0.0) {
+                $unitPrice = 0;
+            }
+
+            $hasValidPrice = $unitPrice !== null;
+            $discount = max(0, (int) ($detail->diskon ?? 0));
+            $gross = $hasValidPrice ? ($unitPrice * $qty) : null;
+            $subtotal = $gross !== null ? max(0, $gross - $discount) : null;
+            $link = $detail->relationLoaded('itemLink') ? $detail->itemLink : null;
+
+            if ($hasValidPrice) {
+                $grossSubtotal += (int) $gross;
+                $detailDiscountTotal += $discount;
+                $verifiedSubtotal += (int) $subtotal;
+            }
+
+            $priceStage = ! $hasValidPrice
+                ? 'unpriced'
+                : ($isConfirmedBill || $link?->confirmed_at !== null ? 'confirmed' : 'snapshot');
+
+            $items[] = [
+                'id' => 'BD-'.$detail->id,
+                'source' => 'trx_billing_detail',
+                'billing_detail_id' => (int) $detail->id,
+                'billing_id' => $detail->id_billing,
+                'order_date' => $detail->created_at->format('Y-m-d'),
+                'jenis' => $jenis,
+                'code' => (string) ($detail->kode ?? ''),
+                'name' => (string) ($detail->nama ?? '-'),
+                'qty' => $qty,
+                'price' => $unitPrice,
+                'gross_amount' => $gross,
+                'discount' => $discount,
+                'discount_percent' => 0,
+                'subtotal' => $subtotal,
+                'harga_jaspel' => $detail->harga_jaspel,
+                'is_verified_price' => $hasValidPrice,
+                'pricing_status' => $hasValidPrice ? 'verified' : 'unpriced',
+                'price_stage' => $priceStage,
+                'charge_reason' => $link?->charge_reason,
+                'editable' => ! $readOnlyContext && ! $isConfirmedBill && ! $isCancelledBill && ! $needsReconciliation,
+                'cancellable' => ! $readOnlyContext && ! $isConfirmedBill && ! $isCancelledBill && ! $needsReconciliation,
+                'status' => $this->mapDetailPaymentLabel($detail->status_lunas),
+                'raw_status_lunas' => $detail->status_lunas ?? 'belum bayar',
+            ];
+        }
+
+        $unbilledResult = $this->support->collectUnbilledOrderCandidates($visit, $billingDetails);
+        $unbilledItems = $unbilledResult['unbilled_items'];
+        $deduplicatedCount = $unbilledResult['deduplicated_count'];
+        $unbilledCount = count($unbilledItems);
+        $unbilledPricedCount = 0;
+        $unpricedCount = 0;
+
+        foreach ($items as $existingItem) {
+            if (! $existingItem['is_verified_price']) {
+                $unpricedCount++;
+            }
+        }
+
+        foreach ($unbilledItems as $cand) {
+            if ($cand['is_verified_price'] && $cand['subtotal'] !== null) {
+                $grossSubtotal += (int) ($cand['gross_amount'] ?? ($cand['price'] * $cand['qty']));
+                $detailDiscountTotal += (int) $cand['discount'];
+                $verifiedSubtotal += (int) $cand['subtotal'];
+                $unbilledPricedCount++;
+            } else {
+                $unpricedCount++;
+            }
+            $cand['editable'] = false;
+            $cand['cancellable'] = false;
+            $items[] = $cand;
+        }
 
         $discountRecords = $billings
             ->flatMap(static fn (Billing $billing): Collection => $billing->relationLoaded('discountRecords')
@@ -125,15 +183,38 @@ final class BillingReconciler
         $discountRecordsDiscount = (int) $discountRecords->sum(
             static fn (BillingDetailDiscount $d): int => max(0, (int) ($d->diskon_total ?? 0)),
         );
-        $recordedDiscount = $headerDiscount > 0 ? $headerDiscount : $discountRecordsDiscount;
+        // Header diskon dan rincian trx_billing_detail_diskon tidak dijumlahkan ganda;
+        // diskon item sudah mengurangi masing-masing subtotal item.
+        $billDiscount = $headerDiscount > 0 ? $headerDiscount : $discountRecordsDiscount;
+        $netTotal = max(0, $verifiedSubtotal - $billDiscount);
 
-        $recordedPaidAmount = (int) $billings->sum(
-            static fn (Billing $b): int => max(0, (int) ($b->bayar ?? $b->total_bayar ?? 0)),
-        );
-        $recordedChange = (int) $billings->sum(static fn (Billing $b): int => max(0, (int) ($b->kembali ?? 0)));
+        $allPayments = ($visit->relationLoaded('billingPayments') ? $visit->billingPayments : collect())
+            ->filter(static fn (BillingPayment $p): bool => $primaryBilling === null || (int) $p->id_billing === (int) $primaryBilling->id)
+            ->values();
 
-        $verifiedSubtotal = $reconciledStats['verified_subtotal'];
-        $remainingBalance = max(0, $verifiedSubtotal - $recordedDiscount - $recordedPaidAmount);
+        $postedPayments = $allPayments->where('status', BillingPayment::STATUS_POSTED)->values();
+
+        if ($postedPayments->isNotEmpty()) {
+            $recordedPaidAmount = (int) $postedPayments->sum('amount');
+            $recordedTenderedAmount = (int) $postedPayments->sum('tendered_amount');
+            $recordedChange = (int) $postedPayments->sum('change_amount');
+        } elseif ($allPayments->where('status', BillingPayment::STATUS_REVERSED)->isNotEmpty()) {
+            // Semua pembayaran Rewrite sudah dibalik (reversed).
+            $recordedPaidAmount = (int) $billings->sum(static fn (Billing $b): int => max(0, (int) ($b->bayar ?? 0)));
+            $recordedTenderedAmount = (int) $billings->sum(static fn (Billing $b): int => max(0, (int) ($b->total_bayar ?? 0)));
+            $recordedChange = (int) $billings->sum(static fn (Billing $b): int => max(0, (int) ($b->kembali ?? 0)));
+        } else {
+            // Kompatibilitas data historis/seeder lama tanpa tabel billing_payments.
+            $recordedPaidAmount = (int) $billings->sum(
+                static fn (Billing $b): int => max(0, (int) ($b->bayar ?? $b->total_bayar ?? 0)),
+            );
+            $recordedTenderedAmount = (int) $billings->sum(
+                static fn (Billing $b): int => max(0, (int) ($b->total_bayar ?? $b->bayar ?? 0)),
+            );
+            $recordedChange = (int) $billings->sum(static fn (Billing $b): int => max(0, (int) ($b->kembali ?? 0)));
+        }
+
+        $remainingBalance = max(0, $netTotal - $recordedPaidAmount);
 
         $examStatusLabel = match (strtolower((string) ($visit->status_dilayani ?? 'tidak'))) {
             'ya' => 'Sudah Dilayani',
@@ -158,6 +239,47 @@ final class BillingReconciler
         $guarantorType = $guarantor?->type instanceof GuarantorType
             ? $guarantor->type->value
             : $guarantorName;
+
+        $overallStatus = $this->resolveOverallStatus(
+            primaryBilling: $primaryBilling,
+            visit: $visit,
+            visitState: $visitState,
+            needsReconciliation: $needsReconciliation,
+            isCancelled: $isCancelledBill,
+        );
+
+        $billLifecycleStatus = $isCancelledBill
+            ? BillingVisitState::STATUS_CANCELLED
+            : ($isConfirmedBill ? BillingVisitState::STATUS_CONFIRMED : BillingVisitState::STATUS_OPEN);
+
+        $canConfirm = ! $readOnlyContext
+            && ! $needsReconciliation
+            && ! $isCancelledBill
+            && ! $isConfirmedBill
+            && $primaryBilling !== null
+            && $billedCount > 0
+            && $unpricedCount === 0
+            && $unbilledPricedCount === 0;
+
+        $canPay = ! $readOnlyContext
+            && ! $needsReconciliation
+            && ! $isCancelledBill
+            && $isConfirmedBill
+            && $primaryBilling !== null
+            && $unpricedCount === 0
+            && $unbilledPricedCount === 0
+            && $remainingBalance > 0;
+
+        $canCancelBill = ! $readOnlyContext
+            && ! $needsReconciliation
+            && ! $isCancelledBill
+            && $primaryBilling !== null
+            && $recordedPaidAmount === 0;
+
+        $authUser = auth()->user();
+        $permissions = $readOnlyContext
+            ? ['can_write' => false, 'can_cancel' => false, 'can_reverse' => false]
+            : $this->authorizer->permissionsFor($authUser instanceof User ? $authUser : null);
 
         $payload = [
             'id' => (int) $visit->id,
@@ -189,26 +311,60 @@ final class BillingReconciler
             'guarantor_detail' => $guarantorName,
             'exam_status' => $examStatusLabel,
             'pharmacy_status' => $pharmacyStatusLabel,
-            'status' => $this->resolveOverallStatus($primaryBilling, $visit),
+            'status' => $overallStatus,
+            'bill_status' => $billLifecycleStatus,
+            'confirmed_at' => $visitState?->confirmed_at?->format('Y-m-d H:i:s'),
+            'confirmed_by_name' => $visitState?->confirmedByUser?->nama,
+            'guarantor_claim_status' => $visitState !== null ? $visitState->guarantor_claim_status : BillingVisitState::CLAIM_NOT_REQUIRED,
+            'guarantor_verified_at' => $visitState?->guarantor_verified_at?->format('Y-m-d H:i:s'),
+            'guarantor_verified_by_name' => $visitState?->guarantorVerifiedByUser?->nama,
+            'guarantor_notes' => $visitState?->guarantor_notes,
+            'cancelled_at' => $visitState?->cancelled_at?->format('Y-m-d H:i:s'),
+            'cancelled_by_name' => $visitState?->cancelledByUser?->nama,
+            'cancellation_reason' => $visitState?->cancellation_reason,
+            'needs_reconciliation' => $needsReconciliation,
+            'reconciliation_reason' => $headerResolution['reconciliation_reason'],
+            'has_legacy_single_visit_header' => $headerResolution['has_legacy_single_visit_header'],
+            'ambiguous_billings' => $ambiguousBillings->map(static fn (Billing $b): array => [
+                'id' => (int) $b->id,
+                'no_invoice' => $b->no_invoice,
+                'tgl_transaksi' => $b->tgl_transaksi?->format('Y-m-d'),
+                'bayar' => $b->bayar,
+                'total_bayar' => $b->total_bayar,
+                'status_lunas' => $b->status_lunas,
+                'created_at' => $b->created_at->format('Y-m-d H:i:s'),
+            ])->values()->all(),
             'raw_visit_cek_billing' => $visit->cek_billing ?? 'Tidak',
             'raw_visit_cek_lunas_visit' => $visit->cek_lunas_visit ?? 'belum bayar',
             'raw_billing_status_lunas' => $primaryBilling?->status_lunas,
+            'gross_subtotal' => $grossSubtotal,
+            'detail_discount_total' => $detailDiscountTotal,
             'verified_subtotal' => $verifiedSubtotal,
             'total_amount' => $verifiedSubtotal,
-            'recorded_discount' => $recordedDiscount,
+            'bill_discount' => $billDiscount,
+            'recorded_discount' => $billDiscount,
+            'total_discount' => $detailDiscountTotal + $billDiscount,
+            'net_total' => $netTotal,
             'paid_amount' => $recordedPaidAmount,
+            'tendered_amount' => $recordedTenderedAmount,
             'change_amount' => $recordedChange,
             'remaining_balance' => $remainingBalance,
-            'unpriced_item_count' => $reconciledStats['unpriced_count'],
+            'unpriced_item_count' => $unpricedCount,
+            'unbilled_priced_count' => $unbilledPricedCount,
             'item_count' => count($items),
-            'read_only_mode' => true,
-            'payment_enabled' => false,
+            'can_confirm' => $canConfirm,
+            'can_pay' => $canPay,
+            'can_cancel_bill' => $canCancelBill,
+            'permissions' => $permissions,
+            'read_only_mode' => $readOnlyContext,
+            'payment_enabled' => ! $readOnlyContext,
             'reconciliation' => [
-                'billed_detail_count' => $reconciledStats['billed_count'],
-                'unbilled_source_count' => $reconciledStats['unbilled_count'],
-                'deduplicated_source_count' => $reconciledStats['deduplicated_count'],
-                'detail_discount_total' => $reconciledStats['detail_discount_total'],
+                'billed_detail_count' => $billedCount,
+                'unbilled_source_count' => $unbilledCount,
+                'deduplicated_source_count' => $deduplicatedCount,
+                'detail_discount_total' => $detailDiscountTotal,
                 'header_discount' => $headerDiscount,
+                'bill_discount' => $billDiscount,
                 'discount_record_count' => $discountRecords->count(),
                 'discount_records_total' => $discountRecordsDiscount,
                 'total_matches_details' => true,
@@ -217,6 +373,43 @@ final class BillingReconciler
 
         if ($includeItems) {
             $payload['items'] = $items;
+            $payload['cancelled_items'] = $this->resolveCancelledDetails($visit, $billings);
+            $payload['payments'] = $allPayments->map(static fn (BillingPayment $p): array => [
+                'id' => (int) $p->id,
+                'visit_id' => (int) $p->id_visit,
+                'billing_id' => (int) $p->id_billing,
+                'payment_number' => $p->payment_number,
+                'receipt_number' => $p->receipt_number,
+                'payment_method' => $p->payment_method,
+                'reference_number' => $p->reference_number,
+                'bill_total_snapshot' => (int) $p->bill_total_snapshot,
+                'remaining_before' => (int) $p->remaining_before,
+                'amount' => (int) $p->amount,
+                'tendered_amount' => (int) $p->tendered_amount,
+                'change_amount' => (int) $p->change_amount,
+                'remaining_after' => (int) $p->remaining_after,
+                'payment_date' => $p->payment_date->format('Y-m-d H:i:s'),
+                'notes' => $p->notes,
+                'status' => $p->status,
+                'cashier_name' => $p->cashier_name,
+                'reversed_at' => $p->reversed_at?->format('Y-m-d H:i:s'),
+                'reversed_by_name' => $p->reversedByUser?->nama,
+                'reversal_reason' => $p->reversal_reason,
+            ])->values()->all();
+
+            $auditLogs = $visit->relationLoaded('billingAuditLogs') ? $visit->billingAuditLogs : collect();
+            $payload['audit_logs'] = $auditLogs->map(static fn (BillingAuditLog $log): array => [
+                'id' => (int) $log->id,
+                'entity_type' => $log->entity_type,
+                'entity_id' => $log->entity_id,
+                'action' => $log->action,
+                'reason' => $log->reason,
+                'before_values' => $log->before_values,
+                'after_values' => $log->after_values,
+                'actor_name' => $log->actor_name,
+                'created_at' => $log->created_at->format('Y-m-d H:i:s'),
+            ])->values()->all();
+
             $payload['discount_records'] = $discountRecords->map(static fn (BillingDetailDiscount $record): array => [
                 'id' => (int) $record->id,
                 'billing_id' => $record->id_billing,
@@ -235,415 +428,79 @@ final class BillingReconciler
         return $payload;
     }
 
-    /** @return Collection<int, Billing> */
-    private function resolveActiveBillings(Visit $visit): Collection
-    {
-        $visitBillings = $visit->relationLoaded('billings') ? $visit->billings : collect();
-        if ($visitBillings->isNotEmpty()) {
-            return $visitBillings->filter(static fn (Billing $b): bool => $b->isActive())->values();
-        }
-
-        $admission = $visit->admission instanceof Admission ? $visit->admission : null;
-        if ($admission === null || ! $admission->relationLoaded('billings')) {
-            return collect();
-        }
-
-        return $admission->billings
-            ->filter(static fn (Billing $b): bool => $b->isActive() && ($b->id_visit === null || $b->id_visit === $visit->id))
-            ->values();
-    }
-
     /**
-     * @param  Collection<int, BillingDetail>  $billingDetails
-     * @return array{
-     *     0: list<array<string, mixed>>,
-     *     1: array{verified_subtotal: int, unpriced_count: int, billed_count: int, unbilled_count: int, deduplicated_count: int, detail_discount_total: int}
-     * }
+     * @param  Collection<int, Billing>  $billings
+     * @return list<array<string, mixed>>
      */
-    private function reconcileLineItems(Visit $visit, Collection $billingDetails, string $serviceDate): array
+    private function resolveCancelledDetails(Visit $visit, Collection $billings): array
     {
-        $items = [];
-        $coveredProcedureIds = [];
-        $legacyProcedureSlots = [];
-        $coveredLabIds = [];
-        $legacyLabGroupSlots = [];
-        $coveredRadDetailIds = [];
-        $legacyRadGroupSlots = [];
-        $coveredRxIds = [];
-        $legacyRxItemSlots = [];
-        $legacyCompoundSlots = [];
+        $billingIds = $billings->pluck('id')->map(static fn ($id): int => (int) $id)->all();
 
-        $billedCount = 0;
-        $unbilledCount = 0;
-        $deduplicatedCount = 0;
-
-        foreach ($billingDetails as $detail) {
-            $billedCount++;
-            $jenis = strtoupper((string) ($detail->jenis ?? 'TDK'));
-
-            if ($jenis === 'TDK') {
-                if ($detail->ref_id_trx_tindakan !== null && $detail->ref_id_trx_tindakan > 0) {
-                    $coveredProcedureIds[] = (int) $detail->ref_id_trx_tindakan;
-                } elseif ($detail->ref_id !== null && $detail->ref_id > 0) {
-                    $refId = (int) $detail->ref_id;
-                    $legacyProcedureSlots[$refId] = ($legacyProcedureSlots[$refId] ?? 0) + 1;
+        $cancelled = BillingDetail::query()
+            ->withDeleted()
+            ->with(['itemLink'])
+            ->where('status', 0)
+            ->where(static function ($q) use ($visit, $billingIds): void {
+                $q->where('id_visit', $visit->id);
+                if ($billingIds !== []) {
+                    $q->orWhereIn('id_billing', $billingIds);
                 }
-            } elseif ($jenis === 'LAB') {
-                if ($detail->ref_id_trx_lab !== null && $detail->ref_id_trx_lab > 0) {
-                    $coveredLabIds[] = (int) $detail->ref_id_trx_lab;
-                } elseif ($detail->ref_id !== null && $detail->ref_id > 0) {
-                    $refId = (int) $detail->ref_id;
-                    $legacyLabGroupSlots[$refId] = ($legacyLabGroupSlots[$refId] ?? 0) + 1;
-                }
-            } elseif ($jenis === 'RAD' && $detail->ref_id !== null && $detail->ref_id > 0) {
-                $refId = (int) $detail->ref_id;
-                $coveredRadDetailIds[] = $refId;
-                $legacyRadGroupSlots[$refId] = ($legacyRadGroupSlots[$refId] ?? 0) + 1;
-            } elseif ($jenis === 'OBT') {
-                if ($detail->id_trx_resep !== null && $detail->id_trx_resep > 0) {
-                    $coveredRxIds[] = (int) $detail->id_trx_resep;
-                } elseif ($detail->ref_id !== null && $detail->ref_id > 0) {
-                    $refId = (int) $detail->ref_id;
-                    $legacyRxItemSlots[$refId] = ($legacyRxItemSlots[$refId] ?? 0) + 1;
-                }
-            } elseif ($jenis === 'RCK') {
-                if ($detail->id_trx_resep !== null && $detail->id_trx_resep > 0) {
-                    $coveredRxIds[] = (int) $detail->id_trx_resep;
-                } elseif ($detail->ref_id !== null && $detail->ref_id > 0) {
-                    $refId = (int) $detail->ref_id;
-                    $legacyCompoundSlots[$refId] = ($legacyCompoundSlots[$refId] ?? 0) + 1;
-                }
-            }
+            })
+            ->orderByDesc('id')
+            ->get();
 
-            $qty = max(1, (int) ($detail->jumlah_item ?? 1));
-            $unitPrice = null;
-            if ($detail->harga !== null && (float) $detail->harga > 0) {
-                $unitPrice = (int) round((float) $detail->harga);
-            } elseif ($detail->total !== null && (float) $detail->total > 0 && ((int) ($detail->jumlah_item ?? 0)) === 0) {
-                $unitPrice = (int) round((float) $detail->total);
-                $qty = 1;
-            } elseif ($detail->harga !== null && (float) $detail->harga === 0.0) {
-                $unitPrice = 0;
-            }
-
-            $hasValidPrice = $unitPrice !== null;
-            $discount = max(0, (int) ($detail->diskon ?? 0));
-            $subtotal = $hasValidPrice ? max(0, ($unitPrice * $qty) - $discount) : null;
-
-            $items[] = [
-                'id' => 'BD-'.$detail->id,
-                'source' => 'trx_billing_detail',
-                'billing_detail_id' => (int) $detail->id,
-                'billing_id' => $detail->id_billing,
-                'order_date' => $detail->created_at->format('Y-m-d'),
-                'jenis' => $jenis,
-                'code' => (string) ($detail->kode ?? ''),
-                'name' => (string) ($detail->nama ?? '-'),
-                'qty' => $qty,
-                'price' => $unitPrice,
-                'discount' => $discount,
-                'discount_percent' => 0,
-                'subtotal' => $subtotal,
-                'harga_jaspel' => $detail->harga_jaspel,
-                'is_verified_price' => $hasValidPrice,
-                'pricing_status' => $hasValidPrice ? 'verified' : 'unpriced',
-                'status' => $this->mapDetailPaymentLabel($detail->status_lunas),
-                'raw_status_lunas' => $detail->status_lunas ?? 'belum bayar',
-            ];
-        }
-
-        // Tindakan klinis (`trx_tindakan`) yang belum masuk `trx_billing_detail`
-        $procedures = $visit->relationLoaded('procedureOrders') ? $visit->procedureOrders : collect();
-        foreach ($procedures as $proc) {
-            if (! $proc instanceof ProcedureOrder || $proc->status !== 1) {
-                continue;
-            }
-            if (in_array((int) $proc->id, $coveredProcedureIds, true)) {
-                $deduplicatedCount++;
-
-                continue;
-            }
-            if (($legacyProcedureSlots[$proc->id_tindakan] ?? 0) > 0) {
-                $legacyProcedureSlots[$proc->id_tindakan]--;
-                $deduplicatedCount++;
-
-                continue;
-            }
-
-            $tariff = $proc->procedure;
-            $hasValidPrice = $tariff !== null && $tariff->harga !== null && $tariff->harga >= 0;
-            $unitPrice = $hasValidPrice ? (int) $tariff->harga : null;
-            $qty = max(1, (int) ($proc->qty ?? 1));
-            $discount = max(0, $proc->diskon);
-            $subtotal = $hasValidPrice ? max(0, ($unitPrice * $qty) - $discount) : null;
-
-            $unbilledCount++;
-            $items[] = [
-                'id' => 'TDK-'.$proc->id,
-                'source' => 'trx_tindakan',
-                'procedure_id' => $tariff->id ?? $proc->id_tindakan,
-                'order_date' => $proc->created_at->format('Y-m-d'),
-                'jenis' => 'TDK',
-                'code' => (string) ($tariff->kode ?? ''),
-                'name' => (string) ($tariff->nama ?? 'Tindakan Medis'),
-                'qty' => $qty,
-                'price' => $unitPrice,
-                'discount' => $discount,
-                'discount_percent' => 0,
-                'subtotal' => $subtotal,
-                'is_verified_price' => $hasValidPrice,
-                'pricing_status' => $hasValidPrice ? 'verified' : 'unpriced',
-                'status' => 'Belum Bayar',
-                'raw_status_lunas' => 'belum bayar',
-            ];
-        }
-
-        // Resep (`trx_resep` + `trx_resep_detail`) yang belum masuk `trx_billing_detail`
-        $prescriptions = $visit->relationLoaded('prescriptionOrders') ? $visit->prescriptionOrders : collect();
-        foreach ($prescriptions as $rx) {
-            if (! $rx instanceof PrescriptionOrder || $rx->status !== 1) {
-                continue;
-            }
-            if (in_array((int) $rx->id, $coveredRxIds, true)) {
-                $deduplicatedCount += $rx->details->where('status', 1)->count();
-
-                continue;
-            }
-
-            $seenCompounds = [];
-            foreach ($rx->details as $detail) {
-                if ($detail->status !== 1) {
-                    continue;
-                }
-
-                if ($detail->id_racikan !== null && $detail->id_racikan > 0) {
-                    $compoundId = $detail->id_racikan;
-                    if (isset($seenCompounds[$compoundId])) {
-                        continue;
-                    }
-                    $seenCompounds[$compoundId] = true;
-
-                    if (($legacyCompoundSlots[$compoundId] ?? 0) > 0) {
-                        $legacyCompoundSlots[$compoundId]--;
-                        $deduplicatedCount++;
-
-                        continue;
-                    }
-
-                    $compound = $detail->compound;
-                    $qty = max(1, (int) ($compound->jml_item ?? $detail->jml_item));
-                    $unitPrice = null;
-                    if ($compound?->harga !== null && $compound->harga >= 0 && $qty === 1) {
-                        $unitPrice = (int) $compound->harga;
-                    }
-                    $hasValidPrice = $unitPrice !== null;
-
-                    $unbilledCount++;
-                    $items[] = [
-                        'id' => 'RCK-'.$rx->id.'-'.$compoundId,
-                        'source' => 'trx_resep',
-                        'prescription_id' => (int) $rx->id,
-                        'order_date' => $rx->created_at->format('Y-m-d'),
-                        'jenis' => 'RCK',
-                        'code' => '',
-                        'name' => (string) ($compound->name ?? 'Racikan Obat'),
-                        'qty' => $qty,
-                        'price' => $unitPrice,
-                        'discount' => 0,
-                        'discount_percent' => 0,
-                        'subtotal' => $hasValidPrice ? $unitPrice * $qty : null,
-                        'is_verified_price' => $hasValidPrice,
-                        'pricing_status' => $hasValidPrice ? 'verified' : 'unpriced',
-                        'status' => 'Belum Bayar',
-                        'raw_status_lunas' => 'belum bayar',
-                    ];
-
-                    continue;
-                }
-
-                $medicine = $detail->stockLog?->invoiceDetail?->medicine;
-                $medId = $medicine->id ?? 0;
-
-                if (($legacyRxItemSlots[$detail->id] ?? 0) > 0) {
-                    $legacyRxItemSlots[$detail->id]--;
-                    $deduplicatedCount++;
-
-                    continue;
-                }
-                if ($medId > 0 && ($legacyRxItemSlots[$medId] ?? 0) > 0) {
-                    $legacyRxItemSlots[$medId]--;
-                    $deduplicatedCount++;
-
-                    continue;
-                }
-
-                $qty = max(1, (int) ($detail->jml_item > 0 ? $detail->jml_item : ($detail->jml_item_farmasi ?? 1)));
-                $rawPrice = $detail->stockLog?->harga_jual;
-                if (($rawPrice === null || $rawPrice <= 0) && $medicine?->harga_jual !== null && $medicine->harga_jual >= 0) {
-                    $rawPrice = (float) $medicine->harga_jual;
-                }
-                $hasValidPrice = $rawPrice !== null && $rawPrice >= 0;
-                $unitPrice = $hasValidPrice ? (int) round((float) $rawPrice) : null;
-
-                $unbilledCount++;
-                $items[] = [
-                    'id' => 'OBT-'.$detail->id,
-                    'source' => 'trx_resep',
-                    'prescription_id' => (int) $rx->id,
-                    'order_date' => $rx->created_at->format('Y-m-d'),
-                    'jenis' => 'OBT',
-                    'code' => (string) ($medicine->kode ?? ''),
-                    'name' => (string) ($medicine->nama ?? 'Resep Obat'),
-                    'qty' => $qty,
-                    'price' => $unitPrice,
-                    'discount' => 0,
-                    'discount_percent' => 0,
-                    'subtotal' => $hasValidPrice ? $unitPrice * $qty : null,
-                    'is_verified_price' => $hasValidPrice,
-                    'pricing_status' => $hasValidPrice ? 'verified' : 'unpriced',
-                    'status' => 'Belum Bayar',
-                    'raw_status_lunas' => 'belum bayar',
-                ];
-            }
-        }
-
-        // Order Laboratorium (`trx_lab` + `trx_lab_detail_pemeriksaan` dikelompokkan per `id_grup_lab` sesuai tarif `ref_grup_lab`)
-        $labOrders = $visit->relationLoaded('labOrders') ? $visit->labOrders : collect();
-        foreach ($labOrders as $lab) {
-            if (! $lab instanceof LabOrder || (int) $lab->status !== 1) {
-                continue;
-            }
-            if (in_array((int) $lab->id, $coveredLabIds, true)) {
-                $deduplicatedCount += $lab->details->where('status', 1)->count();
-
-                continue;
-            }
-
-            $activeDetails = $lab->details->filter(static fn (LabOrderItem $d): bool => (int) $d->status === 1);
-            $grouped = $activeDetails->groupBy(
-                static fn (LabOrderItem $d): string => $d->id_grup_lab !== null && $d->id_grup_lab > 0
-                    ? 'group:'.$d->id_grup_lab
-                    : 'item:'.$d->id,
-            );
-
-            foreach ($grouped as $groupKey => $groupItems) {
-                /** @var LabOrderItem $first */
-                $first = $groupItems->first();
-                $groupId = $first->id_grup_lab;
-
-                if ($groupId !== null && $groupId > 0 && ($legacyLabGroupSlots[$groupId] ?? 0) > 0) {
-                    $legacyLabGroupSlots[$groupId]--;
-                    $deduplicatedCount++;
-
-                    continue;
-                }
-
-                $group = $first->group;
-                $hasValidPrice = $group !== null && $group->harga !== null && $group->harga >= 0;
-                $unitPrice = $hasValidPrice ? (int) round($group->harga) : null;
-                $discount = $hasValidPrice && $group->diskon !== null && $group->diskon > 0
-                    ? (int) round($group->diskon)
-                    : 0;
-
-                $unbilledCount++;
-                $items[] = [
-                    'id' => 'LAB-'.$lab->id.'-'.str_replace(':', '-', $groupKey),
-                    'source' => 'trx_lab',
-                    'lab_order_id' => (int) $lab->id,
-                    'order_date' => $lab->created_at->format('Y-m-d'),
-                    'jenis' => 'LAB',
-                    'code' => '',
-                    'name' => (string) ($group->nama ?? $first->nama_grup_lab ?? $first->item->nama ?? 'Pemeriksaan Lab'),
-                    'qty' => 1,
-                    'price' => $unitPrice,
-                    'discount' => $discount,
-                    'discount_percent' => 0,
-                    'subtotal' => $hasValidPrice ? max(0, $unitPrice - $discount) : null,
-                    'is_verified_price' => $hasValidPrice,
-                    'pricing_status' => $hasValidPrice ? 'verified' : 'unpriced',
-                    'status' => 'Belum Bayar',
-                    'raw_status_lunas' => 'belum bayar',
-                ];
-            }
-        }
-
-        // Order Radiologi (`trx_rad` + `trx_rad_detail`)
-        $radOrders = $visit->relationLoaded('radiologyOrders') ? $visit->radiologyOrders : collect();
-        foreach ($radOrders as $rad) {
-            if (! $rad instanceof RadiologyOrder || $rad->status === '0') {
-                continue;
-            }
-
-            foreach ($rad->details as $detail) {
-                if ($detail->status === '0') {
-                    continue;
-                }
-                if (in_array((int) $detail->id, $coveredRadDetailIds, true)) {
-                    $deduplicatedCount++;
-
-                    continue;
-                }
-                if ($detail->id_grup_rad !== null && $detail->id_grup_rad > 0 && ($legacyRadGroupSlots[$detail->id_grup_rad] ?? 0) > 0) {
-                    $legacyRadGroupSlots[$detail->id_grup_rad]--;
-                    $deduplicatedCount++;
-
-                    continue;
-                }
-
-                $group = $detail->group;
-                $hasValidPrice = $group !== null && $group->harga !== null && $group->harga >= 0;
-                $unitPrice = $hasValidPrice ? (int) $group->harga : null;
-
-                $unbilledCount++;
-                $items[] = [
-                    'id' => 'RAD-'.$detail->id,
-                    'source' => 'trx_rad',
-                    'radiology_order_id' => (int) $rad->id,
-                    'order_date' => $rad->created_at->format('Y-m-d'),
-                    'jenis' => 'RAD',
-                    'code' => '',
-                    'name' => (string) ($group->nama ?? ($detail->keterangan ?: 'Pemeriksaan Radiologi')),
-                    'qty' => 1,
-                    'price' => $unitPrice,
-                    'discount' => 0,
-                    'discount_percent' => 0,
-                    'subtotal' => $hasValidPrice ? $unitPrice : null,
-                    'is_verified_price' => $hasValidPrice,
-                    'pricing_status' => $hasValidPrice ? 'verified' : 'unpriced',
-                    'status' => 'Belum Bayar',
-                    'raw_status_lunas' => 'belum bayar',
-                ];
-            }
-        }
-
-        $verifiedSubtotal = 0;
-        $unpricedCount = 0;
-        $detailDiscountTotal = 0;
-
-        foreach ($items as $item) {
-            $detailDiscountTotal += (int) $item['discount'];
-            if ($item['is_verified_price'] && $item['subtotal'] !== null) {
-                $verifiedSubtotal += (int) $item['subtotal'];
-            } else {
-                $unpricedCount++;
-            }
-        }
-
-        return [
-            $items,
-            [
-                'verified_subtotal' => $verifiedSubtotal,
-                'unpriced_count' => $unpricedCount,
-                'billed_count' => $billedCount,
-                'unbilled_count' => $unbilledCount,
-                'deduplicated_count' => $deduplicatedCount,
-                'detail_discount_total' => $detailDiscountTotal,
-            ],
-        ];
+        return $cancelled->map(static fn (BillingDetail $detail): array => [
+            'id' => (int) $detail->id,
+            'jenis' => strtoupper((string) ($detail->jenis ?? 'TDK')),
+            'code' => (string) ($detail->kode ?? ''),
+            'name' => (string) ($detail->nama ?? '-'),
+            'qty' => max(1, (int) ($detail->jumlah_item ?? 1)),
+            'price' => $detail->harga !== null ? (int) round((float) $detail->harga) : 0,
+            'discount' => max(0, (int) ($detail->diskon ?? 0)),
+            'subtotal' => max(0, (int) $detail->sub_total),
+            'reason' => $detail->itemLink !== null ? ($detail->itemLink->charge_reason ?? 'Dibatalkan oleh petugas billing') : 'Dibatalkan oleh petugas billing',
+            'deleted_at' => $detail->deleted_at?->format('Y-m-d H:i:s'),
+        ])->values()->all();
     }
 
-    private function resolveOverallStatus(?Billing $primaryBilling, Visit $visit): string
-    {
+    private function isBillCancelled(
+        Visit $visit,
+        ?BillingVisitState $visitState,
+        ?Billing $primaryBilling,
+        bool $needsReconciliation,
+    ): bool {
+        if ($needsReconciliation || $primaryBilling !== null) {
+            return false;
+        }
+
+        if ($visitState?->bill_status === BillingVisitState::STATUS_CANCELLED) {
+            return true;
+        }
+
+        $visitHasInactiveBilling = $visit->relationLoaded('billings')
+            ? $visit->billings->contains(static fn (Billing $b): bool => ! $b->isActive())
+            : false;
+
+        return $visitHasInactiveBilling;
+    }
+
+    private function resolveOverallStatus(
+        ?Billing $primaryBilling,
+        Visit $visit,
+        ?BillingVisitState $visitState,
+        bool $needsReconciliation,
+        bool $isCancelled,
+    ): string {
+        if ($needsReconciliation) {
+            return 'Perlu Rekonsiliasi';
+        }
+        if ($isCancelled) {
+            return 'Dibatalkan';
+        }
+        if ($primaryBilling === null && $visitState?->guarantor_claim_status === BillingVisitState::CLAIM_PENDING) {
+            return 'Menunggu Verifikasi';
+        }
+
         $raw = $primaryBilling !== null && trim($primaryBilling->status_lunas) !== ''
             ? strtolower(trim($primaryBilling->status_lunas))
             : strtolower(trim((string) ($visit->cek_lunas_visit ?? 'belum bayar')));

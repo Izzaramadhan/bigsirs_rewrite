@@ -225,8 +225,8 @@ it('mewajibkan login dan izin modul billing tanpa memperluas akses CRUD master d
 
     Auth::signIn($this->cashier, [Billing::MENU_LINK]);
     $this->getJson('/api/v1/billings')->assertOk()
-        ->assertJsonPath('meta.read_only_mode', true)
-        ->assertJsonPath('meta.payment_enabled', false);
+        ->assertJsonPath('meta.read_only_mode', false)
+        ->assertJsonPath('meta.payment_enabled', true);
     $this->getJson("/api/v1/billings/{$this->visitOne->id}")->assertOk();
 
     // Lookup filter dropdown harus bisa diakses modul billing tanpa membuka CRUD Master Data
@@ -634,8 +634,8 @@ it('merekonsiliasi tindakan, resep, lab, rad, trx_billing_detail, dan trx_billin
         ->and($data['remaining_balance'])->toBe(422000)
         ->and($data['item_count'])->toBe(9)
         ->and($data['unpriced_item_count'])->toBe(0)
-        ->and($data['read_only_mode'])->toBeTrue()
-        ->and($data['payment_enabled'])->toBeFalse()
+        ->and($data['read_only_mode'])->toBeFalse()
+        ->and($data['payment_enabled'])->toBeTrue()
         ->and($data['reconciliation']['billed_detail_count'])->toBe(5)
         ->and($data['reconciliation']['unbilled_source_count'])->toBe(4)
         ->and($data['reconciliation']['total_matches_details'])->toBeTrue()

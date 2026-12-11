@@ -3,25 +3,26 @@ import { billingService } from '@/services/billing/billing.service'
 import lookupService from '@/services/lookup.service'
 import { isAbortOrCancelError } from '@/composables/registration/patient.helpers'
 import {
-  BILLING_READ_ONLY_MESSAGE,
   buildBillingListParams,
   classifyBillingApiError,
   extractValidBillingDetail,
+  generateBillingIdempotencyKey,
   normalizeBillingRecord,
   normalizePolyclinicLookup,
 } from '@/composables/billing/billing.helpers'
 
 /**
- * Composable Billing Rawat Jalan (Tahap Baca) yang terhubung ke `/api/v1/billings`.
+ * Composable Billing Rawat Jalan yang terhubung penuh ke API `/api/v1/billings`.
  */
 export function useBilling() {
   const items = ref([])
   const loading = ref(false)
+  const mutating = ref(false)
   const loadError = ref('')
   const polyclinics = ref([])
   const polyclinicsError = ref('')
-  const readOnlyMode = ref(true)
-  const paymentEnabled = ref(false)
+  const readOnlyMode = ref(false)
+  const paymentEnabled = ref(true)
 
   const filters = reactive({
     search: '',
@@ -128,7 +129,7 @@ export function useBilling() {
   }
 
   const pageVerifiedSubtotal = computed(() =>
-    items.value.reduce((acc, item) => acc + (Number(item.verified_subtotal ?? item.total_amount) || 0), 0),
+    items.value.reduce((acc, item) => acc + (Number(item.net_total ?? item.verified_subtotal ?? item.total_amount) || 0), 0),
   )
 
   const pageRemainingBalance = computed(() =>
@@ -203,12 +204,186 @@ export function useBilling() {
     }
   }
 
-  const blockedReadOnlyResult = () => ({
-    success: false,
-    disabled: true,
-    readOnly: true,
-    message: BILLING_READ_ONLY_MESSAGE,
-  })
+  async function runMutation(actionCall, fallbackError) {
+    if (mutating.value) {
+      return { success: false, busy: true, message: 'Permintaan sebelumnya masih diproses.' }
+    }
+    mutating.value = true
+    try {
+      const response = await actionCall()
+      const detail = response?.data ? extractValidBillingDetail(response) : null
+      return {
+        success: true,
+        message: response?.message || 'Operasi berhasil disimpan.',
+        meta: response?.meta || {},
+        data: detail,
+      }
+    } catch (err) {
+      return {
+        success: false,
+        status: err?.response?.status ?? null,
+        errors: err?.response?.data?.errors || {},
+        message: classifyBillingApiError(err, fallbackError),
+      }
+    } finally {
+      mutating.value = false
+    }
+  }
+
+  const reconcileLegacy = (visitId, { billingId, reason }) =>
+    runMutation(
+      () => billingService.reconcileLegacy(visitId, { billing_id: billingId, reason }),
+      'Gagal menautkan header billing lama ke kunjungan.',
+    )
+
+  const generateBill = (visitId, { idempotencyKey } = {}) =>
+    runMutation(
+      () =>
+        billingService.generate(visitId, {
+          idempotency_key: idempotencyKey || generateBillingIdempotencyKey('gen'),
+        }),
+      'Gagal membentuk atau menyinkronkan tagihan kunjungan.',
+    )
+
+  const addCharge = (visitId, payload) =>
+    runMutation(
+      () =>
+        billingService.addCharge(visitId, {
+          ...payload,
+          idempotency_key: payload.idempotency_key || generateBillingIdempotencyKey('chg'),
+        }),
+      'Gagal menambahkan komponen biaya tambahan.',
+    )
+
+  const updateItem = (visitId, detailId, payload) =>
+    runMutation(
+      () => billingService.updateItem(visitId, detailId, payload),
+      'Gagal menyimpan koreksi komponen tagihan.',
+    )
+
+  const cancelItem = (visitId, detailId, reason) =>
+    runMutation(
+      () => billingService.cancelItem(visitId, detailId, { reason }),
+      'Gagal membatalkan komponen tagihan.',
+    )
+
+  const updateBillDiscount = (visitId, { discount, reason }) =>
+    runMutation(
+      () => billingService.updateDiscount(visitId, { discount, reason }),
+      'Gagal memperbarui diskon tagihan.',
+    )
+
+  const confirmBill = (visitId, { notes = '', idempotencyKey } = {}) =>
+    runMutation(
+      () =>
+        billingService.confirm(visitId, {
+          notes: notes || null,
+          idempotency_key: idempotencyKey || generateBillingIdempotencyKey('cfm'),
+        }),
+      'Gagal mengonfirmasi komponen tagihan.',
+    )
+
+  const verifyClaim = (visitId, { claimStatus, notes = '' }) =>
+    runMutation(
+      () => billingService.verifyClaim(visitId, { claim_status: claimStatus, notes: notes || null }),
+      'Gagal memperbarui verifikasi penjamin.',
+    )
+
+  const processPayment = (visitId, payload) =>
+    runMutation(
+      () =>
+        billingService.storePayment(visitId, {
+          ...payload,
+          idempotency_key: payload.idempotency_key || generateBillingIdempotencyKey('pay'),
+        }),
+      'Gagal menyimpan transaksi pembayaran.',
+    )
+
+  const reversePayment = (visitId, paymentId, { reason, idempotencyKey }) =>
+    runMutation(
+      () =>
+        billingService.reversePayment(visitId, paymentId, {
+          reason,
+          idempotency_key: idempotencyKey || generateBillingIdempotencyKey('rev'),
+        }),
+      'Gagal membalikkan transaksi pembayaran.',
+    )
+
+  const cancelBill = (visitId, reason) =>
+    runMutation(
+      () => billingService.cancelBill(visitId, { reason }),
+      'Gagal membatalkan tagihan.',
+    )
+
+  const fetchHistory = async (params = {}) => {
+    try {
+      const response = await billingService.history(params)
+      return {
+        success: true,
+        data: Array.isArray(response?.data) ? response.data : [],
+        meta: response?.meta || {},
+      }
+    } catch (err) {
+      return {
+        success: false,
+        data: [],
+        message: classifyBillingApiError(err, 'Gagal memuat riwayat transaksi kasir.'),
+      }
+    }
+  }
+
+  const fetchInvoiceDocument = async (visitId) => {
+    try {
+      const response = await billingService.getInvoice(visitId)
+      return { success: true, data: response?.data || null }
+    } catch (err) {
+      return {
+        success: false,
+        message: classifyBillingApiError(err, 'Gagal memuat dokumen invoice resmi.'),
+      }
+    }
+  }
+
+  const fetchReceiptDocument = async (visitId, paymentId) => {
+    try {
+      const response = await billingService.getReceipt(visitId, paymentId)
+      return { success: true, data: response?.data || null }
+    } catch (err) {
+      return {
+        success: false,
+        message: classifyBillingApiError(err, 'Gagal memuat kuitansi pembayaran resmi.'),
+      }
+    }
+  }
+
+  const exportCsv = async () => {
+    try {
+      const params = buildBillingListParams({
+        page: 1,
+        perPage: meta.perPage,
+        search: filters.search,
+        sortKey: sort.key,
+        sortDirection: sort.direction,
+        filters,
+      })
+      const response = await billingService.exportCsv(params)
+      const blob = new Blob([response.data], { type: 'text/csv;charset=utf-8;' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `billing-rawat-jalan-${new Date().toISOString().slice(0, 10)}.csv`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+      return { success: true }
+    } catch (err) {
+      return {
+        success: false,
+        message: classifyBillingApiError(err, 'Gagal mengekspor data billing ke CSV.'),
+      }
+    }
+  }
 
   return {
     items,
@@ -217,6 +392,7 @@ export function useBilling() {
     filters,
     sort,
     loading,
+    mutating,
     loadError,
     polyclinics,
     polyclinicsError,
@@ -227,16 +403,26 @@ export function useBilling() {
     loadPolyclinics,
     fetchBillings,
     fetchBillingDetail,
+    fetchHistory,
+    fetchInvoiceDocument,
+    fetchReceiptDocument,
+    exportCsv,
     applyFilters,
     resetFilters,
     setSort,
     setPage,
     setPerPage,
-    processPayment: blockedReadOnlyResult,
-    verifyBill: blockedReadOnlyResult,
-    settleRemainder: blockedReadOnlyResult,
-    notifyClinic: blockedReadOnlyResult,
-    saveBillOrders: blockedReadOnlyResult,
+    reconcileLegacy,
+    generateBill,
+    addCharge,
+    updateItem,
+    cancelItem,
+    updateBillDiscount,
+    confirmBill,
+    verifyClaim,
+    processPayment,
+    reversePayment,
+    cancelBill,
   }
 }
 

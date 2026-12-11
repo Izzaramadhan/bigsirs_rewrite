@@ -1,7 +1,7 @@
 <script setup>
 import { formatRupiah, formatBillingDate, getBillingStatusBadgeClass, getGuarantorBadgeClass } from '@/utils/billingFormatters';
 
-const props = defineProps({
+defineProps({
   records: {
     type: Array,
     required: true

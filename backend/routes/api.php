@@ -295,9 +295,24 @@ Route::prefix('v1')->name('v1.')->group(function () {
         });
 
         Route::middleware('menu:'.Billing::MENU_LINK)->group(function () {
-            Route::prefix('billings')->name('billings.')->where(['visit' => '[0-9]+'])->group(function () {
+            Route::prefix('billings')->name('billings.')->where(['visit' => '[0-9]+', 'detail' => '[0-9]+', 'payment' => '[0-9]+'])->group(function () {
                 Route::get('/', [BillingController::class, 'index'])->name('index');
+                Route::get('export', [BillingController::class, 'export'])->name('export');
+                Route::get('history', [BillingController::class, 'history'])->name('history');
                 Route::get('{visit}', [BillingController::class, 'show'])->name('show');
+                Route::post('{visit}/reconcile-legacy', [BillingController::class, 'reconcileLegacy'])->name('reconcile-legacy');
+                Route::post('{visit}/generate', [BillingController::class, 'generate'])->name('generate');
+                Route::post('{visit}/items', [BillingController::class, 'addCharge'])->name('items.store');
+                Route::patch('{visit}/items/{detail}', [BillingController::class, 'updateItem'])->name('items.update');
+                Route::delete('{visit}/items/{detail}', [BillingController::class, 'cancelItem'])->name('items.destroy');
+                Route::put('{visit}/discount', [BillingController::class, 'updateDiscount'])->name('discount.update');
+                Route::post('{visit}/confirm', [BillingController::class, 'confirm'])->name('confirm');
+                Route::post('{visit}/verify-claim', [BillingController::class, 'verifyClaim'])->name('verify-claim');
+                Route::post('{visit}/payments', [BillingController::class, 'storePayment'])->name('payments.store');
+                Route::post('{visit}/payments/{payment}/reverse', [BillingController::class, 'reversePayment'])->name('payments.reverse');
+                Route::post('{visit}/cancel', [BillingController::class, 'cancel'])->name('cancel');
+                Route::get('{visit}/invoice', [BillingController::class, 'invoice'])->name('invoice');
+                Route::get('{visit}/payments/{payment}/receipt', [BillingController::class, 'receipt'])->name('payments.receipt');
             });
         });
 
@@ -502,7 +517,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
             ->middleware('menu:'.implode(',', [Icd9Cm::MENU_LINK, MedicalProcedure::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::get('lookups/procedures', MedicalProcedureOptionsController::class)->name('lookups.procedures')
-            ->middleware('menu:'.implode(',', [MedicalProcedure::MENU_LINK, ProcedurePackage::MENU_LINK, ProcedureUserMapping::MENU_LINK, ClinicalExamination::MENU_LINK]));
+            ->middleware('menu:'.implode(',', [MedicalProcedure::MENU_LINK, ProcedurePackage::MENU_LINK, ProcedureUserMapping::MENU_LINK, ClinicalExamination::MENU_LINK, Billing::MENU_LINK]));
 
         Route::middleware('menu:'.ProcedurePackage::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['procedure_package' => '[0-9]+'])->group(function () {

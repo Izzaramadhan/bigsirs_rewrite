@@ -1,15 +1,15 @@
 <script setup>
-import { CreditCard, Printer, ShieldCheck } from 'lucide-vue-next'
+import { CreditCard, FileText, Printer, ShieldCheck } from 'lucide-vue-next'
 import BaseAlert from '@/components/ui/BaseAlert.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import {
-  BILLING_READ_ONLY_MESSAGE,
   computeOrderLineTotal,
   formatRupiah,
   getBillingBadgeClass,
   getBillingPaymentTone,
+  getClaimStatusLabel,
 } from '@/composables/billing/billing.helpers'
 
 defineProps({
@@ -23,7 +23,7 @@ defineProps({
   },
   paymentEnabled: {
     type: Boolean,
-    default: false,
+    default: true,
   },
 })
 
@@ -56,11 +56,11 @@ const itemColumns = [
           <span class="text-fg">{{ bill.polyclinic }} &bull; {{ bill.doctor }}</span>
         </div>
         <div>
-          <span class="block text-xs text-fg-muted">Penjamin</span>
-          <span class="font-medium text-fg">{{ bill.guarantor_type }} ({{ bill.guarantor_detail }})</span>
+          <span class="block text-xs text-fg-muted">Penjamin &amp; Verifikasi</span>
+          <span class="font-medium text-fg">{{ bill.guarantor_type }} &bull; {{ getClaimStatusLabel(bill.guarantor_claim_status) }}</span>
         </div>
         <div>
-          <span class="block text-xs text-fg-muted">Status Tagihan Server</span>
+          <span class="block text-xs text-fg-muted">Status Tagihan</span>
           <span
             class="mt-1 inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
             :class="getBillingBadgeClass(getBillingPaymentTone(bill.status))"
@@ -70,14 +70,18 @@ const itemColumns = [
         </div>
       </div>
 
+      <BaseAlert v-if="bill.needs_reconciliation" tone="warning">
+        {{ bill.reconciliation_reason || 'Tagihan memerlukan rekonsiliasi header lama sebelum dapat diproses.' }}
+      </BaseAlert>
+
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div class="rounded-lg border border-line p-3">
-          <span class="block text-xs text-fg-muted">Subtotal Terverifikasi</span>
+          <span class="block text-xs text-fg-muted">Subtotal Item</span>
           <span class="font-mono font-bold text-fg">{{ formatRupiah(bill.verified_subtotal ?? bill.total_amount) }}</span>
         </div>
         <div class="rounded-lg border border-line p-3">
-          <span class="block text-xs text-fg-muted">Diskon Tercatat</span>
-          <span class="font-mono font-semibold text-fg">{{ formatRupiah(bill.recorded_discount) }}</span>
+          <span class="block text-xs text-fg-muted">Diskon Tagihan</span>
+          <span class="font-mono font-semibold text-fg">{{ formatRupiah(bill.bill_discount ?? bill.recorded_discount) }}</span>
         </div>
         <div class="rounded-lg border border-line p-3">
           <span class="block text-xs text-fg-muted">Sudah Dibayar</span>
@@ -88,10 +92,6 @@ const itemColumns = [
           <span class="font-mono font-bold text-danger-strong">{{ formatRupiah(bill.remaining_balance) }}</span>
         </div>
       </div>
-
-      <BaseAlert v-if="!paymentEnabled" tone="info">
-        {{ BILLING_READ_ONLY_MESSAGE }}
-      </BaseAlert>
 
       <BaseDataTable
         v-if="Array.isArray(bill.items) && bill.items.length > 0"
@@ -108,23 +108,30 @@ const itemColumns = [
 
     <template #footer>
       <BaseButton variant="secondary" @click="emit('close')">Tutup</BaseButton>
-      <BaseButton variant="secondary" @click="emit('open-receipt')">
+      <BaseButton variant="secondary" @click="emit('open-order', bill)">
+        <FileText class="size-4" aria-hidden="true" />
+        <span>Buka Kasir</span>
+      </BaseButton>
+      <BaseButton
+        v-if="bill?.billing_id"
+        variant="secondary"
+        @click="emit('open-receipt')"
+      >
         <Printer class="size-4" aria-hidden="true" />
-        <span>Pratinjau Tagihan</span>
+        <span>Invoice</span>
       </BaseButton>
       <BaseButton
         variant="secondary"
-        :disabled="!paymentEnabled"
-        :title="!paymentEnabled ? BILLING_READ_ONLY_MESSAGE : ''"
+        :disabled="!paymentEnabled || Boolean(bill?.needs_reconciliation)"
         @click="emit('open-verify')"
       >
         <ShieldCheck class="size-4" aria-hidden="true" />
-        <span>Verifikasi Klaim</span>
+        <span>Verifikasi Penjamin</span>
       </BaseButton>
       <BaseButton
         variant="primary"
-        :disabled="!paymentEnabled"
-        :title="!paymentEnabled ? BILLING_READ_ONLY_MESSAGE : ''"
+        :disabled="!paymentEnabled || !bill?.can_pay"
+        :title="!bill?.can_pay ? 'Bentuk dan konfirmasi tagihan terlebih dahulu di halaman Kasir' : ''"
         @click="emit('open-payment')"
       >
         <CreditCard class="size-4" aria-hidden="true" />

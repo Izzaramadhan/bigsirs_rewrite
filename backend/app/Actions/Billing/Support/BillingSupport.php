@@ -1,0 +1,978 @@
+<?php
+
+namespace App\Actions\Billing\Support;
+
+use App\Enums\ActiveFlag;
+use App\Enums\DeletedMarker;
+use App\Enums\PolyclinicServiceType;
+use App\Exceptions\BusinessRuleException;
+use App\Models\Admission\Admission;
+use App\Models\Admission\Visit;
+use App\Models\Billing\Billing;
+use App\Models\Billing\BillingAuditLog;
+use App\Models\Billing\BillingDetail;
+use App\Models\Billing\BillingIdempotency;
+use App\Models\Billing\BillingPayment;
+use App\Models\Billing\BillingVisitState;
+use App\Models\Examination\LabOrder;
+use App\Models\Examination\LabOrderItem;
+use App\Models\Examination\PrescriptionCompound;
+use App\Models\Examination\PrescriptionOrder;
+use App\Models\Examination\ProcedureOrder;
+use App\Models\Examination\RadiologyOrder;
+use App\Models\Scopes\NotDeletedScope;
+use App\Support\Editor;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Helper bersama modul Billing Rawat Jalan: pencarian visit, deteksi header ambigu,
+ * ekstraksi komponen tagihan tanpa duplikasi, idempotensi, audit, dan sinkronisasi status.
+ */
+final class BillingSupport
+{
+    /** @return array<int, string> */
+    public static function relations(): array
+    {
+        return [
+            'polyclinic:id,kode,nama,jenis,status',
+            'doctor:id,id_mpi,id_spesialisasi,status',
+            'doctor.person:id,nama',
+            'admission:id,id_pasien,id_jenis_asuransi,waktu_admisi,keterangan,status,deleted_at',
+            'admission.patient:id,id_mpi,id_jenis_asuransi,no_rm,status,deleted_at',
+            'admission.patient.person:id,nama,no_ktp,gender,tempat_lahir,tgl_lahir,alamat,no_hp',
+            'admission.guarantor:id,jenis_asuransi,type',
+            'admission.visits:id,id_admisi,status,deleted_at',
+            'queue:id,id_admisi,id_visit,no_antrian,dilayani,status_panggil,status',
+            'admission.queue:id,id_admisi,id_visit,no_antrian,dilayani,status_panggil,status',
+            'billings.discountRecords',
+            'billings.details.billing:id,id_admisi,id_visit,status,deleted_at',
+            'billings.details.itemLink',
+            'admission.billings.discountRecords',
+            'admission.billings.details.billing:id,id_admisi,id_visit,status,deleted_at',
+            'admission.billings.details.itemLink',
+            'billingDetails.billing:id,id_admisi,id_visit,status,deleted_at',
+            'billingDetails.itemLink',
+            'billingVisitState.confirmedByUser:id,nama',
+            'billingVisitState.guarantorVerifiedByUser:id,nama',
+            'billingVisitState.cancelledByUser:id,nama',
+            'billingItemLinks',
+            'billingPayments.cashier:id,nama',
+            'billingPayments.reversedByUser:id,nama',
+            'billingAuditLogs',
+            'procedureOrders.procedure:id,kode,nama,harga',
+            'prescriptionOrders.details.compound:id,name,jml_item,jml_item_farmasi,harga',
+            'prescriptionOrders.details.stockLog:id,id_lgs_faktur_detail,harga_jual',
+            'prescriptionOrders.details.stockLog.invoiceDetail:id,id_obat',
+            'prescriptionOrders.details.stockLog.invoiceDetail.medicine:id,kode,nama,harga_jual',
+            'labOrders.details.group:id,nama,harga,diskon,harga_jaspel',
+            'labOrders.details.item:id,nama',
+            'radiologyOrders.details.group:id,nama,harga,harga_interpretasi',
+        ];
+    }
+
+    /** @param array<int, string> $with */
+    public function findVisitOrFail(int $visitId, array $with = [], bool $lock = false, bool $outpatientOnly = true): Visit
+    {
+        if (! in_array('admission', $with, true) && ! collect($with)->contains(static fn (string $rel): bool => str_starts_with($rel, 'admission.'))) {
+            $with[] = 'admission';
+        }
+        if (! in_array('polyclinic', $with, true)) {
+            $with[] = 'polyclinic';
+        }
+
+        $query = Visit::query()
+            ->whereKey($visitId)
+            ->where('status', 1)
+            ->where('id_admisi', '>', 0)
+            ->whereHas('admission', static function (Builder $admissionQuery): void {
+                $admissionQuery->where('status', ActiveFlag::Active->value);
+            })
+            ->when($outpatientOnly, static function (Builder $visitQuery): void {
+                $visitQuery->whereHas('polyclinic', static function (Builder $polyQuery): void {
+                    $polyQuery->where('jenis', PolyclinicServiceType::RawatJalan->value);
+                });
+            })
+            ->with($with);
+
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        $visit = $query->first();
+
+        if (! $visit instanceof Visit || $visit->admission === null) {
+            throw (new ModelNotFoundException)->setModel(Visit::class, [$visitId]);
+        }
+
+        return $visit;
+    }
+
+    /**
+     * Memisahkan header `trx_billing` yang jelas milik visit vs header lama tanpa `id_visit` yang ambigu.
+     *
+     * @return array{
+     *     billings: Collection<int, Billing>,
+     *     ambiguous_billings: Collection<int, Billing>,
+     *     needs_reconciliation: bool,
+     *     reconciliation_reason: string|null,
+     *     has_legacy_single_visit_header: bool
+     * }
+     */
+    public function resolveVisitBillingHeaders(Visit $visit): array
+    {
+        $visitBillings = ($visit->relationLoaded('billings') ? $visit->billings : collect())
+            ->filter(static fn (Billing $b): bool => $b->isActive() && (int) $b->id_visit === (int) $visit->id)
+            ->sortByDesc('id')
+            ->values();
+
+        $admission = $visit->admission instanceof Admission ? $visit->admission : null;
+        if ($admission === null) {
+            return [
+                'billings' => $visitBillings,
+                'ambiguous_billings' => collect(),
+                'needs_reconciliation' => false,
+                'reconciliation_reason' => null,
+                'has_legacy_single_visit_header' => false,
+            ];
+        }
+
+        $admissionBillings = ($admission->relationLoaded('billings') ? $admission->billings : collect())
+            ->filter(static fn (Billing $b): bool => $b->isActive())
+            ->sortByDesc('id')
+            ->values();
+
+        $unlinkedHeaders = $admissionBillings->whereNull('id_visit')->values();
+        $activeVisitCount = $admission->relationLoaded('visits')
+            ? $admission->visits->where('status', 1)->count()
+            : Visit::query()
+                ->where('id_admisi', $admission->id)
+                ->where('status', 1)
+                ->count();
+
+        if ($unlinkedHeaders->isEmpty()) {
+            return [
+                'billings' => $visitBillings,
+                'ambiguous_billings' => collect(),
+                'needs_reconciliation' => false,
+                'reconciliation_reason' => null,
+                'has_legacy_single_visit_header' => false,
+            ];
+        }
+
+        $isAmbiguous = $activeVisitCount > 1 || $unlinkedHeaders->count() > 1 || $visitBillings->isNotEmpty();
+
+        if ($isAmbiguous) {
+            $idsText = $unlinkedHeaders->pluck('id')->map(static fn ($id): string => '#'.$id)->implode(', ');
+
+            return [
+                'billings' => $visitBillings,
+                'ambiguous_billings' => $unlinkedHeaders,
+                'needs_reconciliation' => true,
+                'reconciliation_reason' => "Ditemukan header tagihan lama ({$idsText}) tanpa id_visit pada admisi dengan {$activeVisitCount} kunjungan aktif atau header ganda. Lakukan rekonsiliasi kunjungan sebelum diproses.",
+                'has_legacy_single_visit_header' => false,
+            ];
+        }
+
+        return [
+            'billings' => $unlinkedHeaders,
+            'ambiguous_billings' => collect(),
+            'needs_reconciliation' => false,
+            'reconciliation_reason' => null,
+            'has_legacy_single_visit_header' => true,
+        ];
+    }
+
+    /**
+     * Menentukan komponen order klinis yang belum ditagihkan tanpa menduplikasi item yang sudah
+     * tercatat pada `trx_billing_detail` atau yang dibatalkan kasir (`excluded_from_bill`).
+     *
+     * @param  Collection<int, BillingDetail>  $activeDetails
+     * @return array{
+     *     unbilled_items: list<array<string, mixed>>,
+     *     deduplicated_count: int
+     * }
+     */
+    public function collectUnbilledOrderCandidates(Visit $visit, Collection $activeDetails): array
+    {
+        $itemLinks = $visit->relationLoaded('billingItemLinks')
+            ? $visit->billingItemLinks
+            : collect();
+
+        $excludedKeys = [];
+        $coveredLinkKeys = [];
+        foreach ($itemLinks as $link) {
+            $key = $this->sourceKey($link->source_table, $link->source_id, $link->source_group_id);
+            if ($link->excluded_from_bill) {
+                $excludedKeys[$key] = true;
+            } else {
+                $coveredLinkKeys[$key] = true;
+            }
+        }
+
+        $coveredProcedureIds = [];
+        $legacyProcedureSlots = [];
+        $coveredWholeLabIds = [];
+        $coveredLabGroupSlots = [];
+        $coveredRadDetailIds = [];
+        $legacyRadGroupSlots = [];
+        $coveredWholeRxIds = [];
+        $coveredRxPerOrderSlots = [];
+        $legacyRxItemSlots = [];
+        $legacyCompoundSlots = [];
+        $deduplicatedCount = 0;
+
+        foreach ($activeDetails as $detail) {
+            $jenis = strtoupper((string) ($detail->jenis ?? 'TDK'));
+            $link = $detail->relationLoaded('itemLink') ? $detail->itemLink : null;
+            $hasExplicitLink = $link !== null && ! $link->excluded_from_bill;
+
+            if ($hasExplicitLink) {
+                continue;
+            }
+
+            if ($jenis === 'TDK') {
+                if ($detail->ref_id_trx_tindakan !== null && $detail->ref_id_trx_tindakan > 0) {
+                    $coveredProcedureIds[] = (int) $detail->ref_id_trx_tindakan;
+                } elseif ($detail->ref_id !== null && $detail->ref_id > 0) {
+                    $refId = (int) $detail->ref_id;
+                    $legacyProcedureSlots[$refId] = ($legacyProcedureSlots[$refId] ?? 0) + 1;
+                }
+            } elseif ($jenis === 'LAB') {
+                if ($detail->ref_id_trx_lab !== null && $detail->ref_id_trx_lab > 0) {
+                    $labId = (int) $detail->ref_id_trx_lab;
+                    if ($detail->ref_id !== null && $detail->ref_id > 0) {
+                        $groupId = (int) $detail->ref_id;
+                        $coveredLabGroupSlots[$labId][$groupId] = ($coveredLabGroupSlots[$labId][$groupId] ?? 0) + 1;
+                    } else {
+                        $coveredWholeLabIds[] = $labId;
+                    }
+                } elseif ($detail->ref_id !== null && $detail->ref_id > 0) {
+                    $refId = (int) $detail->ref_id;
+                    $coveredLabGroupSlots[0][$refId] = ($coveredLabGroupSlots[0][$refId] ?? 0) + 1;
+                }
+            } elseif ($jenis === 'RAD' && $detail->ref_id !== null && $detail->ref_id > 0) {
+                $refId = (int) $detail->ref_id;
+                $coveredRadDetailIds[] = $refId;
+                $legacyRadGroupSlots[$refId] = ($legacyRadGroupSlots[$refId] ?? 0) + 1;
+            } elseif ($jenis === 'OBT') {
+                if ($detail->id_trx_resep !== null && $detail->id_trx_resep > 0) {
+                    $rxId = (int) $detail->id_trx_resep;
+                    if ($detail->ref_id !== null && $detail->ref_id > 0) {
+                        $refId = (int) $detail->ref_id;
+                        $coveredRxPerOrderSlots[$rxId][$refId] = ($coveredRxPerOrderSlots[$rxId][$refId] ?? 0) + 1;
+                    } else {
+                        $coveredWholeRxIds[] = $rxId;
+                    }
+                } elseif ($detail->ref_id !== null && $detail->ref_id > 0) {
+                    $refId = (int) $detail->ref_id;
+                    $legacyRxItemSlots[$refId] = ($legacyRxItemSlots[$refId] ?? 0) + 1;
+                }
+            } elseif ($jenis === 'RCK') {
+                if ($detail->id_trx_resep !== null && $detail->id_trx_resep > 0) {
+                    $rxId = (int) $detail->id_trx_resep;
+                    if ($detail->ref_id !== null && $detail->ref_id > 0) {
+                        $refId = (int) $detail->ref_id;
+                        $coveredRxPerOrderSlots[$rxId][$refId] = ($coveredRxPerOrderSlots[$rxId][$refId] ?? 0) + 1;
+                    } else {
+                        $coveredWholeRxIds[] = $rxId;
+                    }
+                } elseif ($detail->ref_id !== null && $detail->ref_id > 0) {
+                    $refId = (int) $detail->ref_id;
+                    $legacyCompoundSlots[$refId] = ($legacyCompoundSlots[$refId] ?? 0) + 1;
+                }
+            }
+        }
+
+        $unbilled = [];
+
+        // 1. Tindakan klinis (`trx_tindakan`)
+        $procedures = $visit->relationLoaded('procedureOrders') ? $visit->procedureOrders : collect();
+        foreach ($procedures as $proc) {
+            if (! $proc instanceof ProcedureOrder || $proc->status !== 1) {
+                continue;
+            }
+            $linkKey = $this->sourceKey('trx_tindakan', (int) $proc->id, null);
+            if (isset($coveredLinkKeys[$linkKey]) || isset($excludedKeys[$linkKey])) {
+                $deduplicatedCount++;
+
+                continue;
+            }
+            if (in_array((int) $proc->id, $coveredProcedureIds, true)) {
+                $deduplicatedCount++;
+
+                continue;
+            }
+            if (($legacyProcedureSlots[$proc->id_tindakan] ?? 0) > 0) {
+                $legacyProcedureSlots[$proc->id_tindakan]--;
+                $deduplicatedCount++;
+
+                continue;
+            }
+
+            $tariff = $proc->procedure;
+            $hasValidPrice = $tariff !== null && $tariff->harga !== null && $tariff->harga >= 0;
+            $unitPrice = $hasValidPrice ? (int) round((float) $tariff->harga) : null;
+            $qty = max(1, (int) ($proc->qty ?? 1));
+            $discount = max(0, (int) $proc->diskon);
+            $gross = $hasValidPrice ? ($unitPrice * $qty) : null;
+            $subtotal = $gross !== null ? max(0, $gross - $discount) : null;
+
+            $unbilled[] = [
+                'id' => 'TDK-'.$proc->id,
+                'source' => 'trx_tindakan',
+                'source_table' => 'trx_tindakan',
+                'source_id' => (int) $proc->id,
+                'source_group_id' => null,
+                'procedure_id' => $tariff->id ?? $proc->id_tindakan,
+                'ref_id' => $tariff->id ?? $proc->id_tindakan,
+                'ref_id_trx_tindakan' => (int) $proc->id,
+                'order_date' => $proc->created_at->format('Y-m-d'),
+                'jenis' => 'TDK',
+                'code' => (string) ($tariff->kode ?? ''),
+                'name' => (string) ($tariff->nama ?? 'Tindakan Medis'),
+                'qty' => $qty,
+                'price' => $unitPrice,
+                'gross_amount' => $gross,
+                'discount' => $discount,
+                'discount_percent' => 0,
+                'subtotal' => $subtotal,
+                'is_verified_price' => $hasValidPrice,
+                'pricing_status' => $hasValidPrice ? 'verified' : 'unpriced',
+                'price_stage' => $hasValidPrice ? 'estimated' : 'unpriced',
+                'status' => 'Belum Bayar',
+                'raw_status_lunas' => 'belum bayar',
+            ];
+        }
+
+        // 2. Resep (`trx_resep` + `trx_resep_detail`)
+        $prescriptions = $visit->relationLoaded('prescriptionOrders') ? $visit->prescriptionOrders : collect();
+        foreach ($prescriptions as $rx) {
+            if (! $rx instanceof PrescriptionOrder || $rx->status !== 1) {
+                continue;
+            }
+            if (in_array((int) $rx->id, $coveredWholeRxIds, true)) {
+                $deduplicatedCount += $rx->details->where('status', 1)->count();
+
+                continue;
+            }
+
+            $seenCompounds = [];
+            foreach ($rx->details as $detail) {
+                if ($detail->status !== 1) {
+                    continue;
+                }
+
+                if ($detail->id_racikan !== null && $detail->id_racikan > 0) {
+                    $compoundId = (int) $detail->id_racikan;
+                    if (isset($seenCompounds[$compoundId])) {
+                        continue;
+                    }
+                    $seenCompounds[$compoundId] = true;
+
+                    $linkKey = $this->sourceKey('trx_racikan', $compoundId, (int) $rx->id);
+                    if (isset($coveredLinkKeys[$linkKey]) || isset($excludedKeys[$linkKey])) {
+                        $deduplicatedCount++;
+
+                        continue;
+                    }
+                    if (($coveredRxPerOrderSlots[(int) $rx->id][$compoundId] ?? 0) > 0) {
+                        $coveredRxPerOrderSlots[(int) $rx->id][$compoundId]--;
+                        $deduplicatedCount++;
+
+                        continue;
+                    }
+                    if (($legacyCompoundSlots[$compoundId] ?? 0) > 0) {
+                        $legacyCompoundSlots[$compoundId]--;
+                        $deduplicatedCount++;
+
+                        continue;
+                    }
+
+                    $compound = $detail->compound;
+                    $packQty = max(1, (int) ($compound->jml_item ?? $detail->jml_item));
+                    $unitPrice = null;
+                    $qty = 1;
+                    $name = (string) ($compound->name ?? 'Racikan Obat');
+                    if ($compound instanceof PrescriptionCompound && $compound->harga !== null && $compound->harga >= 0) {
+                        $unitPrice = (int) $compound->harga;
+                        if ($packQty > 1) {
+                            $name = $name." ({$packQty} bks)";
+                        }
+                    } else {
+                        $qty = $packQty;
+                    }
+                    $hasValidPrice = $unitPrice !== null;
+
+                    $unbilled[] = [
+                        'id' => 'RCK-'.$rx->id.'-'.$compoundId,
+                        'source' => 'trx_resep',
+                        'source_table' => 'trx_racikan',
+                        'source_id' => $compoundId,
+                        'source_group_id' => (int) $rx->id,
+                        'prescription_id' => (int) $rx->id,
+                        'ref_id' => $compoundId,
+                        'id_trx_resep' => (int) $rx->id,
+                        'order_date' => $rx->created_at->format('Y-m-d'),
+                        'jenis' => 'RCK',
+                        'code' => '',
+                        'name' => $name,
+                        'qty' => $qty,
+                        'price' => $unitPrice,
+                        'gross_amount' => $hasValidPrice ? $unitPrice * $qty : null,
+                        'discount' => 0,
+                        'discount_percent' => 0,
+                        'subtotal' => $hasValidPrice ? $unitPrice * $qty : null,
+                        'is_verified_price' => $hasValidPrice,
+                        'pricing_status' => $hasValidPrice ? 'verified' : 'unpriced',
+                        'price_stage' => $hasValidPrice ? 'estimated' : 'unpriced',
+                        'status' => 'Belum Bayar',
+                        'raw_status_lunas' => 'belum bayar',
+                    ];
+
+                    continue;
+                }
+
+                $medicine = $detail->stockLog?->invoiceDetail?->medicine;
+                $medId = $medicine->id ?? 0;
+                $linkKey = $this->sourceKey('trx_resep_detail', (int) $detail->id, null);
+
+                if (isset($coveredLinkKeys[$linkKey]) || isset($excludedKeys[$linkKey])) {
+                    $deduplicatedCount++;
+
+                    continue;
+                }
+                if (($coveredRxPerOrderSlots[(int) $rx->id][(int) $detail->id] ?? 0) > 0) {
+                    $coveredRxPerOrderSlots[(int) $rx->id][(int) $detail->id]--;
+                    $deduplicatedCount++;
+
+                    continue;
+                }
+                if ($medId > 0 && ($coveredRxPerOrderSlots[(int) $rx->id][$medId] ?? 0) > 0) {
+                    $coveredRxPerOrderSlots[(int) $rx->id][$medId]--;
+                    $deduplicatedCount++;
+
+                    continue;
+                }
+                if (($legacyRxItemSlots[$detail->id] ?? 0) > 0) {
+                    $legacyRxItemSlots[$detail->id]--;
+                    $deduplicatedCount++;
+
+                    continue;
+                }
+                if ($medId > 0 && ($legacyRxItemSlots[$medId] ?? 0) > 0) {
+                    $legacyRxItemSlots[$medId]--;
+                    $deduplicatedCount++;
+
+                    continue;
+                }
+
+                $qty = max(1, (int) ($detail->jml_item > 0 ? $detail->jml_item : ($detail->jml_item_farmasi ?? 1)));
+                $rawPrice = $detail->stockLog?->harga_jual;
+                if (($rawPrice === null || $rawPrice <= 0) && $medicine?->harga_jual !== null && $medicine->harga_jual >= 0) {
+                    $rawPrice = (float) $medicine->harga_jual;
+                }
+                $hasValidPrice = $rawPrice !== null && $rawPrice >= 0;
+                $unitPrice = $hasValidPrice ? (int) round((float) $rawPrice) : null;
+
+                $unbilled[] = [
+                    'id' => 'OBT-'.$detail->id,
+                    'source' => 'trx_resep',
+                    'source_table' => 'trx_resep_detail',
+                    'source_id' => (int) $detail->id,
+                    'source_group_id' => (int) $rx->id,
+                    'prescription_id' => (int) $rx->id,
+                    'ref_id' => (int) $detail->id,
+                    'id_trx_resep' => (int) $rx->id,
+                    'order_date' => $rx->created_at->format('Y-m-d'),
+                    'jenis' => 'OBT',
+                    'code' => (string) ($medicine->kode ?? ''),
+                    'name' => (string) ($medicine->nama ?? 'Resep Obat'),
+                    'qty' => $qty,
+                    'price' => $unitPrice,
+                    'gross_amount' => $hasValidPrice ? $unitPrice * $qty : null,
+                    'discount' => 0,
+                    'discount_percent' => 0,
+                    'subtotal' => $hasValidPrice ? $unitPrice * $qty : null,
+                    'is_verified_price' => $hasValidPrice,
+                    'pricing_status' => $hasValidPrice ? 'verified' : 'unpriced',
+                    'price_stage' => $hasValidPrice ? 'estimated' : 'unpriced',
+                    'status' => 'Belum Bayar',
+                    'raw_status_lunas' => 'belum bayar',
+                ];
+            }
+        }
+
+        // 3. Laboratorium (`trx_lab` + `trx_lab_detail_pemeriksaan` dikelompokkan per `id_grup_lab`)
+        $labOrders = $visit->relationLoaded('labOrders') ? $visit->labOrders : collect();
+        foreach ($labOrders as $lab) {
+            if (! $lab instanceof LabOrder || (int) $lab->status !== 1) {
+                continue;
+            }
+            if (in_array((int) $lab->id, $coveredWholeLabIds, true)) {
+                $deduplicatedCount += $lab->details->where('status', 1)->count();
+
+                continue;
+            }
+
+            $activeLabDetails = $lab->details->filter(static fn (LabOrderItem $d): bool => (int) $d->status === 1);
+            $grouped = $activeLabDetails->groupBy(
+                static fn (LabOrderItem $d): string => $d->id_grup_lab !== null && $d->id_grup_lab > 0
+                    ? 'group:'.$d->id_grup_lab
+                    : 'item:'.$d->id,
+            );
+
+            foreach ($grouped as $groupKey => $groupItems) {
+                /** @var LabOrderItem $first */
+                $first = $groupItems->first();
+                $groupId = $first->id_grup_lab !== null && $first->id_grup_lab > 0 ? (int) $first->id_grup_lab : null;
+
+                $linkKey = $groupId !== null
+                    ? $this->sourceKey('trx_lab_group', (int) $lab->id, $groupId)
+                    : $this->sourceKey('trx_lab_item', (int) $first->id, (int) $lab->id);
+
+                if (isset($coveredLinkKeys[$linkKey]) || isset($excludedKeys[$linkKey])) {
+                    $deduplicatedCount += $groupItems->count();
+
+                    continue;
+                }
+                if ($groupId !== null && ($coveredLabGroupSlots[(int) $lab->id][$groupId] ?? 0) > 0) {
+                    $coveredLabGroupSlots[(int) $lab->id][$groupId]--;
+                    $deduplicatedCount += $groupItems->count();
+
+                    continue;
+                }
+                if ($groupId !== null && ($coveredLabGroupSlots[0][$groupId] ?? 0) > 0) {
+                    $coveredLabGroupSlots[0][$groupId]--;
+                    $deduplicatedCount += $groupItems->count();
+
+                    continue;
+                }
+
+                $group = $first->group;
+                $hasValidPrice = $group !== null && $group->harga !== null && $group->harga >= 0;
+                $unitPrice = $hasValidPrice ? (int) round((float) $group->harga) : null;
+                $discount = $hasValidPrice && $group->diskon !== null && $group->diskon > 0
+                    ? (int) round((float) $group->diskon)
+                    : 0;
+
+                $unbilled[] = [
+                    'id' => 'LAB-'.$lab->id.'-'.str_replace(':', '-', $groupKey),
+                    'source' => 'trx_lab',
+                    'source_table' => $groupId !== null ? 'trx_lab_group' : 'trx_lab_item',
+                    'source_id' => $groupId !== null ? (int) $lab->id : (int) $first->id,
+                    'source_group_id' => $groupId ?? (int) $lab->id,
+                    'lab_order_id' => (int) $lab->id,
+                    'ref_id' => $groupId,
+                    'ref_id_trx_lab' => (int) $lab->id,
+                    'order_date' => $lab->created_at->format('Y-m-d'),
+                    'jenis' => 'LAB',
+                    'code' => '',
+                    'name' => (string) ($group->nama ?? $first->nama_grup_lab ?? $first->item->nama ?? 'Pemeriksaan Lab'),
+                    'qty' => 1,
+                    'price' => $unitPrice,
+                    'gross_amount' => $unitPrice,
+                    'discount' => $discount,
+                    'discount_percent' => 0,
+                    'subtotal' => $hasValidPrice ? max(0, $unitPrice - $discount) : null,
+                    'is_verified_price' => $hasValidPrice,
+                    'pricing_status' => $hasValidPrice ? 'verified' : 'unpriced',
+                    'price_stage' => $hasValidPrice ? 'estimated' : 'unpriced',
+                    'status' => 'Belum Bayar',
+                    'raw_status_lunas' => 'belum bayar',
+                ];
+            }
+        }
+
+        // 4. Radiologi (`trx_rad` + `trx_rad_detail`)
+        $radOrders = $visit->relationLoaded('radiologyOrders') ? $visit->radiologyOrders : collect();
+        foreach ($radOrders as $rad) {
+            if (! $rad instanceof RadiologyOrder || $rad->status === '0') {
+                continue;
+            }
+
+            foreach ($rad->details as $detail) {
+                if ($detail->status === '0') {
+                    continue;
+                }
+                $linkKey = $this->sourceKey('trx_rad_detail', (int) $detail->id, (int) $rad->id);
+                if (isset($coveredLinkKeys[$linkKey]) || isset($excludedKeys[$linkKey])) {
+                    $deduplicatedCount++;
+
+                    continue;
+                }
+                if (in_array((int) $detail->id, $coveredRadDetailIds, true)) {
+                    $deduplicatedCount++;
+
+                    continue;
+                }
+                if ($detail->id_grup_rad !== null && $detail->id_grup_rad > 0 && ($legacyRadGroupSlots[$detail->id_grup_rad] ?? 0) > 0) {
+                    $legacyRadGroupSlots[$detail->id_grup_rad]--;
+                    $deduplicatedCount++;
+
+                    continue;
+                }
+
+                $group = $detail->group;
+                $hasValidPrice = $group !== null && $group->harga !== null && $group->harga >= 0;
+                $unitPrice = $hasValidPrice ? (int) round((float) $group->harga) : null;
+
+                $unbilled[] = [
+                    'id' => 'RAD-'.$detail->id,
+                    'source' => 'trx_rad',
+                    'source_table' => 'trx_rad_detail',
+                    'source_id' => (int) $detail->id,
+                    'source_group_id' => (int) $rad->id,
+                    'radiology_order_id' => (int) $rad->id,
+                    'ref_id' => (int) $detail->id,
+                    'order_date' => $rad->created_at->format('Y-m-d'),
+                    'jenis' => 'RAD',
+                    'code' => '',
+                    'name' => (string) ($group->nama ?? ($detail->keterangan ?: 'Pemeriksaan Radiologi')),
+                    'qty' => 1,
+                    'price' => $unitPrice,
+                    'gross_amount' => $unitPrice,
+                    'discount' => 0,
+                    'discount_percent' => 0,
+                    'subtotal' => $hasValidPrice ? $unitPrice : null,
+                    'is_verified_price' => $hasValidPrice,
+                    'pricing_status' => $hasValidPrice ? 'verified' : 'unpriced',
+                    'price_stage' => $hasValidPrice ? 'estimated' : 'unpriced',
+                    'status' => 'Belum Bayar',
+                    'raw_status_lunas' => 'belum bayar',
+                ];
+            }
+        }
+
+        return [
+            'unbilled_items' => $unbilled,
+            'deduplicated_count' => $deduplicatedCount,
+        ];
+    }
+
+    public function sourceKey(string $sourceTable, ?int $sourceId, ?int $sourceGroupId): string
+    {
+        if (in_array($sourceTable, ['trx_tindakan', 'trx_resep_detail', 'trx_rad_detail'], true)) {
+            return $sourceTable.':'.($sourceId ?? 0);
+        }
+
+        return $sourceTable.':'.($sourceId ?? 0).':'.($sourceGroupId ?? 0);
+    }
+
+    /**
+     * Mengekstrak rincian `trx_billing_detail` aktif yang pasti milik kunjungan ini.
+     *
+     * @param  Collection<int, Billing>  $resolvedBillings
+     * @return Collection<int, BillingDetail>
+     */
+    public function collectActiveVisitDetails(Visit $visit, Collection $resolvedBillings, bool $needsReconciliation): Collection
+    {
+        $visitDetails = $visit->relationLoaded('billingDetails')
+            ? $visit->billingDetails
+            : collect();
+        $headerDetails = $resolvedBillings->flatMap(
+            static fn (Billing $b): Collection => $b->relationLoaded('details') ? $b->details : collect(),
+        );
+        $rawDetails = $visitDetails->concat($headerDetails);
+        $resolvedBillingIds = $resolvedBillings->pluck('id')->map(static fn ($id): int => (int) $id)->all();
+
+        return $rawDetails
+            ->filter(static function (BillingDetail $detail) use ($resolvedBillingIds, $visit, $needsReconciliation): bool {
+                if ((int) $detail->status !== 1) {
+                    return false;
+                }
+                if ($detail->id_visit !== null && (int) $detail->id_visit !== (int) $visit->id) {
+                    return false;
+                }
+                if ($detail->id_billing === null) {
+                    return (int) $detail->id_visit === (int) $visit->id;
+                }
+                if (in_array((int) $detail->id_billing, $resolvedBillingIds, true)) {
+                    return true;
+                }
+                if ($needsReconciliation && $detail->id_visit === null) {
+                    return false;
+                }
+
+                return (int) $detail->id_visit === (int) $visit->id
+                    && $detail->billing instanceof Billing
+                    && $detail->billing->isActive();
+            })
+            ->unique('id')
+            ->sortBy('id')
+            ->values();
+    }
+
+    /**
+     * Menghitung ulang total bersih, total pembayaran aktif, sisa tagihan, serta menyelaraskan
+     * status di `trx_billing`, `trx_billing_detail`, `billing_visit_states`, dan `trx_visit`.
+     */
+    public function recalculateAndSyncBalances(Billing $billing, Visit $visit, CarbonInterface $now): BillingVisitState
+    {
+        $activeDetails = BillingDetail::query()
+            ->where('id_billing', $billing->id)
+            ->where('status', 1)
+            ->lockForUpdate()
+            ->get();
+
+        $verifiedSubtotal = 0;
+        foreach ($activeDetails as $detail) {
+            $qty = max(1, (int) ($detail->jumlah_item ?? 1));
+            $unitPrice = (int) round((float) ($detail->harga ?? 0));
+            $discount = max(0, (int) ($detail->diskon ?? 0));
+            $verifiedSubtotal += max(0, ($unitPrice * $qty) - $discount);
+        }
+
+        $billDiscount = max(0, (int) ($billing->diskon ?? 0));
+        $netTotal = max(0, $verifiedSubtotal - $billDiscount);
+
+        $postedPayments = BillingPayment::query()
+            ->where('id_billing', $billing->id)
+            ->where('status', BillingPayment::STATUS_POSTED)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        $paidAmount = (int) $postedPayments->sum('amount');
+        $tenderedAmount = (int) $postedPayments->sum('tendered_amount');
+        $changeAmount = (int) $postedPayments->sum('change_amount');
+        $latestPayment = $postedPayments->last();
+
+        $state = $this->findOrCreateVisitState($visit, $billing, $now);
+
+        if ($paidAmount === 0) {
+            $newStatus = $state->guarantor_claim_status === BillingVisitState::CLAIM_PENDING
+                ? 'menunggu bayar'
+                : 'belum bayar';
+        } elseif ($paidAmount >= $netTotal && $netTotal > 0) {
+            $newStatus = 'sudah bayar';
+        } elseif ($paidAmount > 0) {
+            $newStatus = 'kurang bayar';
+        } else {
+            $newStatus = 'belum bayar';
+        }
+
+        $billing->bayar = $paidAmount;
+        $billing->total_bayar = $tenderedAmount;
+        $billing->kembali = $changeAmount;
+        $billing->status_lunas = $newStatus;
+        if ($latestPayment instanceof BillingPayment) {
+            $billing->cara_bayar = $latestPayment->payment_method_code;
+            $billing->tgl_transaksi = $latestPayment->payment_date;
+        } elseif ($paidAmount === 0) {
+            $billing->cara_bayar = null;
+            $billing->tgl_transaksi = null;
+        }
+        $billing->save();
+
+        $detailStatus = match ($newStatus) {
+            'sudah bayar' => 'sudah bayar',
+            'kurang bayar' => 'kurang bayar',
+            default => 'belum bayar',
+        };
+        foreach ($activeDetails as $detail) {
+            $detail->status_lunas = $detailStatus;
+            if ($latestPayment instanceof BillingPayment) {
+                $detail->cara_bayar = BillingPayment::LEGACY_METHODS[$latestPayment->payment_method] ?? $latestPayment->payment_method;
+            } elseif ($paidAmount === 0) {
+                $detail->cara_bayar = null;
+                $detail->id_billing_detail_diskon = null;
+            }
+            $detail->save();
+        }
+
+        $visitLunas = match ($newStatus) {
+            'sudah bayar' => 'sudah bayar',
+            'kurang bayar' => 'kurang bayar',
+            default => 'belum bayar',
+        };
+        $visit->cek_lunas_visit = $visitLunas;
+        $visit->cek_billing = $activeDetails->isNotEmpty() || $paidAmount > 0 ? 'Ya' : 'Tidak';
+        $visit->save();
+
+        $state->id_billing = $billing->id;
+        $state->version = $state->version + 1;
+        $state->updated_at = $now;
+        $state->save();
+
+        return $state;
+    }
+
+    public function findOrCreateVisitState(Visit $visit, ?Billing $billing, CarbonInterface $now): BillingVisitState
+    {
+        $state = BillingVisitState::query()
+            ->where('id_visit', $visit->id)
+            ->lockForUpdate()
+            ->first();
+
+        if (! $state instanceof BillingVisitState) {
+            $state = BillingVisitState::create([
+                'id_visit' => $visit->id,
+                'id_billing' => $billing?->id,
+                'bill_status' => BillingVisitState::STATUS_OPEN,
+                'guarantor_claim_status' => BillingVisitState::CLAIM_NOT_REQUIRED,
+                'version' => 1,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        }
+
+        return $state;
+    }
+
+    /**
+     * Menjalankan aksi dengan pengecekan kunci idempotensi di dalam transaksi database.
+     *
+     * @param  array<string, mixed>  $payload
+     * @param  callable(): array<string, mixed>  $callback
+     * @return array{payload: array<string, mixed>, replayed: bool}
+     */
+    public function runIdempotent(int $visitId, string $scope, ?string $idempotencyKey, array $payload, callable $callback): array
+    {
+        $actorId = Editor::id();
+        $trimmedKey = trim((string) $idempotencyKey);
+
+        if ($trimmedKey === '') {
+            return ['payload' => $callback(), 'replayed' => false];
+        }
+
+        $keyHash = hash('sha256', $trimmedKey);
+        $filtered = $payload;
+        unset($filtered['idempotency_key']);
+        $requestHash = hash('sha256', (string) json_encode($filtered, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+
+        $existing = BillingIdempotency::query()
+            ->where('id_user', $actorId)
+            ->where('scope', $scope)
+            ->where('id_visit', $visitId)
+            ->where('key_hash', $keyHash)
+            ->lockForUpdate()
+            ->first();
+
+        if ($existing instanceof BillingIdempotency) {
+            if ($existing->request_hash !== $requestHash) {
+                throw new BusinessRuleException('Kunci idempotensi sudah dipakai untuk permintaan billing yang berbeda.');
+            }
+
+            return ['payload' => $existing->response_payload, 'replayed' => true];
+        }
+
+        $result = $callback();
+
+        BillingIdempotency::create([
+            'id_user' => $actorId,
+            'scope' => $scope,
+            'id_visit' => $visitId,
+            'key_hash' => $keyHash,
+            'request_hash' => $requestHash,
+            'response_payload' => $result,
+            'created_at' => now('Asia/Jakarta'),
+        ]);
+
+        return ['payload' => $result, 'replayed' => false];
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $before
+     * @param  array<string, mixed>|null  $after
+     */
+    public function audit(
+        int $visitId,
+        ?int $billingId,
+        string $entityType,
+        ?int $entityId,
+        string $action,
+        ?string $reason = null,
+        ?array $before = null,
+        ?array $after = null,
+    ): BillingAuditLog {
+        $user = auth()->user();
+
+        return BillingAuditLog::create([
+            'id_visit' => $visitId,
+            'id_billing' => $billingId,
+            'entity_type' => $entityType,
+            'entity_id' => $entityId,
+            'action' => $action,
+            'reason' => $reason,
+            'before_values' => $before,
+            'after_values' => $after,
+            'id_user' => Editor::id(),
+            'actor_name' => $user !== null && is_string($user->nama ?? null) ? $user->nama : 'Petugas Kasir',
+            'created_at' => now('Asia/Jakarta'),
+        ]);
+    }
+
+    /**
+     * Pembungkus transaksi dengan retry deadlock untuk transaksi kasir serentak di MySQL.
+     *
+     * @template TReturn
+     *
+     * @param  callable(): TReturn  $callback
+     * @return TReturn
+     */
+    public function transaction(callable $callback): mixed
+    {
+        return DB::transaction(static fn () => $callback(), attempts: 3);
+    }
+
+    public function generateInvoiceNumber(Visit $visit, CarbonInterface $now): string
+    {
+        $base = 'INV-RJ-'.$now->format('Ymd').'-'.str_pad((string) $visit->id, 4, '0', STR_PAD_LEFT);
+        $exists = Billing::query()
+            ->withDeleted()
+            ->where('no_invoice', $base)
+            ->lockForUpdate()
+            ->exists();
+
+        if (! $exists) {
+            return $base;
+        }
+
+        $seq = 2;
+        while (Billing::query()->withDeleted()->where('no_invoice', $base.'-'.$seq)->lockForUpdate()->exists()) {
+            $seq++;
+        }
+
+        return $base.'-'.$seq;
+    }
+
+    public function nextPaymentSequenceNumber(string $prefix, string $column, CarbonInterface $now): string
+    {
+        $datePrefix = $prefix.'-'.$now->format('Ymd').'-';
+        $latest = BillingPayment::query()
+            ->where($column, 'like', $datePrefix.'%')
+            ->lockForUpdate()
+            ->orderByDesc('id')
+            ->value($column);
+
+        $next = 1;
+        if (is_string($latest) && preg_match('/(\d+)$/', $latest, $matches) === 1) {
+            $next = ((int) $matches[1]) + 1;
+        }
+
+        return $datePrefix.str_pad((string) $next, 5, '0', STR_PAD_LEFT);
+    }
+
+    public static function activeVisitSubqueryFilter(): callable
+    {
+        return static function (Builder $query): void {
+            $query->whereNull('trx_admisi.deleted_at')
+                ->where('trx_admisi.status', '=', ActiveFlag::Active->value);
+        };
+    }
+
+    /** @param Builder<covariant Model> $query */
+    public static function constrainActiveNotDeleted(Builder $query): void
+    {
+        NotDeletedScope::constrain(
+            $query->getQuery(),
+            'trx_admisi.deleted_at',
+            DeletedMarker::Null,
+        );
+    }
+}

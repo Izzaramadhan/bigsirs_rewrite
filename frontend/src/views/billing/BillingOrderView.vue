@@ -1,7 +1,17 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { AlertCircle, ArrowLeft, RefreshCw, UserRound, Volume2 } from 'lucide-vue-next'
+import {
+  AlertCircle,
+  ArrowLeft,
+  History,
+  Printer,
+  RefreshCw,
+  RotateCcw,
+  UserRound,
+  Volume2,
+} from 'lucide-vue-next'
+import BaseAlert from '@/components/ui/BaseAlert.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseEmptyState from '@/components/ui/BaseEmptyState.vue'
 import BasePageHeader from '@/components/ui/BasePageHeader.vue'
@@ -9,13 +19,16 @@ import { useToast } from '@/composables/core/useToast'
 import { useBilling } from '@/composables/useBilling'
 import {
   BILLING_ORDER_TABS,
-  BILLING_READ_ONLY_MESSAGE,
   formatRupiah,
   getBillingBadgeClass,
   getBillingPaymentTone,
+  getClaimStatusLabel,
 } from '@/composables/billing/billing.helpers'
-import BillingOrdersTab from './components/BillingOrdersTab.vue'
+import BillingChargeModal from './components/BillingChargeModal.vue'
 import BillingOrderCategoryTab from './components/BillingOrderCategoryTab.vue'
+import BillingOrdersTab from './components/BillingOrdersTab.vue'
+import BillingPaymentModal from './components/BillingPaymentModal.vue'
+import BillingReasonModal from './components/BillingReasonModal.vue'
 import BillingReceiptModal from './components/BillingReceiptModal.vue'
 import BillingVerifyModal from './components/BillingVerifyModal.vue'
 
@@ -23,7 +36,23 @@ const route = useRoute()
 const router = useRouter()
 const toast = useToast()
 
-const { fetchBillingDetail, verifyBill, processPayment } = useBilling()
+const {
+  mutating,
+  fetchBillingDetail,
+  fetchInvoiceDocument,
+  fetchReceiptDocument,
+  reconcileLegacy,
+  generateBill,
+  addCharge,
+  updateItem,
+  cancelItem,
+  updateBillDiscount,
+  confirmBill,
+  verifyClaim,
+  processPayment,
+  reversePayment,
+  cancelBill,
+} = useBilling()
 
 const activeTab = ref('orders')
 const activeBill = ref(null)
@@ -31,9 +60,22 @@ const orderList = ref([])
 const isLoading = ref(false)
 const loadError = ref('')
 const loadStatus = ref(null)
-const isReceiptModalOpen = ref(false)
-const isVerifyModalOpen = ref(false)
 let latestLoadSeq = 0
+
+// Modal states
+const isPaymentModalOpen = ref(false)
+const isVerifyModalOpen = ref(false)
+const isChargeModalOpen = ref(false)
+const editingOrderItem = ref(null)
+const isReasonModalOpen = ref(false)
+const reasonModalState = ref({ mode: 'discount', title: '', description: '', targetId: null, minLen: 3 })
+const isReceiptModalOpen = ref(false)
+const receiptDocument = ref(null)
+const receiptLoading = ref(false)
+const receiptError = ref('')
+
+// Inline legacy reconciliation state
+const reconcileReason = ref('')
 
 const activeCategoryTabConfig = computed(() =>
   BILLING_ORDER_TABS.find((t) => t.key === activeTab.value && Array.isArray(t.jenisMatch)) || null,
@@ -41,11 +83,17 @@ const activeCategoryTabConfig = computed(() =>
 
 const serverSummary = computed(() => ({
   verified_subtotal: activeBill.value?.verified_subtotal ?? activeBill.value?.total_amount ?? 0,
-  recorded_discount: activeBill.value?.recorded_discount ?? 0,
+  recorded_discount: activeBill.value?.bill_discount ?? activeBill.value?.recorded_discount ?? 0,
   paid_amount: activeBill.value?.paid_amount ?? 0,
   remaining_balance: activeBill.value?.remaining_balance ?? 0,
   unpriced_item_count: activeBill.value?.unpriced_item_count ?? 0,
 }))
+
+function applyUpdatedBill(billData) {
+  if (!billData) return
+  activeBill.value = { ...billData }
+  orderList.value = Array.isArray(billData.items) ? billData.items.map((item) => ({ ...item })) : []
+}
 
 async function loadBillData() {
   const visitId = route?.params?.id
@@ -74,17 +122,203 @@ async function loadBillData() {
     return
   }
 
-  activeBill.value = { ...res.data }
-  orderList.value = Array.isArray(res.data.items) ? res.data.items.map((item) => ({ ...item })) : []
+  applyUpdatedBill(res.data)
 }
 
 onMounted(loadBillData)
 watch(() => route?.params?.id, loadBillData)
 
-function handleReadOnlyAction(type) {
-  const res = type === 'verify' ? verifyBill(activeBill.value?.id) : processPayment(activeBill.value?.id)
+const visitIdParam = computed(() => activeBill.value?.visit_id ?? activeBill.value?.id)
+
+async function handleGenerateBill() {
+  if (!visitIdParam.value) return
+  const res = await generateBill(visitIdParam.value)
+  if (!res.success) {
+    toast.error(res.message)
+    return
+  }
+  applyUpdatedBill(res.data)
+  toast.success(res.message)
+}
+
+function handleOpenAddCharge() {
+  editingOrderItem.value = null
+  isChargeModalOpen.value = true
+}
+
+function handleOpenEditItem(row) {
+  editingOrderItem.value = row
+  isChargeModalOpen.value = true
+}
+
+async function handleSaveChargeModal({ mode, detailId, payload }) {
+  if (!visitIdParam.value) return
+  const res = mode === 'edit'
+    ? await updateItem(visitIdParam.value, detailId, payload)
+    : await addCharge(visitIdParam.value, payload)
+
+  if (!res.success) {
+    toast.error(res.message)
+    return
+  }
+  isChargeModalOpen.value = false
+  applyUpdatedBill(res.data)
+  toast.success(res.message)
+}
+
+function handleOpenCancelItem(row) {
+  reasonModalState.value = {
+    mode: 'cancel_item',
+    title: 'Batalkan Komponen Tagihan',
+    description: `${row.name} (${formatRupiah(row.subtotal ?? 0)})`,
+    targetId: row.billing_detail_id,
+    minLen: 3,
+  }
+  isReasonModalOpen.value = true
+}
+
+function handleOpenEditDiscount() {
+  reasonModalState.value = {
+    mode: 'discount',
+    title: 'Atur Diskon Tingkat Tagihan',
+    description: `Diskon ini terpisah dari diskon masing-masing item (${formatRupiah(serverSummary.value.verified_subtotal)}).`,
+    targetId: null,
+    minLen: 3,
+  }
+  isReasonModalOpen.value = true
+}
+
+function handleOpenReversePayment(payment) {
+  reasonModalState.value = {
+    mode: 'reverse_payment',
+    title: 'Pembalikan Transaksi Pembayaran',
+    description: `No. Kuitansi ${payment.receipt_number} • ${formatRupiah(payment.amount)}`,
+    targetId: payment.id,
+    minLen: 5,
+  }
+  isReasonModalOpen.value = true
+}
+
+function handleOpenCancelBill() {
+  reasonModalState.value = {
+    mode: 'cancel_bill',
+    title: 'Batalkan Tagihan Kunjungan',
+    description: `Invoice ${activeBill.value?.invoice_number || activeBill.value?.visit_number || ''}`,
+    targetId: null,
+    minLen: 5,
+  }
+  isReasonModalOpen.value = true
+}
+
+async function handleConfirmReasonModal({ mode, reason, discount }) {
+  if (!visitIdParam.value) return
+  let res
+  if (mode === 'cancel_item') {
+    res = await cancelItem(visitIdParam.value, reasonModalState.value.targetId, reason)
+  } else if (mode === 'discount') {
+    res = await updateBillDiscount(visitIdParam.value, { discount, reason })
+  } else if (mode === 'reverse_payment') {
+    res = await reversePayment(visitIdParam.value, reasonModalState.value.targetId, { reason })
+  } else if (mode === 'cancel_bill') {
+    res = await cancelBill(visitIdParam.value, reason)
+  }
+
+  if (!res?.success) {
+    toast.error(res?.message || 'Gagal memproses perubahan tagihan.')
+    return
+  }
+
+  isReasonModalOpen.value = false
+  applyUpdatedBill(res.data)
+  toast.success(res.message)
+}
+
+async function handleConfirmBill() {
+  if (!visitIdParam.value) return
+  const res = await confirmBill(visitIdParam.value)
+  if (!res.success) {
+    toast.error(res.message)
+    return
+  }
+  applyUpdatedBill(res.data)
+  toast.success(res.message)
+}
+
+async function handleConfirmVerify(payload) {
+  const res = await verifyClaim(payload.visitId, {
+    claimStatus: payload.claimStatus,
+    notes: payload.notes,
+  })
+  if (!res.success) {
+    toast.error(res.message)
+    return
+  }
   isVerifyModalOpen.value = false
-  toast.error(res.message || BILLING_READ_ONLY_MESSAGE)
+  applyUpdatedBill(res.data)
+  toast.success(res.message)
+}
+
+async function handleConfirmPayment(payload) {
+  const res = await processPayment(payload.visitId, {
+    payment_method: payload.payment_method,
+    amount: payload.amount,
+    tendered_amount: payload.tendered_amount,
+    reference_number: payload.reference_number,
+    notes: payload.notes,
+  })
+  if (!res.success) {
+    toast.error(res.message)
+    return
+  }
+  isPaymentModalOpen.value = false
+  applyUpdatedBill(res.data)
+  toast.success(res.message)
+  if (res.meta?.payment_id) {
+    await handleOpenReceipt(res.meta.payment_id)
+  }
+}
+
+async function handleOpenInvoice() {
+  if (!visitIdParam.value) return
+  isReceiptModalOpen.value = true
+  receiptLoading.value = true
+  receiptError.value = ''
+  receiptDocument.value = null
+  const res = await fetchInvoiceDocument(visitIdParam.value)
+  receiptLoading.value = false
+  if (!res.success) {
+    receiptError.value = res.message
+    return
+  }
+  receiptDocument.value = res.data
+}
+
+async function handleOpenReceipt(paymentId) {
+  if (!visitIdParam.value) return
+  isReceiptModalOpen.value = true
+  receiptLoading.value = true
+  receiptError.value = ''
+  receiptDocument.value = null
+  const res = await fetchReceiptDocument(visitIdParam.value, paymentId)
+  receiptLoading.value = false
+  if (!res.success) {
+    receiptError.value = res.message
+    return
+  }
+  receiptDocument.value = res.data
+}
+
+async function handleReconcileLegacyHeader(billingId) {
+  if (!visitIdParam.value) return
+  const reason = reconcileReason.value.trim() || `Tautkan header lama #${billingId} ke kunjungan ${activeBill.value?.visit_number}`
+  const res = await reconcileLegacy(visitIdParam.value, { billingId, reason })
+  if (!res.success) {
+    toast.error(res.message)
+    return
+  }
+  reconcileReason.value = ''
+  applyUpdatedBill(res.data)
+  toast.success(res.message)
 }
 
 function handleCallPatient() {
@@ -98,8 +332,8 @@ function handleCallPatient() {
 <template>
   <div class="flex min-w-0 flex-col gap-5">
     <BasePageHeader
-      title="Billing Order"
-      description="Rincian tagihan terverifikasi per kunjungan pasien (mode baca saja)."
+      title="Billing &amp; Kasir Rawat Jalan"
+      description="Pembentukan tagihan, koreksi, konfirmasi komponen, pembayaran, kuitansi, dan riwayat audit per kunjungan."
       :breadcrumbs="['Pelayanan Klinis', 'Billing Rawat Jalan', activeBill?.visit_number || 'Detail']"
     >
       <template #actions>
@@ -133,6 +367,34 @@ function handleCallPatient() {
     </div>
 
     <template v-else-if="activeBill">
+      <BaseAlert v-if="activeBill.needs_reconciliation" tone="warning">
+        <div class="space-y-3">
+          <div>
+            <strong>Membutuhkan Rekonsiliasi Header Lama:</strong> {{ activeBill.reconciliation_reason }}
+          </div>
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <input
+              v-model="reconcileReason"
+              type="text"
+              placeholder="Catatan penautan header lama ke kunjungan ini..."
+              class="flex-1 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-fg"
+            />
+            <div class="flex flex-wrap gap-2">
+              <BaseButton
+                v-for="amb in activeBill.ambiguous_billings"
+                :key="amb.id"
+                size="sm"
+                variant="primary"
+                :loading="mutating"
+                @click="handleReconcileLegacyHeader(amb.id)"
+              >
+                Tautkan Header #{{ amb.id }} ({{ amb.no_invoice || 'Tanpa Invoice' }}) ke Visit Ini
+              </BaseButton>
+            </div>
+          </div>
+        </div>
+      </BaseAlert>
+
       <section class="overflow-hidden rounded-xl border border-line bg-surface">
         <div class="flex flex-col gap-4 border-b border-line p-5 lg:flex-row lg:items-center lg:justify-between">
           <div class="flex items-start gap-4">
@@ -151,14 +413,21 @@ function handleCallPatient() {
                 >
                   {{ activeBill.status }}
                 </span>
+                <span
+                  class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                  :class="getBillingBadgeClass(activeBill.bill_status === 'confirmed' ? 'success' : activeBill.bill_status === 'cancelled' ? 'danger' : 'neutral')"
+                >
+                  {{ activeBill.bill_status === 'confirmed' ? 'Komponen Terkonfirmasi' : activeBill.bill_status === 'cancelled' ? 'Dibatalkan' : 'Belum Dikonfirmasi' }}
+                </span>
               </div>
               <p class="text-xs text-fg-muted">
                 {{ activeBill.polyclinic }} &bull; Antrean {{ activeBill.queue_number }} &bull;
-                {{ activeBill.guarantor_type }} ({{ activeBill.guarantor_detail }})
+                {{ activeBill.guarantor_type }} ({{ getClaimStatusLabel(activeBill.guarantor_claim_status) }})
               </p>
               <p class="text-xs text-fg-muted">
-                DPJP: {{ activeBill.doctor }} &bull; Subtotal Terverifikasi Server:
-                <strong class="font-mono text-fg">{{ formatRupiah(serverSummary.verified_subtotal) }}</strong>
+                DPJP: {{ activeBill.doctor }} &bull;
+                <span v-if="activeBill.invoice_number">Invoice <strong class="font-mono text-fg">{{ activeBill.invoice_number }}</strong> &bull; </span>
+                Total Bersih: <strong class="font-mono text-fg">{{ formatRupiah(activeBill.net_total) }}</strong>
               </p>
             </div>
           </div>
@@ -197,13 +466,20 @@ function handleCallPatient() {
         <div class="p-5">
           <BillingOrdersTab
             v-if="activeTab === 'orders'"
+            :bill="activeBill"
             :orders="orderList"
             :server-summary="serverSummary"
-            :read-only-mode="activeBill.read_only_mode"
-            :payment-enabled="activeBill.payment_enabled"
-            @print-order="isReceiptModalOpen = true"
+            :mutating="mutating"
+            @generate-bill="handleGenerateBill"
+            @add-charge="handleOpenAddCharge"
+            @edit-item="handleOpenEditItem"
+            @cancel-item="handleOpenCancelItem"
+            @edit-discount="handleOpenEditDiscount"
+            @confirm-bill="handleConfirmBill"
             @open-verify="isVerifyModalOpen = true"
-            @submit-payment="handleReadOnlyAction('payment')"
+            @submit-payment="isPaymentModalOpen = true"
+            @print-invoice="handleOpenInvoice"
+            @cancel-bill="handleOpenCancelBill"
             @cancel="router.push({ name: 'clinical.billing' })"
           />
 
@@ -213,25 +489,146 @@ function handleCallPatient() {
             :title="activeCategoryTabConfig.label"
             :jenis-match="activeCategoryTabConfig.jenisMatch"
             :orders="orderList"
-            :read-only-mode="activeBill.read_only_mode"
           />
+        </div>
+      </section>
+
+      <!-- Riwayat Pembayaran & Cetak / Pembalikan Kuitansi -->
+      <section v-if="activeBill.payments && activeBill.payments.length > 0" class="rounded-xl border border-line bg-surface p-5">
+        <div class="mb-3 flex items-center justify-between">
+          <h3 class="text-sm font-bold text-fg">Riwayat Pembayaran &amp; Kuitansi Kunjungan</h3>
+          <span class="text-xs text-fg-muted">{{ activeBill.payments.length }} transaksi</span>
+        </div>
+        <div class="overflow-x-auto rounded-lg border border-line">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-canvas text-fg-muted">
+              <tr>
+                <th class="px-3 py-2">No. Kuitansi</th>
+                <th class="px-3 py-2">Waktu</th>
+                <th class="px-3 py-2">Metode &amp; Ref</th>
+                <th class="px-3 py-2 text-right">Nominal</th>
+                <th class="px-3 py-2 text-right">Kembalian</th>
+                <th class="px-3 py-2">Kasir</th>
+                <th class="px-3 py-2">Status</th>
+                <th class="px-3 py-2 text-center">Aksi</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-line">
+              <tr v-for="p in activeBill.payments" :key="p.id">
+                <td class="px-3 py-2 font-mono font-semibold text-fg">{{ p.receipt_number }}</td>
+                <td class="px-3 py-2 font-mono text-fg-muted">{{ p.payment_date }}</td>
+                <td class="px-3 py-2">
+                  <span>{{ p.payment_method }}</span>
+                  <span v-if="p.reference_number" class="ml-1 font-mono text-fg-muted">({{ p.reference_number }})</span>
+                </td>
+                <td class="px-3 py-2 text-right font-mono font-bold text-fg">{{ formatRupiah(p.amount) }}</td>
+                <td class="px-3 py-2 text-right font-mono text-fg-muted">{{ formatRupiah(p.change_amount) }}</td>
+                <td class="px-3 py-2">{{ p.cashier_name }}</td>
+                <td class="px-3 py-2">
+                  <span
+                    class="inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                    :class="getBillingBadgeClass(p.status === 'posted' ? 'success' : 'neutral')"
+                  >
+                    {{ p.status === 'posted' ? 'Sah' : 'Dibalikkan' }}
+                  </span>
+                  <div v-if="p.reversal_reason" class="mt-0.5 text-[11px] text-fg-muted">
+                    {{ p.reversal_reason }}
+                  </div>
+                </td>
+                <td class="px-3 py-2 text-center">
+                  <div v-if="p.status === 'posted'" class="flex items-center justify-center gap-1">
+                    <BaseButton size="sm" variant="secondary" @click="handleOpenReceipt(p.id)">
+                      <Printer class="size-3.5" aria-hidden="true" />
+                      <span>Kuitansi</span>
+                    </BaseButton>
+                    <BaseButton
+                      v-if="activeBill.permissions?.can_reverse !== false"
+                      size="sm"
+                      variant="ghost-danger"
+                      :disabled="mutating"
+                      @click="handleOpenReversePayment(p)"
+                    >
+                      <RotateCcw class="size-3.5" aria-hidden="true" />
+                      <span>Balikkan</span>
+                    </BaseButton>
+                  </div>
+                  <span v-else class="text-fg-muted">Tidak aktif</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Komponen Dibatalkan & Jejak Audit -->
+      <section v-if="(activeBill.audit_logs && activeBill.audit_logs.length > 0) || (activeBill.cancelled_items && activeBill.cancelled_items.length > 0)" class="rounded-xl border border-line bg-surface p-5">
+        <div class="mb-3 flex items-center gap-2">
+          <History class="size-4 text-fg-muted" aria-hidden="true" />
+          <h3 class="text-sm font-bold text-fg">Riwayat Perubahan, Pembatalan &amp; Audit Log</h3>
+        </div>
+        <div class="space-y-2 text-xs">
+          <div
+            v-for="log in activeBill.audit_logs"
+            :key="log.id"
+            class="flex flex-col gap-1 rounded-lg border border-line bg-canvas px-3 py-2 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div>
+              <span class="font-semibold text-fg">[{{ log.action }}]</span>
+              <span class="ml-1 text-fg">{{ log.reason || 'Perubahan data billing' }}</span>
+              <div class="text-[11px] text-fg-muted">Oleh: {{ log.actor_name || 'Kasir' }}</div>
+            </div>
+            <span class="font-mono text-[11px] text-fg-muted">{{ log.created_at }}</span>
+          </div>
         </div>
       </section>
     </template>
 
-    <BillingReceiptModal
-      :is-open="isReceiptModalOpen"
+    <BillingPaymentModal
+      :is-open="isPaymentModalOpen"
       :bill="activeBill"
-      @close="isReceiptModalOpen = false"
-      @print="() => { isReceiptModalOpen = false; toast.success('Pratinjau tagihan read-only disiapkan untuk cetak.') }"
+      :payment-enabled="Boolean(activeBill?.payment_enabled)"
+      :submitting="mutating"
+      @close="isPaymentModalOpen = false"
+      @confirm="handleConfirmPayment"
     />
 
     <BillingVerifyModal
       :is-open="isVerifyModalOpen"
       :bill="activeBill"
       :payment-enabled="Boolean(activeBill?.payment_enabled)"
+      :submitting="mutating"
       @close="isVerifyModalOpen = false"
-      @confirm="handleReadOnlyAction('verify')"
+      @confirm="handleConfirmVerify"
+    />
+
+    <BillingChargeModal
+      :is-open="isChargeModalOpen"
+      :editing-item="editingOrderItem"
+      :submitting="mutating"
+      @close="isChargeModalOpen = false"
+      @save="handleSaveChargeModal"
+    />
+
+    <BillingReasonModal
+      :is-open="isReasonModalOpen"
+      :mode="reasonModalState.mode"
+      :title="reasonModalState.title"
+      :description="reasonModalState.description"
+      :initial-discount="Number(activeBill?.bill_discount ?? 0)"
+      :max-discount="Number(activeBill?.verified_subtotal ?? 0)"
+      :min-reason-length="reasonModalState.minLen"
+      :submitting="mutating"
+      @close="isReasonModalOpen = false"
+      @confirm="handleConfirmReasonModal"
+    />
+
+    <BillingReceiptModal
+      :is-open="isReceiptModalOpen"
+      :document-data="receiptDocument"
+      :bill="activeBill"
+      :loading="receiptLoading"
+      :error="receiptError"
+      @close="isReceiptModalOpen = false"
     />
   </div>
 </template>

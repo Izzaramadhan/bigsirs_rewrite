@@ -21,12 +21,21 @@ vi.mock('@/services/billing/billing.service', () => ({
   billingService: {
     list: vi.fn(),
     get: vi.fn(),
+    generate: vi.fn(),
+    confirm: vi.fn(),
+    storePayment: vi.fn(),
+    verifyClaim: vi.fn(),
+    history: vi.fn(),
+    getInvoice: vi.fn(),
+    getReceipt: vi.fn(),
+    exportCsv: vi.fn(),
   },
 }))
 
 vi.mock('@/services/lookup.service', () => ({
   default: {
     getPolyclinics: vi.fn(),
+    getProcedures: vi.fn(),
   },
 }))
 
@@ -50,17 +59,31 @@ const sampleBill = {
   exam_status: 'Sudah Dilayani',
   pharmacy_status: 'Sudah Diterima',
   status: 'Dibayar Sebagian',
+  bill_status: 'confirmed',
+  guarantor_claim_status: 'not_required',
+  needs_reconciliation: false,
+  gross_subtotal: 125000,
+  detail_discount_total: 0,
   verified_subtotal: 125000,
   total_amount: 125000,
+  bill_discount: 5000,
   recorded_discount: 5000,
+  net_total: 120000,
   paid_amount: 50000,
   remaining_balance: 70000,
   unpriced_item_count: 0,
-  read_only_mode: true,
-  payment_enabled: false,
+  unbilled_priced_count: 0,
+  can_confirm: false,
+  can_pay: true,
+  can_cancel_bill: false,
+  permissions: { can_write: true, can_cancel: true, can_reverse: true },
+  read_only_mode: false,
+  payment_enabled: true,
   items: [
     {
       id: 'BD-1',
+      billing_detail_id: 1,
+      source: 'trx_billing_detail',
       order_date: '2026-12-10',
       jenis: 'TDK',
       name: 'Konsultasi Dokter',
@@ -69,11 +92,15 @@ const sampleBill = {
       discount: 0,
       subtotal: 50000,
       pricing_status: 'verified',
+      price_stage: 'confirmed',
       is_verified_price: true,
+      editable: false,
       status: 'Lunas',
     },
     {
-      id: 'OBT-2',
+      id: 'BD-2',
+      billing_detail_id: 2,
+      source: 'trx_billing_detail',
       order_date: '2026-12-10',
       jenis: 'OBT',
       name: 'Amoxicillin 500 mg',
@@ -82,20 +109,24 @@ const sampleBill = {
       discount: 0,
       subtotal: 75000,
       pricing_status: 'verified',
+      price_stage: 'confirmed',
       is_verified_price: true,
+      editable: false,
       status: 'Belum Bayar',
     },
   ],
+  payments: [],
+  audit_logs: [],
 }
 
-describe('BillingView & BillingOrderView (Tahap Baca API)', () => {
+describe('BillingView & BillingOrderView (Alur Kasir Operasional)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockRouteParams.id = '21'
     lookupService.getPolyclinics.mockResolvedValue([{ id: 1, name: 'Poliklinik Umum' }])
   })
 
-  it('memuat daftar billing dari API, menampilkan filter lengkap, dan bernavigasi memakai visit_id', async () => {
+  it('memuat daftar billing dari API, menandai integrasi eksternal nonaktif, dan bernavigasi memakai visit_id', async () => {
     billingService.list.mockResolvedValue({
       data: [sampleBill],
       meta: {
@@ -105,8 +136,8 @@ describe('BillingView & BillingOrderView (Tahap Baca API)', () => {
         total: 1,
         from: 1,
         to: 1,
-        read_only_mode: true,
-        payment_enabled: false,
+        read_only_mode: false,
+        payment_enabled: true,
       },
     })
 
@@ -115,9 +146,9 @@ describe('BillingView & BillingOrderView (Tahap Baca API)', () => {
 
     expect(billingService.list).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).toContain('Billing Pasien')
-    expect(wrapper.text()).toContain('Mode Baca Saja')
     expect(wrapper.text()).toContain('Ahmad Pratama')
-    expect(wrapper.text()).toContain('Rp 125.000')
+    expect(wrapper.text()).toContain('Rp 120.000')
+    expect(wrapper.text()).toContain('belum diaktifkan')
 
     await wrapper.find('.btn-action-bill').trigger('click')
     expect(mockPush).toHaveBeenCalledWith({
@@ -126,7 +157,7 @@ describe('BillingView & BillingOrderView (Tahap Baca API)', () => {
     })
   })
 
-  it('merender rincian item order, rekonsiliasi server, dan menonaktifkan tombol pembayaran pada BillingOrderView', async () => {
+  it('merender rincian item order, rekonsiliasi server, dan mengaktifkan tombol bayar saat sudah dikonfirmasi', async () => {
     billingService.get.mockResolvedValue({ data: sampleBill })
 
     const wrapper = mount(BillingOrderView)
@@ -136,10 +167,10 @@ describe('BillingView & BillingOrderView (Tahap Baca API)', () => {
     expect(wrapper.find('.patient-hero-name').text()).toBe('Ahmad Pratama')
     expect(wrapper.text()).toContain('Konsultasi Dokter')
     expect(wrapper.text()).toContain('Amoxicillin 500 mg')
-    expect(wrapper.text()).toContain('Rp 125.000')
+    expect(wrapper.text()).toContain('Rp 120.000')
     expect(wrapper.text()).toContain('Rp 70.000')
 
-    expect(wrapper.find('.btn-submit-order').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('.btn-submit-order').attributes('disabled')).toBeUndefined()
 
     const tabBtns = wrapper.findAll('.billing-tab-btn')
     expect(tabBtns.map((btn) => btn.text().trim())).toEqual([
@@ -148,7 +179,7 @@ describe('BillingView & BillingOrderView (Tahap Baca API)', () => {
       'Resep',
       'Laboratorium',
       'Radiologi',
-      'Ambulance',
+      'Administrasi & Lainnya',
     ])
 
     await tabBtns[2].trigger('click')
