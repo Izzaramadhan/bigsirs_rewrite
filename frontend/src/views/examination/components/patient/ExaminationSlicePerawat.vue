@@ -39,8 +39,8 @@ const props = defineProps({
 const emit = defineEmits(['save']);
 
 const bloodTypes = ['A', 'B', 'AB', 'O', '- (Belum Tahu)'];
-const smokingOptions = ['Tidak', 'Ya', 'Mantan Perokok'];
-const generalConditionOptions = ['Compos mentis', 'Apatis', 'Somnolen', 'Sopor', 'Koma'];
+const smokingOptions = ['Tidak', 'Ya'];
+const generalConditionOptions = ['Compos mentis', 'Somnolen', 'Stupor', 'Koma'];
 
 const syncBloodPressure = () => {
   const sys = String(props.vitals.systole || '').trim();
@@ -65,6 +65,7 @@ const handleSave = () => {
       {{ unavailableReason || 'Form Asesmen Awal Perawat dinonaktifkan karena kunjungan sudah selesai atau data pegawai perawat tidak tersedia.' }}
     </div>
 
+    <fieldset :disabled="disabled || saving || !canSave" class="clinical-readonly-fieldset">
     <!-- Panel 1: TEKANAN DARAH & VITAL SIGN -->
     <div class="perawat-panel">
       <div class="perawat-panel-header">
@@ -307,7 +308,7 @@ const handleSave = () => {
 
       <div class="perawat-panel-body">
         <p class="external-unavailable-note">
-          Unggah berkas pemeriksaan eksternal belum diaktifkan pada Tahap 1.
+          Unggah berkas pemeriksaan eksternal belum diaktifkan karena skema penyimpanan berkas belum terpetakan.
         </p>
       </div>
     </div>
@@ -323,10 +324,21 @@ const handleSave = () => {
         <span>{{ saving ? 'Menyimpan...' : 'Simpan' }}</span>
       </button>
     </div>
+    </fieldset>
   </div>
 </template>
 
 <style scoped>
+.clinical-readonly-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
 .perawat-assessment-wrap {
   display: flex;
   flex-direction: column;

@@ -51,7 +51,10 @@ const selectVisit = (id) => {
             <span class="detail-time-label font-mono">{{ selectedVisit.visit_datetime }}</span>
             <h3 class="detail-unit-heading">{{ selectedVisit.units.join(' / ') }}</h3>
           </div>
-          <span class="detail-doctor-chip">{{ selectedVisit.doctor }}</span>
+          <div class="detail-top-meta">
+            <span v-if="selectedVisit.status" class="detail-status-chip">{{ selectedVisit.status }}</span>
+            <span class="detail-doctor-chip">{{ selectedVisit.doctor }}</span>
+          </div>
         </div>
 
         <div class="detail-grid">
@@ -66,8 +69,15 @@ const selectVisit = (id) => {
           <div class="detail-block">
             <span class="detail-label">A • Asesmen & Diagnosis</span>
             <p class="detail-text">
-              <strong>{{ selectedVisit.diagnosis }}</strong><br />
-              {{ selectedVisit.assessment }}
+              <strong>{{ selectedVisit.diagnosis }}</strong>
+              <template v-if="selectedVisit.diagnoses?.length > 1">
+                <br />
+                <span>Diagnosis tercatat: {{ selectedVisit.diagnoses.join('; ') }}</span>
+              </template>
+              <template v-if="selectedVisit.assessment && selectedVisit.assessment !== '-'">
+                <br />
+                {{ selectedVisit.assessment }}
+              </template>
             </p>
           </div>
           <div class="detail-block">
@@ -211,6 +221,22 @@ const selectVisit = (id) => {
   font-size: 0.96rem;
   font-weight: 700;
   color: var(--color-text-navy);
+}
+
+.detail-top-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.detail-status-chip {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #0369a1;
+  background: #e0f2fe;
+  padding: 0.25rem 0.65rem;
+  border-radius: 9999px;
 }
 
 .detail-doctor-chip {

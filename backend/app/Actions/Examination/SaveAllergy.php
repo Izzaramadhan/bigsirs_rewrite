@@ -43,6 +43,7 @@ final class SaveAllergy
             }
 
             $patient = $visit->admission?->patient;
+            $person = null;
             if ($patient instanceof Patient) {
                 $patient->alergi = $patientStatus;
                 $patient->ket_alergi = $note;
@@ -50,19 +51,31 @@ final class SaveAllergy
 
                 $person = $patient->person;
                 if ($person instanceof MasterPersonIndex) {
+                    // Pertahankan alergi_obat & alergi_makanan yang sudah ada; hanya sinkronkan alergi_lainnya.
                     $person->alergi_lainnya = $note;
                     $person->save();
                 }
             }
 
+            $freshClinical = ClinicalExamination::query()
+                ->where('id_visit', $visit->id)
+                ->where('status', 1)
+                ->orderByDesc('id')
+                ->first();
+            $resolved = AllergyResolver::resolve($freshClinical, $patient, $person);
+
             return [
                 'visit_id' => $visit->id,
                 'admission_id' => $visit->id_admisi,
                 'patient_id' => $patient?->id,
-                'has_allergy' => $hasAllergy,
-                'status' => $patientStatus,
-                'allergy_note' => $note,
-                'notes' => $note,
+                'has_allergy' => $resolved['has_allergy'],
+                'status' => $resolved['status'],
+                'allergy_note' => $resolved['note'],
+                'notes' => $resolved['note'],
+                'allergy_source' => $resolved['source'],
+                'drug_allergy' => $resolved['drug_allergy'],
+                'food_allergy' => $resolved['food_allergy'],
+                'other_allergy' => $resolved['other_allergy'],
             ];
         });
     }

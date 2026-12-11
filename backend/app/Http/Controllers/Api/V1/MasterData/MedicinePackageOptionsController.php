@@ -13,6 +13,11 @@ final class MedicinePackageOptionsController
     public function __invoke(ListMedicinePackageOptionsRequest $request): JsonResponse
     {
         $query = MedicinePackage::query()
+            ->with([
+                'items:id,id_ref_paket_obat,id_ref_obat,jumlah,sub_total,status',
+                'items.medicine:id,kode,nama,id_satuan_obat,harga_jual,status',
+                'items.medicine.unit:id,nama',
+            ])
             ->select(['id', 'nama', 'harga', 'jumlah', 'status']);
 
         return LookupCollection::response($request->paginate($query), MedicinePackageOptionResource::class, $request);

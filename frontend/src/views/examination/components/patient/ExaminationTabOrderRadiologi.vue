@@ -1,156 +1,186 @@
 <script setup>
-import { ref, computed, watch } from 'vue';
+import { ref, computed } from 'vue'
 
 const props = defineProps({
-  orders: {
-    type: Object,
-    required: true
+  radiologyOrders: {
+    type: Array,
+    default: () => [],
   },
   radiologyCatalog: {
-    type: Object,
-    default: () => ({ umum: [], koas: [] })
+    type: Array,
+    default: () => [],
   },
   radiologyHistory: {
     type: Array,
-    default: () => []
-  }
-});
-
-const emit = defineEmits(['save-radiology-order', 'remove-order']);
-
-const selectedCodes = ref([]);
-const sectionErrors = ref({ umum: '', koas: '' });
-
-const sectionsConfig = computed(() => [
-  {
-    key: 'umum',
-    title: 'ORDER ITEM RADIOLOGI UMUM/RESIDEN',
-    keterangan: 'Umum/Residen',
-    btnClass: 'btn-save-rad-umum',
-    categories: Array.isArray(props.radiologyCatalog?.umum) ? props.radiologyCatalog.umum : []
+    default: () => [],
   },
-  {
-    key: 'koas',
-    title: 'ORDER ITEM RADIOLOGI KOAS',
-    keterangan: 'Koas',
-    btnClass: 'btn-save-rad-koas',
-    categories: Array.isArray(props.radiologyCatalog?.koas) ? props.radiologyCatalog.koas : []
-  }
-]);
+  defaultDoctorId: {
+    type: [Number, String],
+    default: null,
+  },
+  saving: {
+    type: Boolean,
+    default: false,
+  },
+  disabled: {
+    type: Boolean,
+    default: false,
+  },
+})
 
-const catalogFlatMap = computed(() => {
-  const map = new Map();
+const emit = defineEmits(['save-radiology-order', 'cancel-radiology-order'])
+
+const selectedGroupIds = ref([])
+const editingRadiologyId = ref(null)
+const notes = ref('')
+const sectionErrors = ref({ umum: '', koas: '' })
+
+const activeGroups = computed(() =>
+  (Array.isArray(props.radiologyCatalog) ? props.radiologyCatalog : []).filter(
+    (g) => g && g.id && (g.is_active === undefined || g.is_active),
+  ),
+)
+
+const sectionsConfig = computed(() => {
+  const buildGrouped = (items) => {
+    const map = new Map()
+    items.forEach((group) => {
+      const catName = group.category?.name || 'Radiologi'
+      if (!map.has(catName)) {
+        map.set(catName, {
+          id: `RAD-CAT-${catName}`,
+          category: catName,
+          items: [],
+        })
+      }
+      map.get(catName).items.push({
+        groupId: Number(group.id),
+        name: group.name,
+        typeName: group.type?.name || 'Umum/Residen',
+        price: (Number(group.price) || 0) + (Number(group.interpretation_price) || 0),
+      })
+    })
+    return Array.from(map.values())
+  }
+
+  const koasItems = activeGroups.value.filter((g) =>
+    String(g.type?.name || '').toLowerCase().includes('koas'),
+  )
+  const umumItems = activeGroups.value.filter(
+    (g) => !String(g.type?.name || '').toLowerCase().includes('koas'),
+  )
+
+  const list = [
+    {
+      key: 'umum',
+      title: 'ORDER ITEM RADIOLOGI UMUM/RESIDEN',
+      keterangan: 'Umum/Residen',
+      btnClass: 'btn-save-rad-umum',
+      categories: buildGrouped(umumItems),
+    },
+  ]
+  if (koasItems.length > 0) {
+    list.push({
+      key: 'koas',
+      title: 'ORDER ITEM RADIOLOGI KOAS',
+      keterangan: 'Koas',
+      btnClass: 'btn-save-rad-koas',
+      categories: buildGrouped(koasItems),
+    })
+  }
+  return list
+})
+
+const groupMetaMap = computed(() => {
+  const map = new Map()
   sectionsConfig.value.forEach((sec) => {
     sec.categories.forEach((cat) => {
       cat.items.forEach((it) => {
-        map.set(it.code, {
-          code: it.code,
+        map.set(it.groupId, {
+          groupId: it.groupId,
           name: it.name,
           category: cat.category,
           section: sec.key,
-          keterangan: sec.keterangan,
-          price: it.price || 165000
-        });
-      });
-    });
-  });
-  return map;
-});
+          keterangan: it.typeName || sec.keterangan,
+          price: it.price,
+        })
+      })
+    })
+  })
+  return map
+})
 
-const resolveEntryCode = (entry) => {
-  if (entry.code && catalogFlatMap.value.has(entry.code)) return entry.code;
-  for (const [k, meta] of catalogFlatMap.value.entries()) {
-    if (
-      meta.name === entry.item &&
-      (!entry.category || meta.category === entry.category) &&
-      (!entry.section || meta.section === entry.section)
-    ) {
-      return k;
-    }
-  }
-  return null;
-};
+const selectedRows = computed(() =>
+  selectedGroupIds.value.map((id) => groupMetaMap.value.get(Number(id))).filter(Boolean),
+)
 
-// Safe diff hydration so local unsaved toggles in either section are preserved
-watch(
-  () => props.orders?.radiology,
-  (existingRad, prevRad) => {
-    const nextCodes = Array.isArray(existingRad) ? existingRad.map(resolveEntryCode).filter(Boolean) : [];
-    if (prevRad === undefined) {
-      selectedCodes.value = Array.from(new Set(nextCodes));
-      return;
-    }
-    const prevCodes = new Set(Array.isArray(prevRad) ? prevRad.map(resolveEntryCode).filter(Boolean) : []);
-    const nextSet = new Set(nextCodes);
-    const merged = selectedCodes.value.filter((c) => !prevCodes.has(c) || nextSet.has(c));
-    nextCodes.forEach((c) => {
-      if (!prevCodes.has(c) && !merged.includes(c)) merged.push(c);
-    });
-    selectedCodes.value = merged;
-  },
-  { immediate: true }
-);
+const formatCurrency = (val) =>
+  new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    minimumFractionDigits: 0,
+  }).format(Number(val) || 0)
 
-const selectedRows = computed(() => {
-  return selectedCodes.value
-    .map((code) => catalogFlatMap.value.get(code))
-    .filter(Boolean);
-});
+const countSelectedBySection = (sectionKey) =>
+  selectedRows.value.filter((row) => row.section === sectionKey).length
 
-const countSelectedBySection = (sectionKey) => {
-  return selectedRows.value.filter((row) => row.section === sectionKey).length;
-};
-
-const toggleItem = (code, sectionKey) => {
-  sectionErrors.value = { ...sectionErrors.value, [sectionKey]: '' };
-  if (selectedCodes.value.includes(code)) {
-    selectedCodes.value = selectedCodes.value.filter((c) => c !== code);
+const toggleGroup = (groupId, sectionKey) => {
+  if (props.disabled || props.saving) return
+  sectionErrors.value = { ...sectionErrors.value, [sectionKey]: '' }
+  const numId = Number(groupId)
+  if (selectedGroupIds.value.includes(numId)) {
+    selectedGroupIds.value = selectedGroupIds.value.filter((id) => id !== numId)
   } else {
-    selectedCodes.value = [...selectedCodes.value, code];
+    selectedGroupIds.value = [...selectedGroupIds.value, numId]
   }
-};
+}
 
-const handleRemoveRow = (code) => {
-  selectedCodes.value = selectedCodes.value.filter((c) => c !== code);
-  const existing = (props.orders?.radiology || []).find(
-    (entry) => resolveEntryCode(entry) === code
-  );
-  if (existing) {
-    emit('remove-order', { bucket: 'radiology', id: existing.id });
-  }
-};
+const handleRemoveDraftRow = (groupId) => {
+  selectedGroupIds.value = selectedGroupIds.value.filter((id) => id !== Number(groupId))
+}
+
+const resetDraft = () => {
+  editingRadiologyId.value = null
+  selectedGroupIds.value = []
+  notes.value = ''
+  sectionErrors.value = { umum: '', koas: '' }
+}
+
+const loadOrderIntoDraft = (order) => {
+  if (props.disabled || props.saving || !order?.can_edit) return
+  resetDraft()
+  editingRadiologyId.value = order.id
+  notes.value = order.notes || ''
+  selectedGroupIds.value = Array.from(
+    new Set((Array.isArray(order.items) ? order.items : []).map((it) => Number(it.group_id)).filter(Boolean)),
+  )
+}
 
 const handleSaveSection = (sec) => {
-  const sectionRows = selectedRows.value.filter((row) => row.section === sec.key);
+  if (props.disabled || props.saving) return
+  const sectionRows = selectedRows.value.filter((row) => row.section === sec.key)
   if (sectionRows.length === 0) {
     sectionErrors.value = {
       ...sectionErrors.value,
-      [sec.key]: `Pilih minimal 1 pemeriksaan pada ${sec.title}.`
-    };
-    return;
+      [sec.key]: `Pilih minimal 1 pemeriksaan pada ${sec.title}.`,
+    }
+    return
   }
 
-  sectionErrors.value = { ...sectionErrors.value, [sec.key]: '' };
-  const nowTime = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-  const entries = sectionRows.map((row, idx) => ({
-    id: `RAD-${Date.now()}-${idx}-${row.code}`,
-    code: row.code,
-    item: row.name,
-    group: row.name,
-    category: row.category,
-    section: sec.key,
-    note: sec.keterangan,
-    price: row.price || 165000,
-    priority: 'Rutin',
-    ordered_at: nowTime
-  }));
-
+  sectionErrors.value = { ...sectionErrors.value, [sec.key]: '' }
   emit('save-radiology-order', {
-    section: sec.key,
-    sectionTitle: sec.title,
-    entries
-  });
-};
+    radiologyId: editingRadiologyId.value,
+    payload: {
+      doctor_id: props.defaultDoctorId ? Number(props.defaultDoctorId) : null,
+      notes: notes.value.trim() || sec.keterangan,
+      items: sectionRows.map((row) => ({
+        group_id: row.groupId,
+        note: sec.keterangan,
+      })),
+    },
+    onSuccess: resetDraft,
+  })
+}
 </script>
 
 <template>
@@ -173,6 +203,53 @@ const handleSaveSection = (sec) => {
       </div>
     </div>
 
+    <!-- Saved Radiology Orders for Current Visit -->
+    <div v-if="radiologyOrders.length > 0" class="rad-card">
+      <div class="rad-card-header">
+        <span class="rad-card-title">ORDER RADIOLOGI TERSIMPAN ({{ radiologyOrders.length }})</span>
+      </div>
+      <div class="rad-history-body">
+        <div v-for="ord in radiologyOrders" :key="ord.id" class="saved-rad-box">
+          <div class="saved-rad-head">
+            <div class="saved-rad-meta">
+              <span class="font-mono font-bold">#{{ ord.id }}</span>
+              <span class="cw-pill cw-pill--primary">{{ ord.status_pemeriksaan }}</span>
+              <span class="font-mono font-bold">Estimasi: {{ formatCurrency(ord.estimated_total) }}</span>
+            </div>
+            <div class="saved-rad-actions">
+              <button
+                type="button"
+                class="cw-btn-secondary"
+                :disabled="disabled || saving || !ord.can_edit"
+                @click="loadOrderIntoDraft(ord)"
+              >
+                Ubah
+              </button>
+              <button
+                type="button"
+                class="cw-btn-danger-icon"
+                :disabled="disabled || saving || !ord.can_cancel"
+                @click="emit('cancel-radiology-order', ord.id)"
+              >
+                Batalkan
+              </button>
+            </div>
+          </div>
+          <ul class="saved-rad-items">
+            <li v-for="it in ord.items" :key="it.id">
+              <strong>{{ it.group_name }}</strong>
+              <span v-if="it.category_name"> ({{ it.category_name }})</span>
+              <span class="font-mono"> &bull; {{ formatCurrency(it.price) }}</span>
+              <span v-if="it.interpretasi === 1" class="cw-pill cw-pill--primary">Sudah Diinterpretasi</span>
+            </li>
+          </ul>
+          <p v-if="!ord.can_edit" class="rad-history-empty" style="margin: 0.35rem 0 0;">
+            Order radiologi sudah diperiksa/diinterpretasi atau terintegrasi dan tidak dapat diubah/dibatalkan.
+          </p>
+        </div>
+      </div>
+    </div>
+
     <!-- Section 2: 5-Column Summary Table (No | Grup | Kategori | Keterangan | Aksi) -->
     <div class="cw-table-wrap rad-summary-wrap">
       <table class="cw-table rad-summary-table">
@@ -182,14 +259,15 @@ const handleSaveSection = (sec) => {
             <th>Grup</th>
             <th>Kategori</th>
             <th>Keterangan</th>
+            <th>Tarif</th>
             <th class="col-aksi">Aksi</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="selectedRows.length === 0">
-            <td colspan="5" class="rad-empty-cell">Data Tidak Ada</td>
+            <td colspan="6" class="rad-empty-cell">Data Tidak Ada</td>
           </tr>
-          <tr v-for="(row, idx) in selectedRows" v-else :key="row.code">
+          <tr v-for="(row, idx) in selectedRows" v-else :key="row.groupId">
             <td class="font-mono col-no">{{ idx + 1 }}</td>
             <td class="font-semibold">{{ row.name }}</td>
             <td>{{ row.category }}</td>
@@ -201,11 +279,13 @@ const handleSaveSection = (sec) => {
                 {{ row.keterangan }}
               </span>
             </td>
+            <td class="font-mono">{{ formatCurrency(row.price) }}</td>
             <td class="col-aksi">
               <button
                 type="button"
                 class="cw-btn-danger-icon"
-                @click="handleRemoveRow(row.code)"
+                :disabled="disabled || saving"
+                @click="handleRemoveDraftRow(row.groupId)"
               >
                 Hapus
               </button>
@@ -215,7 +295,16 @@ const handleSaveSection = (sec) => {
       </table>
     </div>
 
-    <!-- Section 3 & 4: ORDER ITEM RADIOLOGI UMUM/RESIDEN & ORDER ITEM RADIOLOGI KOAS -->
+    <!-- Section 3 & 4: ORDER ITEM RADIOLOGI -->
+    <div v-if="editingRadiologyId" class="rad-card">
+      <div class="rad-card-header">
+        <span class="rad-card-title">MODE UBAH ORDER RADIOLOGI #{{ editingRadiologyId }}</span>
+        <button type="button" class="cw-btn-secondary" :disabled="saving" @click="resetDraft">
+          Batal Edit
+        </button>
+      </div>
+    </div>
+
     <div
       v-for="sec in sectionsConfig"
       :key="sec.key"
@@ -230,7 +319,10 @@ const handleSaveSection = (sec) => {
       </div>
 
       <div class="rad-card-body">
-        <div class="rad-categories-grid">
+        <div v-if="sec.categories.length === 0" class="rad-history-empty" style="padding: 1rem 0;">
+          Belum ada grup radiologi aktif pada Master Data.
+        </div>
+        <div v-else class="rad-categories-grid">
           <div
             v-for="cat in sec.categories"
             :key="cat.id"
@@ -241,17 +333,21 @@ const handleSaveSection = (sec) => {
             <div class="rad-items-list">
               <label
                 v-for="item in cat.items"
-                :key="item.code"
+                :key="item.groupId"
                 class="rad-check-row"
               >
                 <input
                   type="checkbox"
                   class="rad-checkbox"
-                  :value="item.code"
-                  :checked="selectedCodes.includes(item.code)"
-                  @change="toggleItem(item.code, sec.key)"
+                  :value="item.groupId"
+                  :checked="selectedGroupIds.includes(item.groupId)"
+                  :disabled="disabled || saving"
+                  @change="toggleGroup(item.groupId, sec.key)"
                 />
-                <span class="rad-item-label">{{ item.name }}</span>
+                <span class="rad-item-label">
+                  {{ item.name }}
+                  <span class="font-mono" style="font-size: 0.78rem; color: #64748b;">({{ formatCurrency(item.price) }})</span>
+                </span>
               </label>
             </div>
           </div>
@@ -264,6 +360,7 @@ const handleSaveSection = (sec) => {
             type="button"
             class="cw-btn-primary btn-save-rad"
             :class="sec.btnClass"
+            :disabled="disabled || saving"
             @click="handleSaveSection(sec)"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -271,7 +368,7 @@ const handleSaveSection = (sec) => {
               <polyline points="17 21 17 13 7 13 7 21"></polyline>
               <polyline points="7 3 7 8 15 8"></polyline>
             </svg>
-            <span>Simpan</span>
+            <span>{{ saving ? 'Menyimpan...' : editingRadiologyId ? 'Perbarui Order Rad' : 'Simpan' }}</span>
           </button>
         </div>
       </div>
@@ -485,6 +582,48 @@ const handleSaveSection = (sec) => {
     grid-template-columns: minmax(0, 1fr);
     gap: 0.95rem;
   }
+}
+
+.saved-rad-box {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 0.85rem 1rem;
+  margin-bottom: 0.75rem;
+  background: #f8fafc;
+}
+
+.saved-rad-box:last-child {
+  margin-bottom: 0;
+}
+
+.saved-rad-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.45rem;
+}
+
+.saved-rad-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+}
+
+.saved-rad-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.saved-rad-items {
+  margin: 0.25rem 0 0 1.1rem;
+  padding: 0;
+  font-size: 0.84rem;
+  color: #334155;
 }
 </style>
 

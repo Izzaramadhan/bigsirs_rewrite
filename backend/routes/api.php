@@ -7,6 +7,10 @@ use App\Http\Controllers\Api\V1\Auth\LogoutController;
 use App\Http\Controllers\Api\V1\Auth\MeController;
 use App\Http\Controllers\Api\V1\Billing\BillingController;
 use App\Http\Controllers\Api\V1\Examination\ExaminationController;
+use App\Http\Controllers\Api\V1\Examination\ExaminationDiagnosisController;
+use App\Http\Controllers\Api\V1\Examination\ExaminationOperationController;
+use App\Http\Controllers\Api\V1\Examination\ExaminationOrderController;
+use App\Http\Controllers\Api\V1\Examination\ExaminationProcedureController;
 use App\Http\Controllers\Api\V1\Logistics\GoodsIssueController;
 use App\Http\Controllers\Api\V1\Logistics\InvoiceController;
 use App\Http\Controllers\Api\V1\Logistics\PosSaleController;
@@ -209,10 +213,84 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::get('/', [ExaminationController::class, 'index'])->name('index');
                 Route::get('{visit}', [ExaminationController::class, 'show'])->name('show');
                 Route::put('{visit}/status', [ExaminationController::class, 'updateStatus'])->name('status');
+                Route::match(['put', 'post'], '{visit}/assessment', [ExaminationController::class, 'saveAssessment'])->name('assessment.save');
                 Route::match(['put', 'post'], '{visit}/vitals', [ExaminationController::class, 'saveVitals'])->name('vitals');
                 Route::match(['put', 'post'], '{visit}/clinical', [ExaminationController::class, 'saveClinical'])->name('clinical');
                 Route::get('{visit}/allergies', [ExaminationController::class, 'allergies'])->name('allergies.show');
                 Route::match(['put', 'post'], '{visit}/allergies', [ExaminationController::class, 'saveAllergies'])->name('allergies.save');
+                Route::get('{visit}/diagnoses', [ExaminationDiagnosisController::class, 'index'])->name('diagnoses.index');
+                Route::post('{visit}/diagnoses', [ExaminationDiagnosisController::class, 'storeIcd10'])->name('diagnoses.store');
+                Route::match(['put', 'patch'], '{visit}/diagnoses/{diagnosis}', [ExaminationDiagnosisController::class, 'updateIcd10'])
+                    ->where(['diagnosis' => '[0-9]+'])
+                    ->name('diagnoses.update');
+                Route::delete('{visit}/diagnoses/{diagnosis}', [ExaminationDiagnosisController::class, 'destroyIcd10'])
+                    ->where(['diagnosis' => '[0-9]+'])
+                    ->name('diagnoses.destroy');
+                Route::post('{visit}/icd9', [ExaminationDiagnosisController::class, 'storeIcd9'])->name('icd9.store');
+                Route::match(['put', 'patch'], '{visit}/icd9/{icd9}', [ExaminationDiagnosisController::class, 'updateIcd9'])
+                    ->where(['icd9' => '[0-9]+'])
+                    ->name('icd9.update');
+                Route::delete('{visit}/icd9/{icd9}', [ExaminationDiagnosisController::class, 'destroyIcd9'])
+                    ->where(['icd9' => '[0-9]+'])
+                    ->name('icd9.destroy');
+                Route::get('{visit}/procedures', [ExaminationProcedureController::class, 'index'])->name('procedures.index');
+                Route::post('{visit}/procedures', [ExaminationProcedureController::class, 'store'])->name('procedures.store');
+                Route::match(['put', 'patch'], '{visit}/procedures/{procedure}', [ExaminationProcedureController::class, 'update'])
+                    ->where(['procedure' => '[0-9]+'])
+                    ->name('procedures.update');
+                Route::delete('{visit}/procedures/{procedure}', [ExaminationProcedureController::class, 'destroy'])
+                    ->where(['procedure' => '[0-9]+'])
+                    ->name('procedures.destroy');
+                Route::get('{visit}/prescriptions', [ExaminationOrderController::class, 'prescriptions'])->name('prescriptions.index');
+                Route::post('{visit}/prescriptions', [ExaminationOrderController::class, 'storePrescription'])->name('prescriptions.store');
+                Route::match(['put', 'patch'], '{visit}/prescriptions/{prescription}', [ExaminationOrderController::class, 'updatePrescription'])
+                    ->where(['prescription' => '[0-9]+'])
+                    ->name('prescriptions.update');
+                Route::delete('{visit}/prescriptions/{prescription}', [ExaminationOrderController::class, 'destroyPrescription'])
+                    ->where(['prescription' => '[0-9]+'])
+                    ->name('prescriptions.destroy');
+                Route::get('{visit}/labs', [ExaminationOrderController::class, 'labs'])->name('labs.index');
+                Route::post('{visit}/labs', [ExaminationOrderController::class, 'storeLab'])->name('labs.store');
+                Route::match(['put', 'patch'], '{visit}/labs/{lab}', [ExaminationOrderController::class, 'updateLab'])
+                    ->where(['lab' => '[0-9]+'])
+                    ->name('labs.update');
+                Route::delete('{visit}/labs/{lab}', [ExaminationOrderController::class, 'destroyLab'])
+                    ->where(['lab' => '[0-9]+'])
+                    ->name('labs.destroy');
+                Route::get('{visit}/radiologies', [ExaminationOrderController::class, 'radiologies'])->name('radiologies.index');
+                Route::post('{visit}/radiologies', [ExaminationOrderController::class, 'storeRadiology'])->name('radiologies.store');
+                Route::match(['put', 'patch'], '{visit}/radiologies/{radiology}', [ExaminationOrderController::class, 'updateRadiology'])
+                    ->where(['radiology' => '[0-9]+'])
+                    ->name('radiologies.update');
+                Route::delete('{visit}/radiologies/{radiology}', [ExaminationOrderController::class, 'destroyRadiology'])
+                    ->where(['radiology' => '[0-9]+'])
+                    ->name('radiologies.destroy');
+                Route::get('{visit}/surgery-schedules', [ExaminationOperationController::class, 'schedules'])->name('surgery-schedules.index');
+                Route::post('{visit}/surgery-schedules', [ExaminationOperationController::class, 'storeSchedule'])->name('surgery-schedules.store');
+                Route::match(['put', 'patch'], '{visit}/surgery-schedules/{schedule}', [ExaminationOperationController::class, 'updateSchedule'])
+                    ->where(['schedule' => '[0-9]+'])
+                    ->name('surgery-schedules.update');
+                Route::delete('{visit}/surgery-schedules/{schedule}', [ExaminationOperationController::class, 'destroySchedule'])
+                    ->where(['schedule' => '[0-9]+'])
+                    ->name('surgery-schedules.destroy');
+                Route::get('{visit}/vk-logs', [ExaminationOperationController::class, 'vkLogs'])->name('vk-logs.index');
+                Route::post('{visit}/vk-logs', [ExaminationOperationController::class, 'storeVkLog'])->name('vk-logs.store');
+                Route::match(['put', 'patch'], '{visit}/vk-logs/{vkLog}', [ExaminationOperationController::class, 'updateVkLog'])
+                    ->where(['vkLog' => '[0-9]+'])
+                    ->name('vk-logs.update');
+                Route::delete('{visit}/vk-logs/{vkLog}', [ExaminationOperationController::class, 'destroyVkLog'])
+                    ->where(['vkLog' => '[0-9]+'])
+                    ->name('vk-logs.destroy');
+                Route::get('{visit}/surgery-reports', [ExaminationOperationController::class, 'reports'])->name('surgery-reports.index');
+                Route::post('{visit}/surgery-reports', [ExaminationOperationController::class, 'storeReport'])->name('surgery-reports.store');
+                Route::match(['put', 'patch'], '{visit}/surgery-reports/{report}', [ExaminationOperationController::class, 'updateReport'])
+                    ->where(['report' => '[0-9]+'])
+                    ->name('surgery-reports.update');
+                Route::delete('{visit}/surgery-reports/{report}', [ExaminationOperationController::class, 'destroyReport'])
+                    ->where(['report' => '[0-9]+'])
+                    ->name('surgery-reports.destroy');
+                Route::match(['put', 'post'], '{visit}/resume', [ExaminationOperationController::class, 'saveResume'])->name('resume.save');
+                Route::get('{visit}/billing', [ExaminationOperationController::class, 'billingSummary'])->name('billing.show');
             });
         });
 
@@ -339,7 +417,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
             ->middleware('menu:'.implode(',', [Doctor::MENU_LINK, DoctorSchedule::MENU_LINK, Admission::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::get('lookups/specializations', SpecializationOptionsController::class)->name('lookups.specializations')
-            ->middleware('menu:'.implode(',', [Doctor::MENU_LINK, Specialization::MENU_LINK]));
+            ->middleware('menu:'.implode(',', [Doctor::MENU_LINK, Specialization::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::get('lookups/polyclinics', PolyclinicOptionsController::class)->name('lookups.polyclinics')
             ->middleware('menu:'.implode(',', [Polyclinic::MENU_LINK, DoctorSchedule::MENU_LINK, 'masterdata/tindakan/', Admission::MENU_LINK, ClinicalExamination::MENU_LINK, Billing::MENU_LINK]));
@@ -421,19 +499,21 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('lookups/icd9-cms', Icd9CmOptionsController::class)
             ->name('lookups.icd9-cms')
-            ->middleware('menu:'.implode(',', [Icd9Cm::MENU_LINK, MedicalProcedure::MENU_LINK]));
+            ->middleware('menu:'.implode(',', [Icd9Cm::MENU_LINK, MedicalProcedure::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::get('lookups/procedures', MedicalProcedureOptionsController::class)->name('lookups.procedures')
-            ->middleware('menu:'.implode(',', [MedicalProcedure::MENU_LINK, ProcedurePackage::MENU_LINK, ProcedureUserMapping::MENU_LINK]));
+            ->middleware('menu:'.implode(',', [MedicalProcedure::MENU_LINK, ProcedurePackage::MENU_LINK, ProcedureUserMapping::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::middleware('menu:'.ProcedurePackage::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['procedure_package' => '[0-9]+'])->group(function () {
                 Route::patch('procedure-packages/{procedure_package}/status', [ProcedurePackageController::class, 'status'])->name('procedure-packages.status');
                 Route::apiResource('procedure-packages', ProcedurePackageController::class);
             });
-
-            Route::get('lookups/procedure-packages', ProcedurePackageOptionsController::class)->name('lookups.procedure-packages');
         });
+
+        Route::get('lookups/procedure-packages', ProcedurePackageOptionsController::class)
+            ->name('lookups.procedure-packages')
+            ->middleware('menu:'.implode(',', [ProcedurePackage::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::middleware('menu:'.ProcedureUserMapping::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['procedure' => '[0-9]+'])->group(function () {
@@ -464,7 +544,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('lookups/laboratory-items', LaboratoryItemOptionsController::class)
             ->name('lookups.laboratory-items')
-            ->middleware('menu:'.implode(',', [LaboratoryItem::MENU_LINK, LaboratoryGroup::MENU_LINK]));
+            ->middleware('menu:'.implode(',', [LaboratoryItem::MENU_LINK, LaboratoryGroup::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::middleware('menu:'.LaboratoryGroup::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['laboratory_group' => '[0-9]+'])->group(function () {
@@ -472,10 +552,11 @@ Route::prefix('v1')->name('v1.')->group(function () {
                     ->name('laboratory-groups.status');
                 Route::apiResource('laboratory-groups', LaboratoryGroupController::class);
             });
-
-            Route::get('lookups/laboratory-groups', LaboratoryGroupOptionsController::class)
-                ->name('lookups.laboratory-groups');
         });
+
+        Route::get('lookups/laboratory-groups', LaboratoryGroupOptionsController::class)
+            ->name('lookups.laboratory-groups')
+            ->middleware('menu:'.implode(',', [LaboratoryGroup::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::middleware('menu:'.RadiologyCategory::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['radiology_category' => '[0-9]+'])->group(function () {
@@ -523,7 +604,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('lookups/radiology-items', RadiologyItemOptionsController::class)
             ->name('lookups.radiology-items')
-            ->middleware('menu:'.RadiologyItem::MENU_LINK);
+            ->middleware('menu:'.implode(',', [RadiologyItem::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::middleware('menu:'.RadiologyGroup::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['radiology_group' => '[0-9]+'])->group(function () {
@@ -535,7 +616,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('lookups/radiology-groups', RadiologyGroupOptionsController::class)
             ->name('lookups.radiology-groups')
-            ->middleware('menu:'.RadiologyGroup::MENU_LINK);
+            ->middleware('menu:'.implode(',', [RadiologyGroup::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::middleware('menu:'.MedicineCategory::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['medicine_category' => '[0-9]+'])->group(function () {
@@ -577,7 +658,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('lookups/medicines', MedicineOptionsController::class)
             ->name('lookups.medicines')
-            ->middleware('menu:'.implode(',', [Medicine::MENU_LINK, MedicinePackage::MENU_LINK, Invoice::MENU_LINK]));
+            ->middleware('menu:'.implode(',', [Medicine::MENU_LINK, MedicinePackage::MENU_LINK, Invoice::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::middleware('menu:'.MedicineRoute::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['medicine_route' => '[0-9]+'])->group(function () {
@@ -613,7 +694,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('lookups/warehouses', WarehouseOptionsController::class)
             ->name('lookups.warehouses')
-            ->middleware('menu:'.implode(',', [Warehouse::MENU_LINK, Polyclinic::MENU_LINK, Invoice::MENU_LINK, StockMutation::MENU_LINK, StockLog::OPNAME_MENU_LINK, GoodsIssue::MENU_LINK, GoodsIssue::POS_SALE_MENU_LINK]));
+            ->middleware('menu:'.implode(',', [Warehouse::MENU_LINK, Polyclinic::MENU_LINK, Invoice::MENU_LINK, StockMutation::MENU_LINK, StockLog::OPNAME_MENU_LINK, GoodsIssue::MENU_LINK, GoodsIssue::POS_SALE_MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::middleware('menu:'.MedicationSigna::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['medication_signa' => '[0-9]+'])->group(function () {
@@ -621,10 +702,11 @@ Route::prefix('v1')->name('v1.')->group(function () {
                     ->name('medication-signas.status');
                 Route::apiResource('medication-signas', MedicationSignaController::class);
             });
-
-            Route::get('lookups/medication-signas', MedicationSignaOptionsController::class)
-                ->name('lookups.medication-signas');
         });
+
+        Route::get('lookups/medication-signas', MedicationSignaOptionsController::class)
+            ->name('lookups.medication-signas')
+            ->middleware('menu:'.implode(',', [MedicationSigna::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::middleware('menu:'.MedicinePackage::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['medicine_package' => '[0-9]+'])->group(function () {
@@ -632,10 +714,11 @@ Route::prefix('v1')->name('v1.')->group(function () {
                     ->name('medicine-packages.status');
                 Route::apiResource('medicine-packages', MedicinePackageController::class);
             });
-
-            Route::get('lookups/medicine-packages', MedicinePackageOptionsController::class)
-                ->name('lookups.medicine-packages');
         });
+
+        Route::get('lookups/medicine-packages', MedicinePackageOptionsController::class)
+            ->name('lookups.medicine-packages')
+            ->middleware('menu:'.implode(',', [MedicinePackage::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::middleware('menu:'.Building::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['building' => '[0-9]+'])->group(function () {
@@ -711,7 +794,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('lookups/beds', BedOptionsController::class)
             ->name('lookups.beds')
-            ->middleware('menu:'.Bed::MENU_LINK);
+            ->middleware('menu:'.implode(',', [Bed::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::middleware('menu:'.Icd10Code::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['icd10' => '[0-9]+'])->group(function () {
@@ -723,7 +806,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('lookups/icd10-codes', Icd10CodeOptionsController::class)
             ->name('lookups.icd10-codes')
-            ->middleware('menu:'.Icd10Code::MENU_LINK);
+            ->middleware('menu:'.implode(',', [Icd10Code::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::middleware('menu:'.FollowUpHandling::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['follow_up_handling' => '[0-9]+'])->group(function () {
@@ -735,7 +818,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('lookups/follow-up-handlings', FollowUpHandlingOptionsController::class)
             ->name('lookups.follow-up-handlings')
-            ->middleware('menu:'.FollowUpHandling::MENU_LINK);
+            ->middleware('menu:'.implode(',', [FollowUpHandling::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::middleware('menu:'.Invoice::MENU_LINK)->group(function () {
             Route::prefix('logistics')->name('logistics.')->where(['invoice' => '[0-9]+'])->group(function () {
@@ -749,7 +832,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('logistics/warehouse-stocks', WarehouseStockController::class)
             ->name('logistics.warehouse-stocks')
-            ->middleware('menu:'.implode(',', [StockMutation::MENU_LINK, GoodsIssue::MENU_LINK, GoodsIssue::POS_SALE_MENU_LINK]));
+            ->middleware('menu:'.implode(',', [StockMutation::MENU_LINK, GoodsIssue::MENU_LINK, GoodsIssue::POS_SALE_MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::middleware('menu:'.StockMutation::MENU_LINK)->group(function () {
             Route::prefix('logistics')->name('logistics.')->where(['mutation' => '[0-9]+'])->group(function () {

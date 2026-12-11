@@ -27,7 +27,7 @@ final class SaveAllergyRequest extends FormRequest
     public function toPayload(): array
     {
         $rawNote = trim((string) ($this->validated('allergy_note') ?? $this->validated('notes') ?? ''));
-        $normalizedEmpty = $rawNote === '' || strtolower($rawNote) === 'tidak ada' || $rawNote === '-';
+        $normalizedEmpty = in_array(strtolower($rawNote), ['', '-', 'tidak', 'tidak ada', 'tidak ada alergi'], true);
 
         return [
             'note' => $normalizedEmpty ? '' : $rawNote,

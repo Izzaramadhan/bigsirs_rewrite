@@ -2,15 +2,18 @@
 
 namespace App\Http\Resources\Examination;
 
+use App\Actions\Examination\AllergyResolver;
 use App\Enums\GuarantorType;
 use App\Models\Admission\Admission;
 use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
 use App\Models\Examination\ClinicalExamination;
 use App\Models\Examination\NursingExamination;
+use App\Models\Examination\Odontogram;
 use App\Models\Examination\VitalSign;
 use App\Models\MasterData\Doctor;
 use App\Models\MasterData\Employee;
+use App\Models\MasterData\FollowUpHandling;
 use App\Models\MasterData\Guarantor;
 use App\Models\MasterData\MasterPersonIndex;
 use App\Models\MasterData\Polyclinic;
@@ -89,12 +92,14 @@ final class ExaminationResource extends JsonResource
             ? $guarantor->type->value
             : ($guarantor !== null ? $guarantor->jenis_asuransi : 'UMUM');
 
-        $patientAllergyNote = '';
-        if ($patient !== null && ($patient->alergi === 'ada' || trim((string) $patient->ket_alergi) !== '')) {
-            $patientAllergyNote = trim((string) $patient->ket_alergi) !== ''
-                ? (string) $patient->ket_alergi
-                : 'Ada alergi tercatat';
-        }
+        $resolvedAllergy = AllergyResolver::resolve(
+            $visit->relationLoaded('clinicalExamination') && $visit->clinicalExamination instanceof ClinicalExamination
+                ? $visit->clinicalExamination
+                : null,
+            $patient,
+            $person,
+        );
+        $patientAllergyNote = $resolvedAllergy['note'];
 
         $poliName = $polyclinic->nama ?? 'Poli Umum';
         $docName = $doctorPerson?->nama;
@@ -171,6 +176,15 @@ final class ExaminationResource extends JsonResource
                 'type' => $guarantorType,
             ],
             'allergy_note' => $patientAllergyNote,
+            'has_allergy' => $resolvedAllergy['has_allergy'],
+            'allergy_info' => [
+                'has_allergy' => $resolvedAllergy['has_allergy'],
+                'status' => $resolvedAllergy['status'],
+                'source' => $resolvedAllergy['source'],
+                'drug_allergy' => $resolvedAllergy['drug_allergy'],
+                'food_allergy' => $resolvedAllergy['food_allergy'],
+                'other_allergy' => $resolvedAllergy['other_allergy'],
+            ],
         ];
 
         $vitalsLoaded = $this->whenLoaded('vitalSign');
@@ -189,7 +203,7 @@ final class ExaminationResource extends JsonResource
                 'weight' => $vital->berat_badan > 0 ? (string) $vital->berat_badan : '',
                 'height' => $vital->tinggi_badan > 0 ? (string) $vital->tinggi_badan : '',
                 'waist_circumference' => $vital->lingkar_pinggang !== null && $vital->lingkar_pinggang > 0 ? (string) $vital->lingkar_pinggang : '',
-                'gcs' => $vital->skor_gcs !== null ? (string) $vital->skor_gcs : 'E4V5M6 (Compos Mentis)',
+                'gcs' => $vital->skor_gcs !== null ? (string) $vital->skor_gcs : '',
                 'imt' => $vital->imt !== '-' ? $vital->imt : '',
                 'blood_type' => $vital->gol_darah !== '-' ? $vital->gol_darah : (($person !== null ? $person->gol_darah : null) ?? '-'),
             ] : null;
@@ -207,11 +221,8 @@ final class ExaminationResource extends JsonResource
             ] : null;
             $data['clinical_note'] = $exam !== null ? ($exam->subjek_keluhan !== '' ? $exam->subjek_keluhan : ($exam->subjektif ?? '')) : '';
 
-            if ($exam !== null && ($exam->riwayat_alergi_obat_makanan === 'Ada' || trim($exam->ket_riwayat_alergi_obat_makanan) !== '')) {
-                $data['allergy_note'] = trim($exam->ket_riwayat_alergi_obat_makanan) !== ''
-                    ? $exam->ket_riwayat_alergi_obat_makanan
-                    : ($exam->reaksi_alergi ?? 'Ada alergi tercatat');
-            }
+            $data['allergy_note'] = $resolvedAllergy['note'];
+            $data['has_allergy'] = $resolvedAllergy['has_allergy'];
 
             $data['soap'] = $exam !== null ? [
                 'subjective' => $exam->subjektif ?? ($exam->subjek_keluhan !== '' ? $exam->subjek_keluhan : ''),
@@ -248,17 +259,95 @@ final class ExaminationResource extends JsonResource
             $data['nursing'] = [
                 'nurse_id' => $nurse !== null ? $nurse->id : ($visit->id_perawat > 0 ? $visit->id_perawat : null),
                 'nurse_name' => $nurseName ?? '',
-                'chief_complaint' => $exam !== null ? $exam->subjek_keluhan : '',
-                'smoking' => $exam !== null ? $exam->status_merokok : 'Tidak',
-                'general_condition' => $exam !== null ? $exam->kesadaran : 'Compos mentis',
-                'physical_exam_note' => $exam !== null && $exam->pemeriksaan_fisik !== ''
-                    ? $exam->pemeriksaan_fisik
-                    : ($nursingExam !== null ? ($nursingExam->implementasi ?? '') : ''),
-                'advice' => $exam !== null ? $exam->advice : '',
+                'chief_complaint' => $nursingExam !== null ? $nursingExam->ket_diagnosis_keperawatan : '',
+                'smoking' => $nursingExam !== null && $exam !== null ? $exam->status_merokok : '',
+                'general_condition' => $nursingExam !== null && $exam !== null ? $exam->kesadaran : '',
+                'physical_exam_note' => $nursingExam !== null ? ($nursingExam->implementasi ?? '') : '',
+                'advice' => $nursingExam !== null ? $nursingExam->ket_rencana_intervensi : '',
                 'implementasi' => $nursingExam !== null ? ($nursingExam->implementasi ?? '') : '',
                 'completed_at' => $nursingExam?->waktu_selesai_general_asesmen?->format('Y-m-d H:i:s'),
             ];
         }
+
+        if ($visit->relationLoaded('diagnoses')) {
+            $data['diagnoses'] = PatientDiagnosisResource::collection($this->whenLoaded('diagnoses'))->resolve();
+        }
+
+        if ($visit->relationLoaded('icd9Procedures')) {
+            $data['icd9_procedures'] = PatientIcd9Resource::collection($this->whenLoaded('icd9Procedures'))->resolve();
+        }
+
+        if ($visit->relationLoaded('odontograms')) {
+            $odontograms = $this->whenLoaded('odontograms');
+            $data['odontograms'] = collect(is_iterable($odontograms) ? $odontograms : [])
+                ->filter(static fn ($odo): bool => $odo instanceof Odontogram && (int) $odo->status === 1)
+                ->map(static fn (Odontogram $odo): array => [
+                    'id' => $odo->id,
+                    'no_gigi' => $odo->no_gigi,
+                    'kategori_gigi' => $odo->kategori_gigi,
+                    'asesmen' => $odo->asesmen,
+                ])
+                ->values()
+                ->all();
+        }
+
+        if ($visit->relationLoaded('procedureOrders')) {
+            $data['procedures'] = ProcedureOrderResource::collection($this->whenLoaded('procedureOrders'))->resolve();
+        }
+
+        if ($visit->relationLoaded('prescriptionOrders')) {
+            $data['prescriptions'] = PrescriptionOrderResource::collection($this->whenLoaded('prescriptionOrders'))->resolve();
+        }
+
+        if ($visit->relationLoaded('labOrders')) {
+            $data['lab_orders'] = LabOrderResource::collection($this->whenLoaded('labOrders'))->resolve();
+        }
+
+        if ($visit->relationLoaded('radiologyOrders')) {
+            $data['radiology_orders'] = RadiologyOrderResource::collection($this->whenLoaded('radiologyOrders'))->resolve();
+        }
+
+        if ($visit->relationLoaded('surgerySchedules')) {
+            $data['surgery_schedules'] = SurgeryScheduleResource::collection($this->whenLoaded('surgerySchedules'))->resolve();
+        }
+
+        if ($visit->relationLoaded('vkProcedureLogs')) {
+            $data['vk_logs'] = VkProcedureLogResource::collection($this->whenLoaded('vkProcedureLogs'))->resolve();
+        }
+
+        if ($visit->relationLoaded('surgeryReports')) {
+            $data['surgery_reports'] = SurgeryReportResource::collection($this->whenLoaded('surgeryReports'))->resolve();
+        }
+
+        $followUpLoaded = $visit->relationLoaded('followUpHandling') ? $this->whenLoaded('followUpHandling') : null;
+        $followUp = $followUpLoaded instanceof FollowUpHandling ? $followUpLoaded : null;
+        $clinicalForResume = $visit->relationLoaded('clinicalExamination') && $visit->clinicalExamination instanceof ClinicalExamination
+            ? $visit->clinicalExamination
+            : null;
+        $docForResume = $visit->relationLoaded('doctor') ? $visit->doctor : null;
+        $nurseForResume = $visit->relationLoaded('nurse') ? $visit->nurse : null;
+
+        $docPerson = $docForResume?->person;
+        $nursePerson = $nurseForResume?->person;
+
+        $data['resume'] = [
+            'follow_up_handling_id' => $visit->id_penanganan_lanjutan,
+            'follow_up_handling_name' => $followUp !== null ? (string) ($followUp->nama ?? '') : '',
+            'doctor_id' => $visit->id_dokter > 0 ? $visit->id_dokter : null,
+            'doctor_name' => $docPerson !== null ? (string) ($docPerson->nama ?? '') : '',
+            'paramedic_id' => $visit->id_perawat > 0 ? $visit->id_perawat : null,
+            'paramedic_name' => $nursePerson !== null ? (string) ($nursePerson->nama ?? '') : '',
+            'final_condition' => (string) ($visit->kondisi_akhir_pasien ?? ''),
+            'discharge_transport' => (string) ($visit->transportasi_pasien_pulang ?? ''),
+            'discharge_transport_other' => (string) ($visit->transportasi_pasien_pulang_lain ?? ''),
+            'discharge_education' => (string) ($visit->edukasi_pasien_pulang ?? ''),
+            'discharge_instruction' => $clinicalForResume !== null ? (string) ($clinicalForResume->instruksi_pulang ?? '') : '',
+            'internal_referral_reason' => (string) ($visit->alasan_rujuk_internal ?? ''),
+            'control_letter_consent' => (string) ($visit->persetujuan_surat_kontrol ?? 'tidak'),
+            'verified_at' => $clinicalForResume?->waktu_verifikasi_dpjp ? (string) $clinicalForResume->waktu_verifikasi_dpjp : null,
+            'completed_at' => $visit->waktu_selesai_periksa?->format('Y-m-d H:i:s'),
+            'is_finalized' => $visit->isServiceLocked(),
+        ];
 
         return $data;
     }

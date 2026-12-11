@@ -20,7 +20,7 @@ const props = defineProps({
   },
   unavailableReason: {
     type: String,
-    default: 'Asesmen Awal Bidan belum aktif pada Tahap 1: tabel trx_pemeriksaan_obsteri_bidan belum memetakan kolom kebidanan dan pegawai Bidan belum tersedia di master pegawai.'
+    default: 'Asesmen Awal Bidan nonaktif: tabel trx_pemeriksaan_obsteri_bidan belum memiliki kolom kebidanan di skema SIMRS.'
   }
 });
 
@@ -124,6 +124,7 @@ const syncPregnancyDatesFromHpht = () => {
       {{ unavailableReason }}
     </div>
 
+    <fieldset :disabled="!canSave" class="clinical-readonly-fieldset">
     <!-- Top Section: ASESMEN AWAL PASIEN RAWAT JALAN OLEH BIDAN -->
     <div class="bidan-panel">
       <div class="bidan-panel-header">
@@ -753,13 +754,24 @@ const syncPregnancyDatesFromHpht = () => {
           <polyline points="17 21 17 13 7 13 7 21"></polyline>
           <polyline points="7 3 7 8 15 8"></polyline>
         </svg>
-        <span>Belum Tersedia (Tahap 1)</span>
+        <span>{{ canSave ? 'Simpan' : 'Nonaktif (Skema Kebidanan Belum Terpetakan)' }}</span>
       </button>
     </div>
+    </fieldset>
   </div>
 </template>
 
 <style scoped>
+.clinical-readonly-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
 .bidan-assessment-wrap {
   display: flex;
   flex-direction: column;

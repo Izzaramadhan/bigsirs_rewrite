@@ -1,217 +1,270 @@
 <script setup>
-import { ref, computed, watch } from 'vue';
-import ClinicalSelect from './ClinicalSelect.vue';
+import { ref, computed, watch } from 'vue'
+import ClinicalSelect from './ClinicalSelect.vue'
 
 const props = defineProps({
-  orders: {
-    type: Object,
-    required: true
+  labOrders: {
+    type: Array,
+    default: () => [],
   },
   labCatalog: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
   doctors: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
-  labDpjpDoctors: {
+  employees: {
     type: Array,
-    default: () => []
-  },
-  labStaff: {
-    type: Array,
-    default: () => []
+    default: () => [],
   },
   labHistory: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
-  defaultDoctor: {
-    type: String,
-    default: ''
-  }
-});
+  defaultDoctorId: {
+    type: [Number, String],
+    default: null,
+  },
+  saving: {
+    type: Boolean,
+    default: false,
+  },
+  disabled: {
+    type: Boolean,
+    default: false,
+  },
+})
 
-const emit = defineEmits(['save-lab-order', 'remove-order']);
+const emit = defineEmits(['save-lab-order', 'cancel-lab-order'])
 
-const selectedCodes = ref([]);
-const doctor = ref('');
-const labDpjp = ref('');
-const labStaffMember = ref('');
-const localErr = ref('');
+const selectedGroupIds = ref([])
+const editingLabId = ref(null)
+const doctorId = ref('')
+const labDpjpId = ref('')
+const labStaffId = ref('')
+const notes = ref('')
+const localErr = ref('')
 
-const doctorOptions = computed(() => {
-  const base = Array.isArray(props.doctors) ? [...props.doctors] : [];
-  if (props.defaultDoctor && props.defaultDoctor !== '-' && !base.includes(props.defaultDoctor)) {
-    base.unshift(props.defaultDoctor);
-  }
-  return base;
-});
+const doctorSelectOptions = computed(() =>
+  (Array.isArray(props.doctors) ? props.doctors : [])
+    .filter((d) => d && d.id)
+    .map((d) => ({
+      value: String(d.id),
+      label: d.name || `Dokter #${d.id}`,
+    })),
+)
 
-const leftCategories = computed(() => props.labCatalog.filter((cat) => cat.column === 'left'));
-const rightCategories = computed(() => props.labCatalog.filter((cat) => cat.column === 'right'));
+const laboranSelectOptions = computed(() => {
+  const list = (Array.isArray(props.employees) ? props.employees : []).filter((e) => e && e.id)
+  const labRoles = list.filter((e) => {
+    const pos = String(e.position_name || '').toLowerCase()
+    return pos.includes('lab') || pos.includes('analis')
+  })
+  const source = labRoles.length > 0 ? labRoles : list
+  return source.map((e) => ({
+    value: String(e.id),
+    label: e.position_name ? `${e.name} (${e.position_name})` : e.name,
+  }))
+})
 
-const catalogFlatMap = computed(() => {
-  const map = new Map();
-  props.labCatalog.forEach((cat) => {
-    if (cat.items.length === 0) {
-      map.set(cat.id, {
-        code: cat.id,
-        name: cat.category,
-        category: cat.category,
-        price: 150000
-      });
-    } else {
-      cat.items.forEach((it) => {
-        map.set(it.code, {
-          code: it.code,
-          name: it.name,
-          category: cat.category,
-          price: it.price || 95000
-        });
-      });
-    }
-  });
-  return map;
-});
-
-const resolveEntryCode = (entry) => {
-  if (entry.code && catalogFlatMap.value.has(entry.code)) return entry.code;
-  for (const [k, meta] of catalogFlatMap.value.entries()) {
-    if (meta.name === entry.item) return k;
-  }
-  return null;
-};
-
-// Hydrate selections & metadata from existing session lab orders on load or external update
 watch(
-  () => [props.orders?.lab, props.defaultDoctor],
-  ([existingLab, defDoc], prevVal) => {
-    const prevLab = prevVal?.[0];
-    const prevDoc = prevVal?.[1];
-    if (!doctor.value || defDoc !== prevDoc) {
-      doctor.value = defDoc && defDoc !== '-' ? defDoc : doctorOptions.value[0] || '';
+  [() => props.defaultDoctorId, doctorSelectOptions, laboranSelectOptions],
+  ([defDocId, docOpts, staffOpts]) => {
+    if (!doctorId.value && defDocId && docOpts.some((o) => o.value === String(defDocId))) {
+      doctorId.value = String(defDocId)
+    } else if (!doctorId.value && docOpts.length > 0) {
+      doctorId.value = docOpts[0].value
     }
-
-    const nextCodes = Array.isArray(existingLab) ? existingLab.map(resolveEntryCode).filter(Boolean) : [];
-    if (!prevVal) {
-      selectedCodes.value = Array.from(new Set(nextCodes));
-    } else {
-      const prevCodes = new Set(Array.isArray(prevLab) ? prevLab.map(resolveEntryCode).filter(Boolean) : []);
-      const nextSet = new Set(nextCodes);
-      // Apply only external additions/removals so local unsaved toggles stay intact
-      const merged = selectedCodes.value.filter((c) => !prevCodes.has(c) || nextSet.has(c));
-      nextCodes.forEach((c) => {
-        if (!prevCodes.has(c) && !merged.includes(c)) merged.push(c);
-      });
-      selectedCodes.value = merged;
+    if (!labDpjpId.value && docOpts.length > 0) {
+      labDpjpId.value = docOpts[0].value
     }
-
-    if (Array.isArray(existingLab) && existingLab.length > 0) {
-      const firstMeta = existingLab.find((e) => e.doctor || e.lab_dpjp || e.lab_staff);
-      if (firstMeta) {
-        if (firstMeta.doctor) doctor.value = firstMeta.doctor;
-        if (firstMeta.lab_dpjp) labDpjp.value = firstMeta.lab_dpjp;
-        if (firstMeta.lab_staff) labStaffMember.value = firstMeta.lab_staff;
-      }
+    if (!labStaffId.value && staffOpts.length > 0) {
+      labStaffId.value = staffOpts[0].value
     }
   },
-  { immediate: true }
-);
+  { immediate: true },
+)
 
-const selectedRows = computed(() => {
-  return selectedCodes.value
-    .map((code) => catalogFlatMap.value.get(code))
-    .filter(Boolean);
-});
+const activeGroups = computed(() =>
+  (Array.isArray(props.labCatalog) ? props.labCatalog : []).filter(
+    (g) => g && g.id && (g.is_active === undefined || g.is_active),
+  ),
+)
 
-const getCategoryItemCodes = (cat) => {
-  return cat.items.length === 0 ? [cat.id] : cat.items.map((it) => it.code);
-};
+const groupedCategories = computed(() => {
+  const buckets = new Map()
+  activeGroups.value.forEach((group) => {
+    const catName = group.category_name || 'Lainnya'
+    if (!buckets.has(catName)) {
+      buckets.set(catName, {
+        id: `CAT-${catName}`,
+        category: catName,
+        items: [],
+      })
+    }
+    buckets.get(catName).items.push({
+      groupId: Number(group.id),
+      name: group.name,
+      price: Number(group.price) || 0,
+      itemsCount: Array.isArray(group.items) ? group.items.length : 0,
+    })
+  })
+  return Array.from(buckets.values())
+})
+
+const leftCategories = computed(() =>
+  groupedCategories.value.filter((_, idx) => idx % 2 === 0),
+)
+
+const rightCategories = computed(() =>
+  groupedCategories.value.filter((_, idx) => idx % 2 === 1),
+)
+
+const groupMetaMap = computed(() => {
+  const map = new Map()
+  activeGroups.value.forEach((group) => {
+    map.set(Number(group.id), {
+      groupId: Number(group.id),
+      name: group.name,
+      category: group.category_name || 'Lainnya',
+      price: Number(group.price) || 0,
+    })
+  })
+  return map
+})
+
+const selectedRows = computed(() =>
+  selectedGroupIds.value.map((id) => groupMetaMap.value.get(Number(id))).filter(Boolean),
+)
+
+const formatCurrency = (val) =>
+  new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    minimumFractionDigits: 0,
+  }).format(Number(val) || 0)
 
 const isCategoryAllChecked = (cat) => {
-  const codes = getCategoryItemCodes(cat);
-  return codes.length > 0 && codes.every((c) => selectedCodes.value.includes(c));
-};
+  const ids = cat.items.map((it) => it.groupId)
+  return ids.length > 0 && ids.every((id) => selectedGroupIds.value.includes(id))
+}
 
 const isCategoryIndeterminate = (cat) => {
-  const codes = getCategoryItemCodes(cat);
-  const count = codes.filter((c) => selectedCodes.value.includes(c)).length;
-  return count > 0 && count < codes.length;
-};
+  const ids = cat.items.map((it) => it.groupId)
+  const count = ids.filter((id) => selectedGroupIds.value.includes(id)).length
+  return count > 0 && count < ids.length
+}
 
 const toggleCategory = (cat) => {
-  localErr.value = '';
-  const codes = getCategoryItemCodes(cat);
+  if (props.disabled || props.saving) return
+  localErr.value = ''
+  const ids = cat.items.map((it) => it.groupId)
   if (isCategoryAllChecked(cat)) {
-    selectedCodes.value = selectedCodes.value.filter((c) => !codes.includes(c));
+    selectedGroupIds.value = selectedGroupIds.value.filter((id) => !ids.includes(id))
   } else {
-    const next = new Set(selectedCodes.value);
-    codes.forEach((c) => next.add(c));
-    selectedCodes.value = Array.from(next);
+    const next = new Set(selectedGroupIds.value)
+    ids.forEach((id) => next.add(id))
+    selectedGroupIds.value = Array.from(next)
   }
-};
+}
 
-const toggleItem = (code) => {
-  localErr.value = '';
-  if (selectedCodes.value.includes(code)) {
-    selectedCodes.value = selectedCodes.value.filter((c) => c !== code);
+const toggleGroup = (groupId) => {
+  if (props.disabled || props.saving) return
+  localErr.value = ''
+  const numId = Number(groupId)
+  if (selectedGroupIds.value.includes(numId)) {
+    selectedGroupIds.value = selectedGroupIds.value.filter((id) => id !== numId)
   } else {
-    selectedCodes.value = [...selectedCodes.value, code];
+    selectedGroupIds.value = [...selectedGroupIds.value, numId]
   }
-};
+}
 
-const handleRemoveRow = (code) => {
-  selectedCodes.value = selectedCodes.value.filter((c) => c !== code);
-  const existing = (props.orders?.lab || []).find((entry) => entry.code === code || entry.item === catalogFlatMap.value.get(code)?.name);
-  if (existing) {
-    emit('remove-order', { bucket: 'lab', id: existing.id });
-  }
-};
+const handleRemoveDraftRow = (groupId) => {
+  selectedGroupIds.value = selectedGroupIds.value.filter((id) => id !== Number(groupId))
+}
+
+const resetDraft = () => {
+  editingLabId.value = null
+  selectedGroupIds.value = []
+  notes.value = ''
+  localErr.value = ''
+}
+
+const loadOrderIntoDraft = (order) => {
+  if (props.disabled || props.saving || !order?.can_edit) return
+  resetDraft()
+  editingLabId.value = order.id
+  notes.value = order.notes || ''
+  if (order.doctor_id) doctorId.value = String(order.doctor_id)
+  if (order.lab_doctor_id) labDpjpId.value = String(order.lab_doctor_id)
+  if (order.laboran_id) labStaffId.value = String(order.laboran_id)
+  const uniqueGroupIds = Array.from(
+    new Set((Array.isArray(order.items) ? order.items : []).map((it) => Number(it.group_id)).filter(Boolean)),
+  )
+  selectedGroupIds.value = uniqueGroupIds
+}
+
+const uniqueOrderGroupsSummary = (order) => {
+  const seen = new Map()
+  ;(Array.isArray(order.items) ? order.items : []).forEach((it) => {
+    const key = it.group_id || it.group_name || it.id
+    if (!seen.has(key)) {
+      seen.set(key, {
+        key,
+        groupName: it.group_name || it.item_name || '-',
+        price: Number(it.price) || 0,
+        items: [],
+      })
+    }
+    if (it.item_name) {
+      seen.get(key).items.push({
+        name: it.item_name,
+        result: it.result,
+        unit: it.unit,
+        status: it.status_pemeriksaan,
+      })
+    }
+  })
+  return Array.from(seen.values())
+}
 
 const handleSaveLab = () => {
+  if (props.disabled || props.saving) return
   if (selectedRows.value.length === 0) {
-    localErr.value = 'Pilih minimal 1 pemeriksaan pada daftar ORDER LABORATORIUM.';
-    return;
+    localErr.value = 'Pilih minimal 1 grup pemeriksaan pada daftar ORDER LABORATORIUM.'
+    return
   }
-  if (!doctor.value) {
-    localErr.value = 'Dokter pengirim wajib dipilih.';
-    return;
+  if (!doctorId.value) {
+    localErr.value = 'Dokter pengirim wajib dipilih.'
+    return
   }
-  if (!labDpjp.value) {
-    localErr.value = 'DPJP Laboratorium wajib dipilih.';
-    return;
+  if (!labDpjpId.value) {
+    localErr.value = 'DPJP Laboratorium wajib dipilih.'
+    return
   }
-  if (!labStaffMember.value) {
-    localErr.value = 'Staf Laboratorium Klinis wajib dipilih.';
-    return;
+  if (!labStaffId.value) {
+    localErr.value = 'Staf Laboratorium Klinis wajib dipilih.'
+    return
   }
 
-  localErr.value = '';
-  const nowTime = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-  const entries = selectedRows.value.map((row, idx) => ({
-    id: `LAB-${Date.now()}-${idx}-${row.code}`,
-    code: row.code,
-    item: row.name,
-    group: row.name,
-    category: row.category,
-    price: row.price || 95000,
-    priority: 'Rutin',
-    doctor: doctor.value,
-    lab_dpjp: labDpjp.value,
-    lab_staff: labStaffMember.value,
-    note: `${labStaffMember.value} (${labDpjp.value})`,
-    ordered_at: nowTime
-  }));
-
+  localErr.value = ''
   emit('save-lab-order', {
-    entries,
-    doctor: doctor.value,
-    lab_dpjp: labDpjp.value,
-    lab_staff: labStaffMember.value
-  });
-};
+    labId: editingLabId.value,
+    payload: {
+      doctor_id: Number(doctorId.value),
+      lab_doctor_id: Number(labDpjpId.value),
+      laboran_id: Number(labStaffId.value),
+      notes: notes.value.trim(),
+      items: selectedRows.value.map((row) => ({
+        group_id: row.groupId,
+        note: '',
+      })),
+    },
+    onSuccess: resetDraft,
+  })
+}
 </script>
 
 <template>
@@ -234,7 +287,58 @@ const handleSaveLab = () => {
       </div>
     </div>
 
-    <!-- Section 2: Selected Order Summary Table (No | Grup | Kategori | Aksi) -->
+    <!-- Saved Lab Orders for Current Visit -->
+    <div v-if="labOrders.length > 0" class="lab-card">
+      <div class="lab-card-header">
+        <span class="lab-card-title">ORDER LABORATORIUM TERSIMPAN ({{ labOrders.length }})</span>
+      </div>
+      <div class="lab-history-body">
+        <div v-for="ord in labOrders" :key="ord.id" class="saved-lab-box">
+          <div class="saved-lab-head">
+            <div class="saved-lab-meta">
+              <span class="font-mono font-bold">#{{ ord.id }}</span>
+              <span class="cw-pill cw-pill--primary">{{ ord.status_pemeriksaan }}</span>
+              <span class="font-mono font-bold">Estimasi: {{ formatCurrency(ord.estimated_total) }}</span>
+            </div>
+            <div class="saved-lab-actions">
+              <button
+                type="button"
+                class="cw-btn-secondary"
+                :disabled="disabled || saving || !ord.can_edit"
+                @click="loadOrderIntoDraft(ord)"
+              >
+                Ubah
+              </button>
+              <button
+                type="button"
+                class="cw-btn-danger-icon"
+                :disabled="disabled || saving || !ord.can_cancel"
+                @click="emit('cancel-lab-order', ord.id)"
+              >
+                Batalkan
+              </button>
+            </div>
+          </div>
+          <ul class="saved-lab-items">
+            <li v-for="grp in uniqueOrderGroupsSummary(ord)" :key="grp.key">
+              <strong>{{ grp.groupName }}</strong>
+              <span class="font-mono"> ({{ formatCurrency(grp.price) }})</span>
+              <span v-if="grp.items.length">
+                &mdash;
+                <span v-for="(it, idx) in grp.items" :key="idx">
+                  {{ it.name }}<template v-if="it.result"> [Hasil: {{ it.result }} {{ it.unit }}]</template><template v-if="idx < grp.items.length - 1">, </template>
+                </span>
+              </span>
+            </li>
+          </ul>
+          <p v-if="!ord.can_edit" class="lab-history-empty" style="margin: 0.35rem 0 0;">
+            Order laboratorium sudah diproses/memiliki hasil atau terintegrasi dan tidak dapat diubah/dibatalkan.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 2: Selected Order Summary Table (No | Grup | Kategori | Estimasi Harga | Aksi) -->
     <div class="cw-table-wrap lab-summary-wrap">
       <table class="cw-table lab-summary-table">
         <thead>
@@ -242,22 +346,25 @@ const handleSaveLab = () => {
             <th class="col-no">No</th>
             <th>Grup</th>
             <th>Kategori</th>
+            <th>Tarif</th>
             <th class="col-aksi">Aksi</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="selectedRows.length === 0">
-            <td colspan="4" class="lab-empty-cell">Data Tidak Ada</td>
+            <td colspan="5" class="lab-empty-cell">Data Tidak Ada</td>
           </tr>
-          <tr v-for="(row, idx) in selectedRows" v-else :key="row.code">
+          <tr v-for="(row, idx) in selectedRows" v-else :key="row.groupId">
             <td class="font-mono col-no">{{ idx + 1 }}</td>
             <td class="font-semibold">{{ row.name }}</td>
             <td>{{ row.category }}</td>
+            <td class="font-mono">{{ formatCurrency(row.price) }}</td>
             <td class="col-aksi">
               <button
                 type="button"
                 class="cw-btn-danger-icon"
-                @click="handleRemoveRow(row.code)"
+                :disabled="disabled || saving"
+                @click="handleRemoveDraftRow(row.groupId)"
               >
                 Hapus
               </button>
@@ -270,15 +377,30 @@ const handleSaveLab = () => {
     <!-- Section 3: ORDER LABORATORIUM -->
     <div class="lab-card">
       <div class="lab-card-header lab-card-header--order">
-        <span class="lab-card-title">ORDER LABORATORIUM</span>
-        <span v-if="selectedRows.length > 0" class="cw-pill cw-pill--primary font-mono">
-          {{ selectedRows.length }} Dipilih
+        <span class="lab-card-title">
+          {{ editingLabId ? `UBAH ORDER LABORATORIUM #${editingLabId}` : 'ORDER LABORATORIUM BARU' }}
         </span>
+        <div style="display: flex; align-items: center; gap: 0.5rem;">
+          <span v-if="selectedRows.length > 0" class="cw-pill cw-pill--primary font-mono">
+            {{ selectedRows.length }} Dipilih
+          </span>
+          <button
+            v-if="editingLabId"
+            type="button"
+            class="cw-btn-secondary"
+            :disabled="saving"
+            @click="resetDraft"
+          >
+            Batal Edit
+          </button>
+        </div>
       </div>
 
       <div class="lab-card-body">
-        <!-- 2-Column Masonry Category Grid -->
-        <div class="lab-columns-grid">
+        <div v-if="groupedCategories.length === 0" class="lab-history-empty" style="padding: 1rem 0;">
+          Belum ada grup laboratorium aktif pada Master Data.
+        </div>
+        <div v-else class="lab-columns-grid">
           <div class="lab-masonry-col">
             <div
               v-for="cat in leftCategories"
@@ -291,6 +413,7 @@ const handleSaveLab = () => {
                   class="lab-checkbox"
                   :checked="isCategoryAllChecked(cat)"
                   :indeterminate.prop="isCategoryIndeterminate(cat)"
+                  :disabled="disabled || saving"
                   @change="toggleCategory(cat)"
                 />
                 <span class="lab-cat-title">{{ cat.category }}</span>
@@ -299,17 +422,21 @@ const handleSaveLab = () => {
               <div v-if="cat.items.length > 0" class="lab-children-list">
                 <label
                   v-for="item in cat.items"
-                  :key="item.code"
+                  :key="item.groupId"
                   class="lab-check-row lab-check-row--child"
                 >
                   <input
                     type="checkbox"
                     class="lab-checkbox"
-                    :value="item.code"
-                    :checked="selectedCodes.includes(item.code)"
-                    @change="toggleItem(item.code)"
+                    :value="item.groupId"
+                    :checked="selectedGroupIds.includes(item.groupId)"
+                    :disabled="disabled || saving"
+                    @change="toggleGroup(item.groupId)"
                   />
-                  <span class="lab-item-label">{{ item.name }}</span>
+                  <span class="lab-item-label">
+                    {{ item.name }}
+                    <span class="font-mono" style="font-size: 0.78rem; color: #64748b;">({{ formatCurrency(item.price) }})</span>
+                  </span>
                 </label>
               </div>
             </div>
@@ -327,6 +454,7 @@ const handleSaveLab = () => {
                   class="lab-checkbox"
                   :checked="isCategoryAllChecked(cat)"
                   :indeterminate.prop="isCategoryIndeterminate(cat)"
+                  :disabled="disabled || saving"
                   @change="toggleCategory(cat)"
                 />
                 <span class="lab-cat-title">{{ cat.category }}</span>
@@ -335,17 +463,21 @@ const handleSaveLab = () => {
               <div v-if="cat.items.length > 0" class="lab-children-list">
                 <label
                   v-for="item in cat.items"
-                  :key="item.code"
+                  :key="item.groupId"
                   class="lab-check-row lab-check-row--child"
                 >
                   <input
                     type="checkbox"
                     class="lab-checkbox"
-                    :value="item.code"
-                    :checked="selectedCodes.includes(item.code)"
-                    @change="toggleItem(item.code)"
+                    :value="item.groupId"
+                    :checked="selectedGroupIds.includes(item.groupId)"
+                    :disabled="disabled || saving"
+                    @change="toggleGroup(item.groupId)"
                   />
-                  <span class="lab-item-label">{{ item.name }}</span>
+                  <span class="lab-item-label">
+                    {{ item.name }}
+                    <span class="font-mono" style="font-size: 0.78rem; color: #64748b;">({{ formatCurrency(item.price) }})</span>
+                  </span>
                 </label>
               </div>
             </div>
@@ -362,8 +494,8 @@ const handleSaveLab = () => {
               <div class="lab-meta-control">
                 <ClinicalSelect
                   id="lab-doctor-select"
-                  v-model="doctor"
-                  :options="doctorOptions"
+                  v-model="doctorId"
+                  :options="doctorSelectOptions"
                   placeholder="-- Pilih Dokter --"
                 />
               </div>
@@ -378,8 +510,8 @@ const handleSaveLab = () => {
               <div class="lab-meta-control">
                 <ClinicalSelect
                   id="lab-dpjp-select"
-                  v-model="labDpjp"
-                  :options="labDpjpDoctors"
+                  v-model="labDpjpId"
+                  :options="doctorSelectOptions"
                   placeholder="-- Pilih DPJP Laboratorium --"
                 />
               </div>
@@ -392,8 +524,8 @@ const handleSaveLab = () => {
               <div class="lab-meta-control">
                 <ClinicalSelect
                   id="lab-staff-select"
-                  v-model="labStaffMember"
-                  :options="labStaff"
+                  v-model="labStaffId"
+                  :options="laboranSelectOptions"
                   placeholder="-- Pilih Staf Laboratorium Klinis --"
                 />
               </div>
@@ -407,13 +539,18 @@ const handleSaveLab = () => {
 
     <!-- Centered Save Button -->
     <div class="lab-submit-footer">
-      <button type="button" class="cw-btn-primary btn-save-lab" @click="handleSaveLab">
+      <button
+        type="button"
+        class="cw-btn-primary btn-save-lab"
+        :disabled="disabled || saving"
+        @click="handleSaveLab"
+      >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
           <polyline points="17 21 17 13 7 13 7 21"></polyline>
           <polyline points="7 3 7 8 15 8"></polyline>
         </svg>
-        <span>Simpan</span>
+        <span>{{ saving ? 'Menyimpan...' : editingLabId ? 'Perbarui Order Lab' : 'Simpan Order Lab' }}</span>
       </button>
     </div>
   </div>
@@ -651,5 +788,47 @@ const handleSaveLab = () => {
     grid-template-columns: minmax(0, 1fr);
     gap: 0.35rem;
   }
+}
+
+.saved-lab-box {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 0.85rem 1rem;
+  margin-bottom: 0.75rem;
+  background: #f8fafc;
+}
+
+.saved-lab-box:last-child {
+  margin-bottom: 0;
+}
+
+.saved-lab-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.45rem;
+}
+
+.saved-lab-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+}
+
+.saved-lab-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.saved-lab-items {
+  margin: 0.25rem 0 0 1.1rem;
+  padding: 0;
+  font-size: 0.84rem;
+  color: #334155;
 }
 </style>

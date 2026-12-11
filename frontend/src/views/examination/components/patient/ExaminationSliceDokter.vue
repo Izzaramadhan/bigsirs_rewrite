@@ -106,7 +106,7 @@ const handleSave = () => {
           <div class="dokter-col">
             <div class="dokter-h-row">
               <label class="dokter-h-label" for="dokter-date">Tanggal</label>
-              <input id="dokter-date" v-model="dokter.date" type="date" class="cw-input font-mono" />
+              <input id="dokter-date" v-model="dokter.date" type="date" :disabled="disabled || saving || !canSave" class="cw-input font-mono" />
             </div>
 
             <div class="dokter-h-row">
@@ -116,6 +116,7 @@ const handleSave = () => {
                   id="dokter-sistole"
                   v-model="vitals.systole"
                   type="text"
+                  :disabled="disabled || saving || !canSave"
                   class="cw-input font-mono"
                   placeholder="Sistole"
                   @input="syncBloodPressure"
@@ -131,6 +132,7 @@ const handleSave = () => {
                   id="dokter-diastole"
                   v-model="vitals.diastole"
                   type="text"
+                  :disabled="disabled || saving || !canSave"
                   class="cw-input font-mono"
                   placeholder="Diastole"
                   @input="syncBloodPressure"
@@ -146,6 +148,7 @@ const handleSave = () => {
                   id="dokter-nadi"
                   v-model="vitals.heart_rate"
                   type="text"
+                  :disabled="disabled || saving || !canSave"
                   class="cw-input font-mono"
                   placeholder="Nadi"
                 />
@@ -160,6 +163,7 @@ const handleSave = () => {
                   id="dokter-pernafasan"
                   v-model="vitals.respiratory_rate"
                   type="text"
+                  :disabled="disabled || saving || !canSave"
                   class="cw-input font-mono"
                   placeholder="Pernafasan"
                 />
@@ -174,6 +178,7 @@ const handleSave = () => {
                   id="dokter-spo2"
                   v-model="vitals.spo2"
                   type="text"
+                  :disabled="disabled || saving || !canSave"
                   class="cw-input font-mono"
                   placeholder="SPO2"
                 />
@@ -188,6 +193,7 @@ const handleSave = () => {
                   id="dokter-suhu"
                   v-model="vitals.temperature"
                   type="text"
+                  :disabled="disabled || saving || !canSave"
                   class="cw-input font-mono"
                   placeholder="Suhu"
                 />
@@ -202,6 +208,7 @@ const handleSave = () => {
                   id="dokter-bb"
                   v-model="vitals.weight"
                   type="text"
+                  :disabled="disabled || saving || !canSave"
                   class="cw-input font-mono"
                   placeholder="Berat Badan"
                 />
@@ -216,6 +223,7 @@ const handleSave = () => {
                   id="dokter-tb"
                   v-model="vitals.height"
                   type="text"
+                  :disabled="disabled || saving || !canSave"
                   class="cw-input font-mono"
                   placeholder="Tinggi Badan"
                 />
@@ -240,7 +248,7 @@ const handleSave = () => {
           <div class="dokter-col">
             <div class="dokter-h-row">
               <label class="dokter-h-label" for="dokter-time">Jam</label>
-              <input id="dokter-time" v-model="dokter.time" type="time" class="cw-input font-mono" />
+              <input id="dokter-time" v-model="dokter.time" type="time" :disabled="disabled || saving || !canSave" class="cw-input font-mono" />
             </div>
 
             <div class="dokter-h-row dokter-h-row--textarea">
@@ -248,6 +256,7 @@ const handleSave = () => {
               <textarea
                 id="dokter-keluhan"
                 v-model="dokter.chief_complaint"
+                :disabled="disabled || saving || !canSave"
                 rows="2"
                 class="cw-textarea"
                 placeholder="Keluhan Pasien"
@@ -259,6 +268,7 @@ const handleSave = () => {
               <textarea
                 id="dokter-subjektif"
                 v-model="soap.subjective"
+                :disabled="disabled || saving || !canSave"
                 rows="2"
                 class="cw-textarea"
                 placeholder="Pemeriksaan Subjektif"
@@ -270,6 +280,7 @@ const handleSave = () => {
               <textarea
                 id="dokter-objektif"
                 v-model="soap.objective"
+                :disabled="disabled || saving || !canSave"
                 rows="2"
                 class="cw-textarea"
                 placeholder="Pemeriksaan Objektif"
@@ -281,6 +292,7 @@ const handleSave = () => {
               <textarea
                 id="dokter-assesmen"
                 v-model="soap.assessment"
+                :disabled="disabled || saving || !canSave"
                 rows="2"
                 class="cw-textarea"
                 placeholder="Assesmen"
@@ -292,6 +304,7 @@ const handleSave = () => {
               <textarea
                 id="dokter-planning"
                 v-model="soap.plan"
+                :disabled="disabled || saving || !canSave"
                 rows="2"
                 class="cw-textarea"
                 placeholder="Planning"
@@ -303,6 +316,7 @@ const handleSave = () => {
               <textarea
                 id="dokter-instruksi-ppa"
                 v-model="dokter.ppa_instruction"
+                :disabled="disabled || saving || !canSave"
                 rows="2"
                 class="cw-textarea"
                 placeholder="Instruksi PPA"

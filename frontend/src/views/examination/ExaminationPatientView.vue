@@ -9,6 +9,16 @@ import './components/patient/patientWorkspace.css'
 import ExaminationTabHistory from './components/patient/ExaminationTabHistory.vue'
 import ExaminationTabAllergy from './components/patient/ExaminationTabAllergy.vue'
 import ExaminationTabClinical from './components/patient/ExaminationTabClinical.vue'
+import ExaminationTabDiagnosis from './components/patient/ExaminationTabDiagnosis.vue'
+import ExaminationTabProcedures from './components/patient/ExaminationTabProcedures.vue'
+import ExaminationTabOrderResep from './components/patient/ExaminationTabOrderResep.vue'
+import ExaminationTabOrderLab from './components/patient/ExaminationTabOrderLab.vue'
+import ExaminationTabOrderRadiologi from './components/patient/ExaminationTabOrderRadiologi.vue'
+import ExaminationTabOperasiVk from './components/patient/ExaminationTabOperasiVk.vue'
+import ExaminationTabOperasiSchedule from './components/patient/ExaminationTabOperasiSchedule.vue'
+import ExaminationTabOperasiLaporan from './components/patient/ExaminationTabOperasiLaporan.vue'
+import ExaminationTabResume from './components/patient/ExaminationTabResume.vue'
+import ExaminationTabBilling from './components/patient/ExaminationTabBilling.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -72,6 +82,8 @@ const loadAll = async () => {
 
 loadAll()
 ws.loadStaffCatalogs()
+ws.loadOrderCatalogs()
+ws.loadOperationAndResumeCatalogs()
 
 watch(
   () => route.params.id,
@@ -109,7 +121,7 @@ const tabMenus = {
     { key: 'bidan', label: 'ASESMEN AWAL BIDAN (NONAKTIF)' },
     { key: 'dokter', label: 'ASESMEN AWAL DOKTER' },
     { key: 'perawat', label: 'ASESMEN AWAL PERAWAT' },
-    { key: 'hais', label: 'MONITOR HAIS (TAHAP 2)' },
+    { key: 'hais', label: 'MONITOR HAIS (BACA SAJA)' },
   ],
   order: [
     { key: 'pharmacy', label: 'RESEP' },
@@ -126,6 +138,11 @@ const tabMenus = {
 const selectTab = (tabKey) => {
   activeTab.value = tabKey
   openDropdown.value = null
+  if (tabKey === 'resume') {
+    ws.loadOperationAndResumeCatalogs()
+  } else if (tabKey === 'tagihan') {
+    ws.loadBillingSummary()
+  }
 }
 
 const toggleDropdown = (groupKey) => {
@@ -139,6 +156,11 @@ const selectSubTab = (groupKey, subKey) => {
     [groupKey]: subKey,
   }
   openDropdown.value = null
+  if (groupKey === 'order') {
+    ws.loadOrderCatalogs(subKey)
+  } else if (groupKey === 'operasi') {
+    ws.loadOperationAndResumeCatalogs()
+  }
 }
 
 const handleChangeStatus = async (targetStatus) => {
@@ -161,12 +183,17 @@ const handleChangeStatus = async (targetStatus) => {
 const handleSaveAllergy = async (note) => {
   const res = await ws.saveAllergy(note)
   if (res?.ok) {
+    const requestedClear = !String(note || '').trim()
+    let message = res.note
+      ? `Catatan alergi pasien ${patientSummary.value.patient_name} berhasil disimpan.`
+      : `Catatan alergi pasien ${patientSummary.value.patient_name} dikosongkan.`
+    if (requestedClear && res.note && res.allergySource === 'mpi') {
+      message = `Catatan alergi kunjungan dikosongkan. Alergi obat/makanan terdaftar (${res.note}) tetap dipertahankan.`
+    }
     showToast({
       type: 'success',
       title: 'Data Alergi Disimpan',
-      message: res.note
-        ? `Catatan alergi pasien ${patientSummary.value.patient_name} berhasil disimpan.`
-        : `Catatan alergi pasien ${patientSummary.value.patient_name} dikosongkan.`,
+      message,
     })
   } else if (res?.error) {
     showToast({
@@ -195,6 +222,132 @@ const handleSaveClinical = async (role) => {
       title: 'Gagal Menyimpan Asesmen',
       message: res.error,
     })
+  }
+}
+
+const handleDiagnosisAction = async (actionFn, arg, successTitle, successMessage, errorTitle) => {
+  const res = await actionFn(arg)
+  if (res?.ok) {
+    showToast({ type: 'success', title: successTitle, message: successMessage })
+  } else if (res?.error) {
+    showToast({ type: 'error', title: errorTitle, message: res.error })
+  }
+}
+
+const prescriptionHistory = computed(() =>
+  (Array.isArray(patientSummary.value.visit_history) ? patientSummary.value.visit_history : [])
+    .filter((v) => Array.isArray(v.prescriptions) && v.prescriptions.length > 0)
+    .map((v) => ({
+      id: v.visit_id || v.id,
+      date: v.visit_date || v.visit_datetime || '-',
+      unit: v.polyclinic || '-',
+      doctor: v.doctor || '-',
+      prescriptions: v.prescriptions,
+    })),
+)
+
+const handleSavePrescription = async ({ prescriptionId = null, payload, onSuccess }) => {
+  const res = await ws.savePrescriptionOrder(payload, prescriptionId)
+  if (res?.ok) {
+    onSuccess?.()
+    showToast({
+      type: 'success',
+      title: prescriptionId ? 'Order Resep Diperbarui' : 'Order Resep Disimpan',
+      message: 'Order resep berhasil tercatat ke database kunjungan.',
+    })
+  } else if (res?.error) {
+    showToast({ type: 'error', title: 'Gagal Menyimpan Resep', message: res.error })
+  }
+}
+
+const handleSaveLabOrder = async ({ labId = null, payload, onSuccess }) => {
+  const res = await ws.saveLabOrder(payload, labId)
+  if (res?.ok) {
+    onSuccess?.()
+    showToast({
+      type: 'success',
+      title: labId ? 'Order Lab Diperbarui' : 'Order Lab Disimpan',
+      message: 'Order laboratorium berhasil disimpan ke server.',
+    })
+  } else if (res?.error) {
+    showToast({ type: 'error', title: 'Gagal Menyimpan Order Lab', message: res.error })
+  }
+}
+
+const handleSaveRadiologyOrder = async ({ radiologyId = null, payload, onSuccess }) => {
+  const res = await ws.saveRadiologyOrder(payload, radiologyId)
+  if (res?.ok) {
+    onSuccess?.()
+    showToast({
+      type: 'success',
+      title: radiologyId ? 'Order Radiologi Diperbarui' : 'Order Radiologi Disimpan',
+      message: 'Order radiologi berhasil disimpan ke server.',
+    })
+  } else if (res?.error) {
+    showToast({ type: 'error', title: 'Gagal Menyimpan Order Radiologi', message: res.error })
+  }
+}
+
+const handleSaveSurgerySchedule = async ({ scheduleId = null, payload, onSuccess }) => {
+  const res = await ws.saveSurgerySchedule(payload, scheduleId)
+  if (res?.ok) {
+    onSuccess?.()
+    showToast({
+      type: 'success',
+      title: scheduleId ? 'Jadwal IBS Diperbarui' : 'Jadwal IBS Disimpan',
+      message: 'Jadwal operasi IBS berhasil disimpan ke server.',
+    })
+  } else if (res?.error) {
+    showToast({ type: 'error', title: 'Gagal Menyimpan Jadwal IBS', message: res.error })
+  }
+}
+
+const handleSaveVkLog = async ({ vkLogId = null, payload, onSuccess }) => {
+  const res = await ws.saveVkLog(payload, vkLogId)
+  if (res?.ok) {
+    onSuccess?.()
+    showToast({
+      type: 'success',
+      title: vkLogId ? 'Log VK Diperbarui' : 'Log VK Disimpan',
+      message: 'Catatan tindakan VK berhasil disimpan ke server.',
+    })
+  } else if (res?.error) {
+    showToast({ type: 'error', title: 'Gagal Menyimpan Log VK', message: res.error })
+  }
+}
+
+const handleSaveSurgeryReport = async ({ reportId = null, payload, onSuccess }) => {
+  const res = await ws.saveSurgeryReport(payload, reportId)
+  if (res?.ok) {
+    onSuccess?.()
+    showToast({
+      type: 'success',
+      title: reportId ? 'Laporan Operasi Diperbarui' : 'Laporan Operasi Disimpan',
+      message: 'Laporan operasi berhasil disimpan ke server.',
+    })
+  } else if (res?.error) {
+    showToast({ type: 'error', title: 'Gagal Menyimpan Laporan Operasi', message: res.error })
+  }
+}
+
+const handleSaveResume = async (payload) => {
+  const res = await ws.saveResume(payload)
+  if (res?.ok) {
+    showToast({
+      type: 'success',
+      title: payload?.finalize ? 'Resume Medis Difinalisasi' : 'Draf Resume Disimpan',
+      message: payload?.finalize
+        ? 'Resume medis berhasil disimpan dan pelayanan kunjungan berstatus Selesai.'
+        : 'Draf resume medis berhasil disimpan ke server.',
+    })
+  } else if (res?.error) {
+    showToast({ type: 'error', title: 'Gagal Menyimpan Resume', message: res.error })
+  }
+}
+
+const handlePrintResume = () => {
+  if (typeof window !== 'undefined' && typeof window.print === 'function') {
+    window.print()
   }
 }
 
@@ -550,6 +703,7 @@ const goBack = () => {
           <ExaminationTabAllergy
             v-else-if="activeTab === 'alergi'"
             :allergy-note="allergyNote"
+            :allergy-info="ws.allergyInfo.value"
             :saving="ws.savingFlags.value.allergy"
             :disabled="ws.isSaveLocked.value"
             @save-allergy="handleSaveAllergy"
@@ -568,18 +722,158 @@ const goBack = () => {
             :can-use-doctor="ws.canUseDoctorForm.value"
             :can-use-nurse="ws.canUseNurseForm.value"
             :can-use-bidan="ws.canUseBidanForm.value"
+            :hais-mapping="ws.haisMapping.value"
             :doctor-unavailable-reason="doctorUnavailableReason"
             :nurse-unavailable-reason="nurseUnavailableReason"
             :bidan-unavailable-reason="bidanUnavailableReason"
             @save-clinical="handleSaveClinical"
           />
 
+          <ExaminationTabDiagnosis
+            v-else-if="activeTab === 'diagnosis'"
+            :initial-diagnosis="patientSummary.initial_diagnosis"
+            :diagnoses="ws.diagnoses.value"
+            :icd9-list="ws.icd9List.value"
+            :odontograms="ws.odontograms.value"
+            :icd10-catalog="ws.icd10Catalog.value"
+            :icd9-catalog="ws.icd9Catalog.value"
+            :searching-icd10="ws.searchingIcd10.value"
+            :searching-icd9="ws.searchingIcd9.value"
+            :saving="ws.savingFlags.value.diagnosis"
+            :disabled="ws.isSaveLocked.value"
+            @search-icd10="(q) => ws.searchIcd10Options(q)"
+            @search-icd9="(q) => ws.searchIcd9Options(q)"
+            @add-diagnosis="(item) => handleDiagnosisAction(ws.addDiagnosis, item, 'Diagnosis ICD-10 Ditambahkan', `${item.code} berhasil disimpan.`, 'Gagal Menambah Diagnosis')"
+            @update-diagnosis="(item) => handleDiagnosisAction(ws.updateDiagnosis, item, 'Diagnosis ICD-10 Diperbarui', `${item.code} berhasil diperbarui.`, 'Gagal Memperbarui Diagnosis')"
+            @remove-diagnosis="(id) => handleDiagnosisAction(ws.removeDiagnosis, id, 'Diagnosis ICD-10 Dihapus', 'Diagnosis berhasil diarsipkan dari kunjungan.', 'Gagal Menghapus Diagnosis')"
+            @add-icd9="(item) => handleDiagnosisAction(ws.addIcd9, item, 'Prosedur ICD-9 Ditambahkan', `${item.code} berhasil disimpan.`, 'Gagal Menambah ICD-9')"
+            @update-icd9="(item) => handleDiagnosisAction(ws.updateIcd9, item, 'Prosedur ICD-9 Diperbarui', `${item.code} berhasil diperbarui.`, 'Gagal Memperbarui ICD-9')"
+            @remove-icd9="(id) => handleDiagnosisAction(ws.removeIcd9, id, 'Prosedur ICD-9 Dihapus', 'Prosedur ICD-9 berhasil diarsipkan dari kunjungan.', 'Gagal Menghapus ICD-9')"
+          />
+
+          <ExaminationTabProcedures
+            v-else-if="activeTab === 'tindakan'"
+            :procedures="ws.procedures.value"
+            :procedure-catalog="ws.procedureCatalog.value"
+            :package-catalog="ws.procedurePackageCatalog.value"
+            :doctors="ws.doctors.value"
+            :paramedics="ws.allEmployees.value"
+            :default-doctor-id="patientSummary.doctor_id"
+            :searching="ws.searchingProcedures.value"
+            :saving="ws.savingFlags.value.procedure"
+            :disabled="ws.isSaveLocked.value"
+            @search-procedures="({ mode, search }) => ws.searchProcedureOptions(mode, search)"
+            @add-procedure="(item) => handleDiagnosisAction(ws.addProcedureItem, item, 'Tindakan Ditambahkan', `${item.name} berhasil disimpan ke kunjungan.`, 'Gagal Menambah Tindakan')"
+            @update-procedure="(item) => handleDiagnosisAction(ws.updateProcedureItem, item, 'Tindakan Diperbarui', `${item.name} berhasil diperbarui.`, 'Gagal Memperbarui Tindakan')"
+            @remove-procedure="(id) => handleDiagnosisAction(ws.removeProcedureItem, id, 'Tindakan Dihapus', 'Tindakan berhasil diarsipkan dari kunjungan.', 'Gagal Menghapus Tindakan')"
+          />
+
+          <ExaminationTabOrderResep
+            v-else-if="activeTab === 'order' && activeSubTabs.order === 'pharmacy'"
+            :prescriptions="ws.prescriptions.value"
+            :stock-catalog="ws.pharmacyStockCatalog.value"
+            :package-catalog="ws.medicinePackageCatalog.value"
+            :warehouses="ws.warehouseOptions.value"
+            :signa-catalog="ws.signaCatalog.value"
+            :prescription-history="prescriptionHistory"
+            :default-doctor-id="patientSummary.doctor_id"
+            :searching="ws.searchingPharmacy.value"
+            :saving="ws.savingFlags.value.prescription"
+            :disabled="ws.isSaveLocked.value"
+            @search-pharmacy="(opts) => ws.searchPharmacyOptions(opts)"
+            @save-prescription="handleSavePrescription"
+            @cancel-prescription="(id) => handleDiagnosisAction(ws.removePrescriptionOrder, id, 'Order Resep Dibatalkan', 'Order resep berhasil dibatalkan dari kunjungan.', 'Gagal Membatalkan Resep')"
+          />
+
+          <ExaminationTabOrderLab
+            v-else-if="activeTab === 'order' && activeSubTabs.order === 'lab'"
+            :lab-orders="ws.labOrders.value"
+            :lab-catalog="ws.labCatalog.value"
+            :doctors="ws.doctors.value"
+            :employees="ws.allEmployees.value"
+            :default-doctor-id="patientSummary.doctor_id"
+            :saving="ws.savingFlags.value.lab"
+            :disabled="ws.isSaveLocked.value"
+            @save-lab-order="handleSaveLabOrder"
+            @cancel-lab-order="(id) => handleDiagnosisAction(ws.removeLabOrder, id, 'Order Lab Dibatalkan', 'Order laboratorium berhasil dibatalkan.', 'Gagal Membatalkan Order Lab')"
+          />
+
+          <ExaminationTabOrderRadiologi
+            v-else-if="activeTab === 'order' && activeSubTabs.order === 'radiology'"
+            :radiology-orders="ws.radiologyOrders.value"
+            :radiology-catalog="ws.radiologyCatalog.value"
+            :default-doctor-id="patientSummary.doctor_id"
+            :saving="ws.savingFlags.value.radiology"
+            :disabled="ws.isSaveLocked.value"
+            @save-radiology-order="handleSaveRadiologyOrder"
+            @cancel-radiology-order="(id) => handleDiagnosisAction(ws.removeRadiologyOrder, id, 'Order Radiologi Dibatalkan', 'Order radiologi berhasil dibatalkan.', 'Gagal Membatalkan Order Radiologi')"
+          />
+
+          <ExaminationTabOperasiVk
+            v-else-if="activeTab === 'operasi' && activeSubTabs.operasi === 'vk'"
+            :vk-logs="ws.vkLogs.value"
+            :procedures="ws.procedures.value"
+            :saving="ws.savingFlags.value.operation"
+            :disabled="ws.isSaveLocked.value"
+            @save-vk-log="handleSaveVkLog"
+            @delete-vk-log="(id) => handleDiagnosisAction(ws.removeVkLog, id, 'Log VK Dihapus', 'Catatan tindakan VK berhasil dihapus.', 'Gagal Menghapus Log VK')"
+          />
+
+          <ExaminationTabOperasiSchedule
+            v-else-if="activeTab === 'operasi' && activeSubTabs.operasi === 'ibs'"
+            :schedules="ws.surgerySchedules.value"
+            :specializations="ws.specializationCatalog.value"
+            :beds="ws.bedCatalog.value"
+            :default-polyclinic-id="patientSummary.polyclinic_id"
+            :saving="ws.savingFlags.value.operation"
+            :disabled="ws.isSaveLocked.value"
+            @save-schedule="handleSaveSurgerySchedule"
+            @cancel-schedule="(id) => handleDiagnosisAction(ws.removeSurgerySchedule, id, 'Jadwal IBS Dibatalkan', 'Jadwal operasi IBS berhasil dibatalkan.', 'Gagal Membatalkan Jadwal IBS')"
+          />
+
+          <ExaminationTabOperasiLaporan
+            v-else-if="activeTab === 'operasi' && activeSubTabs.operasi === 'surgery_report'"
+            :reports="ws.surgeryReports.value"
+            :doctors="ws.doctors.value"
+            :employees="ws.allEmployees.value"
+            :default-doctor-id="patientSummary.doctor_id"
+            :saving="ws.savingFlags.value.operation"
+            :disabled="ws.isSaveLocked.value"
+            @save-surgery-report="handleSaveSurgeryReport"
+            @delete-surgery-report="(id) => handleDiagnosisAction(ws.removeSurgeryReport, id, 'Laporan Operasi Dihapus', 'Laporan operasi berhasil dihapus.', 'Gagal Menghapus Laporan Operasi')"
+          />
+
+          <ExaminationTabResume
+            v-else-if="activeTab === 'resume'"
+            :patient="patientSummary"
+            :allergy-note="allergyNote"
+            :clinical-form="clinicalForm"
+            :diagnoses="ws.diagnoses.value"
+            :icd9-list="ws.icd9List.value"
+            :procedures="ws.procedures.value"
+            :prescriptions="ws.prescriptions.value"
+            :lab-orders="ws.labOrders.value"
+            :radiology-orders="ws.radiologyOrders.value"
+            :follow-up-handlings="ws.followUpHandlingCatalog.value"
+            :doctors="ws.doctors.value"
+            :paramedics="ws.allEmployees.value"
+            :saving="ws.savingFlags.value.resume"
+            :disabled="ws.isSaveLocked.value"
+            @save-resume="handleSaveResume"
+            @print-resume="handlePrintResume"
+          />
+
+          <ExaminationTabBilling
+            v-else-if="activeTab === 'tagihan'"
+            :patient="patientSummary"
+            :billing-summary="ws.billingSummary.value"
+            :loading="ws.loadingBilling.value"
+            :error="ws.billingError.value"
+            @refresh-billing="ws.loadBillingSummary()"
+          />
+
           <div v-else class="stage-two-deferred-box" role="status">
-            <h3 class="stage-two-title">Tahap Berikutnya — Belum Diaktifkan</h3>
-            <p class="stage-two-text">
-              Tab Diagnosis ICD-10/ICD-9, Tindakan, Order (Resep/Lab/Radiologi), Operasi, Resume Medis, dan Tagihan
-              akan diaktifkan setelah skema transaksi dan lookup masing-masing terhubung pada Tahap 2.
-            </p>
+            <h3 class="stage-two-title">Tab Tidak Dikenal</h3>
           </div>
         </div>
       </div>

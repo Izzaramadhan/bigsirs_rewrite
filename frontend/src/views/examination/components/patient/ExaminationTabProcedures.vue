@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 
 const props = defineProps({
   procedures: {
@@ -22,38 +22,63 @@ const props = defineProps({
     type: Array,
     default: () => []
   },
-  defaultDoctor: {
-    type: String,
-    default: ''
+  defaultDoctorId: {
+    type: Number,
+    default: null
+  },
+  searching: {
+    type: Boolean,
+    default: false
+  },
+  saving: {
+    type: Boolean,
+    default: false
+  },
+  disabled: {
+    type: Boolean,
+    default: false
   }
 });
 
-const emit = defineEmits(['add-procedure', 'remove-procedure', 'save-procedures']);
+const emit = defineEmits([
+  'search-procedures',
+  'add-procedure',
+  'update-procedure',
+  'remove-procedure'
+]);
 
 const selectedMode = ref('Satuan');
 const searchQuery = ref('');
 const showSuggestions = ref(false);
 const searchBoxRef = ref(null);
+let searchTimer = null;
 
-const doctorOptions = computed(() => {
-  const list = new Set(props.doctors);
-  if (props.defaultDoctor && props.defaultDoctor !== '-') {
-    list.add(props.defaultDoctor);
-  }
-  return Array.from(list);
+watch([searchQuery, selectedMode], ([q, mode]) => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    emit('search-procedures', { mode, search: q });
+  }, 220);
 });
+
+const doctorOptions = computed(() =>
+  (props.doctors || []).map((doc) => ({
+    id: doc?.id ?? null,
+    name: doc?.name || String(doc || ''),
+  })).filter((item) => item.name),
+);
+
+const paramedicOptions = computed(() =>
+  (props.paramedics || []).map((emp) => ({
+    id: emp?.id ?? null,
+    name: emp?.name || String(emp || ''),
+  })).filter((item) => item.id && item.name),
+);
 
 const activeCatalog = computed(() => {
   return selectedMode.value === 'Paket' ? props.packageCatalog : props.procedureCatalog;
 });
 
-const filteredItems = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase();
-  if (!q) return activeCatalog.value;
-  return activeCatalog.value.filter(
-    (item) => item.code.toLowerCase().includes(q) || item.name.toLowerCase().includes(q)
-  );
-});
+const filteredItems = computed(() => activeCatalog.value || []);
 
 const formatCurrency = (val) => {
   return new Intl.NumberFormat('id-ID', {
@@ -64,27 +89,56 @@ const formatCurrency = (val) => {
 };
 
 const pickItem = (item) => {
-  emit('add-procedure', {
-    id: `PR-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    code: item.code,
-    name: item.name,
-    mode: selectedMode.value,
-    paramedic: props.paramedics[0] || 'Perawat Poliklinik',
-    doctor: props.defaultDoctor && props.defaultDoctor !== '-' ? props.defaultDoctor : (doctorOptions.value[0] || '-'),
-    quantity: 1,
-    tariff: item.tariff,
-    subtotal: item.tariff
-  });
+  if (props.disabled || props.saving) return;
+  const defaultParamedicId = paramedicOptions.value[0]?.id ?? null;
+  const payload = selectedMode.value === 'Paket'
+    ? {
+        package_id: item.id,
+        name: item.name,
+        qty: 1,
+        discount: 0,
+        doctor_id: props.defaultDoctorId || null,
+        paramedic_id: defaultParamedicId,
+      }
+    : {
+        procedure_id: item.id,
+        code: item.code || '',
+        name: item.name,
+        qty: 1,
+        discount: 0,
+        doctor_id: props.defaultDoctorId || null,
+        paramedic_id: defaultParamedicId,
+      };
+  emit('add-procedure', payload);
   searchQuery.value = '';
   showSuggestions.value = false;
 };
 
+const handleOpenSuggestions = () => {
+  if (props.disabled) return;
+  showSuggestions.value = true;
+  if (filteredItems.value.length === 0) {
+    emit('search-procedures', { mode: selectedMode.value, search: searchQuery.value });
+  }
+};
+
 const handleSearchTrigger = () => {
+  if (props.disabled) return;
+  emit('search-procedures', { mode: selectedMode.value, search: searchQuery.value });
   if (searchQuery.value.trim() && filteredItems.value.length > 0 && showSuggestions.value) {
     pickItem(filteredItems.value[0]);
     return;
   }
   showSuggestions.value = !showSuggestions.value;
+};
+
+const onModeChange = () => {
+  showSuggestions.value = false;
+  emit('search-procedures', { mode: selectedMode.value, search: searchQuery.value });
+};
+
+const markDirty = (proc) => {
+  proc.dirty = true;
 };
 
 const handleDocumentClick = (e) => {
@@ -98,6 +152,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  clearTimeout(searchTimer);
   document.removeEventListener('click', handleDocumentClick);
 });
 </script>
@@ -118,15 +173,17 @@ onBeforeUnmount(() => {
                 id="cari-tindakan"
                 v-model="searchQuery"
                 type="text"
+                :disabled="disabled || saving"
                 class="cw-input proc-search-input"
-                placeholder="Cari Tindakan"
+                placeholder="Cari nama atau kode tindakan..."
                 autocomplete="off"
-                @focus="showSuggestions = true"
+                @focus="handleOpenSuggestions"
                 @input="showSuggestions = true"
                 @keydown.enter.prevent="handleSearchTrigger"
               />
               <button
                 type="button"
+                :disabled="disabled || saving"
                 class="btn-proc-search btn-search-procedure"
                 aria-label="Cari Tindakan"
                 @click="handleSearchTrigger"
@@ -139,19 +196,23 @@ onBeforeUnmount(() => {
             </div>
 
             <div v-if="showSuggestions" class="proc-suggestion-menu">
-              <div v-if="filteredItems.length === 0" class="proc-suggestion-empty">
+              <div v-if="searching" class="proc-suggestion-empty">
+                Memuat master {{ selectedMode }}...
+              </div>
+              <div v-else-if="filteredItems.length === 0" class="proc-suggestion-empty">
                 Tindakan ({{ selectedMode }}) tidak ditemukan.
               </div>
               <button
                 v-for="item in filteredItems"
-                :key="item.code"
+                v-else
+                :key="item.id || item.code"
                 type="button"
                 class="proc-suggestion-item"
                 @click="pickItem(item)"
               >
-                <span class="proc-code-badge font-mono">{{ item.code }}</span>
+                <span class="proc-code-badge font-mono">{{ item.code || (selectedMode === 'Paket' ? 'PKT' : '-') }}</span>
                 <span class="proc-name-text">{{ item.name }}</span>
-                <span class="proc-price-hint font-mono">{{ formatCurrency(item.tariff) }}</span>
+                <span class="proc-price-hint font-mono">{{ formatCurrency(item.price ?? item.total_amount ?? item.tariff ?? 0) }}</span>
               </button>
             </div>
           </div>
@@ -161,20 +222,21 @@ onBeforeUnmount(() => {
               <select
                 id="procedure-mode-select"
                 v-model="selectedMode"
+                :disabled="disabled || saving"
                 class="cw-select mode-select-control"
                 aria-label="Jenis Tindakan"
-                @change="showSuggestions = false"
+                @change="onModeChange"
               >
                 <option value="Satuan">Satuan</option>
                 <option value="Paket">Paket</option>
               </select>
               <button
-                v-if="selectedMode !== 'Satuan'"
+                v-if="selectedMode !== 'Satuan' && !disabled"
                 type="button"
                 class="btn-reset-mode"
                 title="Kembalikan ke Satuan"
                 aria-label="Reset ke Satuan"
-                @click="selectedMode = 'Satuan'"
+                @click="() => { selectedMode = 'Satuan'; onModeChange(); }"
               >
                 &times;
               </button>
@@ -185,69 +247,109 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <!-- 4-Column Tindakan Table -->
+        <!-- Tindakan Table -->
         <div class="cw-table-wrap">
           <table class="cw-table proc-table">
             <thead>
               <tr>
-                <th>Tindakan</th>
+                <th>Tindakan &amp; Tarif Server</th>
+                <th>Qty / Diskon (Rp)</th>
                 <th>Paramedis</th>
                 <th>Dokter</th>
+                <th>Catatan</th>
                 <th>Aksi</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="procedures.length === 0">
-                <td colspan="4" class="proc-empty-cell">Belum ada tindakan yang dipilih.</td>
+                <td colspan="6" class="proc-empty-cell">Belum ada tindakan yang dipilih.</td>
               </tr>
               <tr v-for="proc in procedures" v-else :key="proc.id">
                 <td>
                   <div class="proc-cell-main">
-                    <span class="proc-title-line">{{ proc.name }}</span>
+                    <span class="proc-title-line">
+                      {{ proc.name }}
+                      <span v-if="proc.is_billed" class="proc-billed-pill">Sudah Billing</span>
+                    </span>
                     <div class="proc-meta-line">
-                      <span class="cw-pill cw-pill--primary">{{ proc.mode || 'Satuan' }}</span>
-                      <span class="font-mono proc-tariff-text">{{ formatCurrency(proc.tariff) }}</span>
+                      <span class="cw-pill cw-pill--primary">{{ proc.group || 'umum' }}</span>
+                      <span class="font-mono proc-tariff-text">
+                        {{ formatCurrency(proc.price ?? proc.tariff) }} &rarr; Subtotal {{ formatCurrency(proc.subtotal) }}
+                      </span>
                     </div>
                   </div>
                 </td>
                 <td>
-                  <select v-model="proc.paramedic" class="cw-select row-select-control" aria-label="Pilih Paramedis">
-                    <option value="-">-</option>
-                    <option v-for="pm in paramedics" :key="pm" :value="pm">{{ pm }}</option>
+                  <div class="proc-qty-disc">
+                    <input
+                      v-model.number="proc.qty"
+                      type="number"
+                      min="1"
+                      :disabled="disabled || saving || proc.is_billed"
+                      class="cw-input font-mono proc-qty-input"
+                      aria-label="Jumlah tindakan"
+                      @input="markDirty(proc)"
+                    />
+                    <input
+                      v-model.number="proc.discount"
+                      type="number"
+                      min="0"
+                      :disabled="disabled || saving || proc.is_billed"
+                      class="cw-input font-mono proc-disc-input"
+                      aria-label="Diskon tindakan"
+                      placeholder="Diskon"
+                      @input="markDirty(proc)"
+                    />
+                  </div>
+                </td>
+                <td>
+                  <select v-model="proc.paramedic_id" :disabled="disabled || saving || proc.is_billed" class="cw-select row-select-control" aria-label="Pilih Paramedis" @change="markDirty(proc)">
+                    <option :value="null">-</option>
+                    <option v-for="pm in paramedicOptions" :key="pm.id" :value="pm.id">{{ pm.name }}</option>
                   </select>
                 </td>
                 <td>
-                  <select v-model="proc.doctor" class="cw-select row-select-control" aria-label="Pilih Dokter">
-                    <option value="-">-</option>
-                    <option v-for="doc in doctorOptions" :key="doc" :value="doc">{{ doc }}</option>
+                  <select v-model="proc.doctor_id" :disabled="disabled || saving || proc.is_billed" class="cw-select row-select-control" aria-label="Pilih Dokter" @change="markDirty(proc)">
+                    <option :value="null">-</option>
+                    <option v-for="doc in doctorOptions" :key="doc.id" :value="doc.id">{{ doc.name }}</option>
                   </select>
                 </td>
                 <td>
-                  <button
-                    type="button"
-                    class="cw-btn-danger-icon"
-                    @click="emit('remove-procedure', proc.id)"
-                  >
-                    Hapus
-                  </button>
+                  <input
+                    v-model="proc.notes"
+                    type="text"
+                    :disabled="disabled || saving || proc.is_billed"
+                    class="cw-input row-note-input"
+                    placeholder="Catatan tindakan..."
+                    @input="markDirty(proc)"
+                  />
+                </td>
+                <td>
+                  <div class="proc-row-actions">
+                    <button
+                      v-if="proc.dirty && !disabled && !proc.is_billed"
+                      type="button"
+                      class="cw-btn-primary btn-proc-row-save"
+                      :disabled="saving"
+                      @click="emit('update-procedure', proc)"
+                    >
+                      Simpan
+                    </button>
+                    <button
+                      type="button"
+                      class="cw-btn-danger-icon"
+                      :disabled="disabled || saving || proc.is_billed"
+                      @click="emit('remove-procedure', proc.id)"
+                    >
+                      Hapus
+                    </button>
+                  </div>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
       </div>
-    </div>
-
-    <!-- Centered Save Button Footer -->
-    <div class="proc-submit-footer">
-      <button type="button" class="cw-btn-primary btn-save-procedures" @click="emit('save-procedures')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-          <polyline points="17 21 17 13 7 13 7 21"></polyline>
-          <polyline points="7 3 7 8 15 8"></polyline>
-        </svg>
-        <span>Simpan</span>
-      </button>
     </div>
   </div>
 </template>
@@ -502,6 +604,45 @@ onBeforeUnmount(() => {
     width: 100%;
     max-width: none;
   }
+}
+
+.proc-qty-disc,
+.proc-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.proc-qty-input {
+  width: 64px;
+  height: 34px !important;
+}
+
+.proc-disc-input {
+  width: 96px;
+  height: 34px !important;
+}
+
+.row-note-input {
+  min-width: 130px;
+  height: 34px !important;
+}
+
+.btn-proc-row-save {
+  height: 32px;
+  padding: 0 0.65rem;
+  font-size: 0.78rem;
+}
+
+.proc-billed-pill {
+  display: inline-block;
+  margin-left: 0.35rem;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 0.7rem;
+  font-weight: 600;
 }
 </style>
 

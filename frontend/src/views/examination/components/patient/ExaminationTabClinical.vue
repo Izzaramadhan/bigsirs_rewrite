@@ -1,6 +1,7 @@
 <script setup>
 import ExaminationSliceBidan from './ExaminationSliceBidan.vue'
 import ExaminationSliceDokter from './ExaminationSliceDokter.vue'
+import ExaminationSliceHais from './ExaminationSliceHais.vue'
 import ExaminationSlicePerawat from './ExaminationSlicePerawat.vue'
 
 defineProps({
@@ -55,6 +56,10 @@ defineProps({
   canUseBidan: {
     type: Boolean,
     default: false,
+  },
+  haisMapping: {
+    type: Object,
+    default: null,
   },
   doctorUnavailableReason: {
     type: String,
@@ -111,15 +116,12 @@ const emit = defineEmits(['save-clinical'])
       @save="emit('save-clinical', 'perawat')"
     />
 
-    <div
+    <ExaminationSliceHais
       v-else
-      class="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900"
-      role="status"
-    >
-      <p class="font-semibold">Monitor HAIs — Tahap Berikutnya (Belum Tersedia)</p>
-      <p class="mt-1">
-        Pencatatan surveilans HAIs belum diaktifkan pada Tahap 1 karena tabel surveilans dan endpoint HAIs belum tersedia.
-      </p>
-    </div>
+      :hais="clinicalForm.hais"
+      :surgeries="surgeries"
+      :can-save="false"
+      :unavailable-reason="haisMapping?.status_note || 'Monitor HAIs dalam mode baca-saja karena pemetaan field alur rawat jalan dan log evaluasi bertanggal belum terbukti.'"
+    />
   </div>
 </template>

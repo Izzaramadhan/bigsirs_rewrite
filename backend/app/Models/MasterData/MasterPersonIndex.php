@@ -59,7 +59,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'tempat_lahir', 'alamat', 'id_provinsi', 'id_kabupaten', 'id_kecamatan',
     'id_kelurahan', 'no_hp', 'email', 'agama', 'kebangsaan', 'gol_darah',
     'status_perkawinan', 'id_pendidikan', 'id_pekerjaan', 'jenis_person',
-    'status', 'kode_pos', 'foto', 'photo_path', 'alergi_obat', 'alergi_lainnya',
+    'status', 'kode_pos', 'foto', 'photo_path', 'alergi_obat', 'alergi_makanan', 'alergi_lainnya',
     'ihs_id', 'nama_keluarga_dekat', 'hubungan_keluarga_dekat',
     'nohp_keluarga_dekat', 'alamat_keluarga_dekat', 'hak_kelas',
 ])]

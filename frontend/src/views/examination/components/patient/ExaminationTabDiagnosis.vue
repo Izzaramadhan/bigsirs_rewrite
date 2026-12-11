@@ -1,20 +1,20 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 
 const props = defineProps({
   initialDiagnosis: {
     type: String,
     default: ''
   },
-  diagnosisForm: {
-    type: Object,
-    required: true
-  },
   diagnoses: {
     type: Array,
     default: () => []
   },
   icd9List: {
+    type: Array,
+    default: () => []
+  },
+  odontograms: {
     type: Array,
     default: () => []
   },
@@ -25,15 +25,34 @@ const props = defineProps({
   icd9Catalog: {
     type: Array,
     default: () => []
+  },
+  searchingIcd10: {
+    type: Boolean,
+    default: false
+  },
+  searchingIcd9: {
+    type: Boolean,
+    default: false
+  },
+  saving: {
+    type: Boolean,
+    default: false
+  },
+  disabled: {
+    type: Boolean,
+    default: false
   }
 });
 
 const emit = defineEmits([
+  'search-icd10',
+  'search-icd9',
   'add-diagnosis',
+  'update-diagnosis',
   'remove-diagnosis',
   'add-icd9',
-  'remove-icd9',
-  'save-diagnosis'
+  'update-icd9',
+  'remove-icd9'
 ]);
 
 const icd10Query = ref('');
@@ -42,62 +61,126 @@ const showIcd10Dropdown = ref(false);
 const showIcd9Dropdown = ref(false);
 const icd10BoxRef = ref(null);
 const icd9BoxRef = ref(null);
+let icd10Timer = null;
+let icd9Timer = null;
 
-const filteredIcd10 = computed(() => {
-  const q = icd10Query.value.trim().toLowerCase();
-  if (!q) return props.icd10Catalog;
-  return props.icd10Catalog.filter(
-    (item) => item.code.toLowerCase().includes(q) || item.name.toLowerCase().includes(q)
-  );
+watch(icd10Query, (val) => {
+  clearTimeout(icd10Timer);
+  icd10Timer = setTimeout(() => {
+    emit('search-icd10', val);
+  }, 220);
 });
 
-const filteredIcd9 = computed(() => {
-  const q = icd9Query.value.trim().toLowerCase();
-  if (!q) return props.icd9Catalog;
-  return props.icd9Catalog.filter(
-    (item) => item.code.toLowerCase().includes(q) || item.name.toLowerCase().includes(q)
-  );
+watch(icd9Query, (val) => {
+  clearTimeout(icd9Timer);
+  icd9Timer = setTimeout(() => {
+    emit('search-icd9', val);
+  }, 220);
 });
+
+const filteredIcd10 = computed(() => props.icd10Catalog || []);
+const filteredIcd9 = computed(() => props.icd9Catalog || []);
+
+const hasPrimerDiagnosis = computed(() =>
+  (props.diagnoses || []).some((dx) => dx.kategori === 'Primer' || dx.type === 'Utama'),
+);
+
+const workingDiagnosesSummary = computed(() =>
+  (props.diagnoses || [])
+    .filter((dx) => dx.jenis_diagnosis !== 'akhir')
+    .map((dx) => `${dx.code} - ${dx.name}`)
+    .join('; '),
+);
+
+const finalDiagnosesSummary = computed(() =>
+  (props.diagnoses || [])
+    .filter((dx) => dx.jenis_diagnosis === 'akhir')
+    .map((dx) => `${dx.code} - ${dx.name}`)
+    .join('; '),
+);
 
 const pickIcd10 = (item) => {
+  if (props.disabled || props.saving) return;
   emit('add-diagnosis', {
-    id: `DX-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    diagnosis_id: item.id,
     code: item.code,
     name: item.name,
     note: '',
     case_type: 'Kasus Baru',
-    type: props.diagnoses.length === 0 ? 'Utama' : 'Sekunder',
-    category: 'Diagnosis Kerja'
+    type: hasPrimerDiagnosis.value ? 'Sekunder' : 'Utama',
+    category: 'Diagnosis Kerja',
+    group: 'umum',
+    odontogram_id: null,
   });
   icd10Query.value = '';
   showIcd10Dropdown.value = false;
 };
 
 const pickIcd9 = (item) => {
+  if (props.disabled || props.saving) return;
   emit('add-icd9', {
-    id: `ICD9-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    icd9_id: item.id,
     code: item.code,
     name: item.name,
-    note: ''
+    group: 'umum',
+    odontogram_id: 0,
   });
   icd9Query.value = '';
   showIcd9Dropdown.value = false;
 };
 
 const handleSearchIcd10 = () => {
+  if (props.disabled) return;
+  emit('search-icd10', icd10Query.value);
   if (icd10Query.value.trim() && filteredIcd10.value.length > 0 && showIcd10Dropdown.value) {
     pickIcd10(filteredIcd10.value[0]);
     return;
   }
-  showIcd10Dropdown.value = !showIcd10Dropdown.value;
+  showIcd10Dropdown.value = true;
 };
 
 const handleSearchIcd9 = () => {
+  if (props.disabled) return;
+  emit('search-icd9', icd9Query.value);
   if (icd9Query.value.trim() && filteredIcd9.value.length > 0 && showIcd9Dropdown.value) {
     pickIcd9(filteredIcd9.value[0]);
     return;
   }
-  showIcd9Dropdown.value = !showIcd9Dropdown.value;
+  showIcd9Dropdown.value = true;
+};
+
+const handleOpenIcd10 = () => {
+  if (props.disabled) return;
+  showIcd10Dropdown.value = true;
+  if (filteredIcd10.value.length === 0) {
+    emit('search-icd10', icd10Query.value);
+  }
+};
+
+const handleOpenIcd9 = () => {
+  if (props.disabled) return;
+  showIcd9Dropdown.value = true;
+  if (filteredIcd9.value.length === 0) {
+    emit('search-icd9', icd9Query.value);
+  }
+};
+
+const markDirty = (row) => {
+  row.dirty = true;
+};
+
+const onDxGroupChange = (dx) => {
+  if (dx.group !== 'gigi') {
+    dx.odontogram_id = null;
+  }
+  dx.dirty = true;
+};
+
+const onIcd9GroupChange = (proc) => {
+  if (proc.group !== 'gigi') {
+    proc.odontogram_id = 0;
+  }
+  proc.dirty = true;
 };
 
 const handleDocumentClick = (e) => {
@@ -114,6 +197,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  clearTimeout(icd10Timer);
+  clearTimeout(icd9Timer);
   document.removeEventListener('click', handleDocumentClick);
 });
 </script>
@@ -133,39 +218,14 @@ onBeforeUnmount(() => {
           <span class="initial-dx-value">{{ initialDiagnosis || '-' }}</span>
         </div>
 
-        <!-- Stacked Narrative Fields -->
-        <div class="dx-narrative-stack">
-          <div class="cw-field">
-            <label class="cw-label" for="dx-working-diagnosis">Diagnosis Kerja:</label>
-            <textarea
-              id="dx-working-diagnosis"
-              v-model="diagnosisForm.working_diagnosis"
-              rows="2"
-              class="cw-textarea"
-              placeholder="Diagnosis"
-            ></textarea>
+        <div class="dx-summary-grid">
+          <div class="dx-summary-item">
+            <span class="dx-summary-label">Ringkasan Diagnosis Kerja (ICD-10)</span>
+            <p class="dx-summary-val">{{ workingDiagnosesSummary || 'Belum ada diagnosis kerja tercatat.' }}</p>
           </div>
-
-          <div class="cw-field">
-            <label class="cw-label" for="dx-final-diagnosis">Diagnosis Akhir:</label>
-            <textarea
-              id="dx-final-diagnosis"
-              v-model="diagnosisForm.final_diagnosis"
-              rows="2"
-              class="cw-textarea"
-              placeholder="Diagnosis (Text Bebas)"
-            ></textarea>
-          </div>
-
-          <div class="cw-field">
-            <label class="cw-label" for="dx-procedure-narrative">Narasi Tindakan:</label>
-            <textarea
-              id="dx-procedure-narrative"
-              v-model="diagnosisForm.procedure_narrative"
-              rows="2"
-              class="cw-textarea"
-              placeholder="Narasi Tindakan"
-            ></textarea>
+          <div class="dx-summary-item">
+            <span class="dx-summary-label">Ringkasan Diagnosis Akhir (ICD-10)</span>
+            <p class="dx-summary-val">{{ finalDiagnosesSummary || 'Belum ada diagnosis akhir tercatat.' }}</p>
           </div>
         </div>
       </div>
@@ -189,15 +249,17 @@ onBeforeUnmount(() => {
               id="cari-icd10"
               v-model="icd10Query"
               type="text"
+              :disabled="disabled || saving"
               class="cw-input icd-search-input"
-              placeholder="Cari ICD"
+              placeholder="Cari kode atau nama ICD-10..."
               autocomplete="off"
-              @focus="showIcd10Dropdown = true"
+              @focus="handleOpenIcd10"
               @input="showIcd10Dropdown = true"
               @keydown.enter.prevent="handleSearchIcd10"
             />
             <button
               type="button"
+              :disabled="disabled || saving"
               class="btn-icd-search btn-search-icd10"
               aria-label="Cari ICD-10"
               @click="handleSearchIcd10"
@@ -210,12 +272,16 @@ onBeforeUnmount(() => {
           </div>
 
           <div v-if="showIcd10Dropdown" class="icd-suggestion-menu">
-            <div v-if="filteredIcd10.length === 0" class="icd-suggestion-empty">
+            <div v-if="searchingIcd10" class="icd-suggestion-empty">
+              Memuat master ICD-10...
+            </div>
+            <div v-else-if="filteredIcd10.length === 0" class="icd-suggestion-empty">
               Kode ICD-10 tidak ditemukan.
             </div>
             <button
               v-for="item in filteredIcd10"
-              :key="item.code"
+              v-else
+              :key="item.id || item.code"
               type="button"
               class="icd-suggestion-item icd10-suggestion-item"
               @click="pickIcd10(item)"
@@ -226,7 +292,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <!-- 7-Column ICD-10 Table -->
+        <!-- ICD-10 Table -->
         <div class="cw-table-wrap icd-table-wrap">
           <table class="cw-table icd10-table">
             <thead>
@@ -237,46 +303,91 @@ onBeforeUnmount(() => {
                 <th>Kasus</th>
                 <th>Jenis</th>
                 <th>Kategori</th>
+                <th>Grup / Gigi</th>
                 <th>Aksi</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="diagnoses.length === 0">
-                <td colspan="7" class="icd-empty-cell">Data Tidak Ada</td>
+                <td colspan="8" class="icd-empty-cell">Data Tidak Ada</td>
               </tr>
               <tr v-for="dx in diagnoses" v-else :key="dx.id">
-                <td class="font-mono font-bold">{{ dx.code }}</td>
+                <td class="font-mono font-bold">
+                  {{ dx.code }}
+                  <span v-if="dx.integration_locked" class="dx-lock-pill" title="Sudah terkirim ke IHS/FHIR/INA-CBG">Terkirim</span>
+                </td>
                 <td>{{ dx.name }}</td>
                 <td>
                   <input
                     v-model="dx.note"
                     type="text"
+                    :disabled="disabled || saving"
                     class="cw-input table-inline-input"
                     placeholder="Catatan diagnosis..."
+                    @input="markDirty(dx)"
                   />
                 </td>
                 <td>
-                  <select v-model="dx.case_type" class="cw-select table-inline-select">
+                  <select v-model="dx.case_type" :disabled="disabled || saving" class="cw-select table-inline-select" @change="markDirty(dx)">
                     <option value="Kasus Baru">Kasus Baru</option>
                     <option value="Kasus Lama">Kasus Lama</option>
                   </select>
                 </td>
                 <td>
-                  <select v-model="dx.type" class="cw-select table-inline-select">
+                  <select v-model="dx.type" :disabled="disabled || saving" class="cw-select table-inline-select" @change="markDirty(dx)">
                     <option value="Utama">Utama</option>
                     <option value="Sekunder">Sekunder</option>
                   </select>
                 </td>
                 <td>
-                  <select v-model="dx.category" class="cw-select table-inline-select">
+                  <select v-model="dx.category" :disabled="disabled || saving" class="cw-select table-inline-select" @change="markDirty(dx)">
+                    <option value="Diagnosis Awal">Diagnosis Awal</option>
                     <option value="Diagnosis Kerja">Diagnosis Kerja</option>
                     <option value="Diagnosis Akhir">Diagnosis Akhir</option>
                   </select>
                 </td>
                 <td>
-                  <button type="button" class="cw-btn-danger-icon" @click="emit('remove-diagnosis', dx.id)">
-                    Hapus
-                  </button>
+                  <div class="dx-group-cell">
+                    <select v-model="dx.group" :disabled="disabled || saving" class="cw-select table-inline-select" @change="onDxGroupChange(dx)">
+                      <option value="umum">Umum</option>
+                      <option value="gigi">Gigi</option>
+                      <option value="ranap">Ranap</option>
+                    </select>
+                    <select
+                      v-if="dx.group === 'gigi' && odontograms.length > 0"
+                      v-model="dx.odontogram_id"
+                      :disabled="disabled || saving"
+                      class="cw-select table-inline-select"
+                      @change="markDirty(dx)"
+                    >
+                      <option :value="null">-- Tanpa Gigi --</option>
+                      <option v-for="odo in odontograms" :key="odo.id" :value="odo.id">
+                        Gigi {{ odo.no_gigi || odo.id }}
+                      </option>
+                    </select>
+                  </div>
+                </td>
+                <td>
+                  <div class="dx-row-actions">
+                    <button
+                      v-if="dx.dirty && !disabled"
+                      type="button"
+                      class="cw-btn-primary btn-dx-row-save"
+                      :disabled="saving"
+                      @click="emit('update-diagnosis', dx)"
+                    >
+                      Simpan
+                    </button>
+                    <button
+                      type="button"
+                      class="cw-btn-danger-icon"
+                      :disabled="disabled || saving || dx.integration_locked"
+                      :title="dx.integration_locked ? 'Diagnosis sudah tersinkron IHS/INA-CBG' : 'Hapus diagnosis'"
+                      @click="emit('remove-diagnosis', dx.id)"
+                    >
+                      Hapus
+                    </button>
+                  </div>
                 </td>
               </tr>
             </tbody>
@@ -303,15 +414,17 @@ onBeforeUnmount(() => {
               id="cari-icd9"
               v-model="icd9Query"
               type="text"
+              :disabled="disabled || saving"
               class="cw-input icd-search-input"
-              placeholder="Cari ICD-9"
+              placeholder="Cari kode atau nama prosedur ICD-9..."
               autocomplete="off"
-              @focus="showIcd9Dropdown = true"
+              @focus="handleOpenIcd9"
               @input="showIcd9Dropdown = true"
               @keydown.enter.prevent="handleSearchIcd9"
             />
             <button
               type="button"
+              :disabled="disabled || saving"
               class="btn-icd-search btn-search-icd9"
               aria-label="Cari ICD-9"
               @click="handleSearchIcd9"
@@ -324,12 +437,16 @@ onBeforeUnmount(() => {
           </div>
 
           <div v-if="showIcd9Dropdown" class="icd-suggestion-menu">
-            <div v-if="filteredIcd9.length === 0" class="icd-suggestion-empty">
+            <div v-if="searchingIcd9" class="icd-suggestion-empty">
+              Memuat master ICD-9...
+            </div>
+            <div v-else-if="filteredIcd9.length === 0" class="icd-suggestion-empty">
               Kode ICD-9 tidak ditemukan.
             </div>
             <button
               v-for="item in filteredIcd9"
-              :key="item.code"
+              v-else
+              :key="item.id || item.code"
               type="button"
               class="icd-suggestion-item icd9-suggestion-item"
               @click="pickIcd9(item)"
@@ -351,7 +468,8 @@ onBeforeUnmount(() => {
               <tr>
                 <th>ICD-9</th>
                 <th>Nama Prosedur / Tindakan</th>
-                <th>Catatan</th>
+                <th>Grup</th>
+                <th>Odontogram</th>
                 <th>Aksi</th>
               </tr>
             </thead>
@@ -360,35 +478,54 @@ onBeforeUnmount(() => {
                 <td class="font-mono font-bold">{{ proc.code }}</td>
                 <td>{{ proc.name }}</td>
                 <td>
-                  <input
-                    v-model="proc.note"
-                    type="text"
-                    class="cw-input table-inline-input"
-                    placeholder="Catatan prosedur..."
-                  />
+                  <select v-model="proc.group" :disabled="disabled || saving" class="cw-select table-inline-select" @change="onIcd9GroupChange(proc)">
+                    <option value="umum">Umum</option>
+                    <option value="gigi">Gigi</option>
+                  </select>
                 </td>
                 <td>
-                  <button type="button" class="cw-btn-danger-icon" @click="emit('remove-icd9', proc.id)">
-                    Hapus
-                  </button>
+                  <select
+                    v-if="proc.group === 'gigi' && odontograms.length > 0"
+                    v-model="proc.odontogram_id"
+                    :disabled="disabled || saving"
+                    class="cw-select table-inline-select"
+                    @change="markDirty(proc)"
+                  >
+                    <option :value="null">-- Tanpa Gigi --</option>
+                    <option v-for="odo in odontograms" :key="odo.id" :value="odo.id">
+                      Gigi {{ odo.no_gigi || odo.id }}
+                    </option>
+                  </select>
+                  <span v-else class="text-xs text-slate-500">
+                    {{ proc.tooth_number ? `Gigi ${proc.tooth_number}` : 'Umum (Non-Odontogram)' }}
+                  </span>
+                </td>
+                <td>
+                  <div class="dx-row-actions">
+                    <button
+                      v-if="proc.dirty && !disabled"
+                      type="button"
+                      class="cw-btn-primary btn-icd9-row-save"
+                      :disabled="saving"
+                      @click="emit('update-icd9', proc)"
+                    >
+                      Simpan
+                    </button>
+                    <button
+                      type="button"
+                      class="cw-btn-danger-icon"
+                      :disabled="disabled || saving"
+                      @click="emit('remove-icd9', proc.id)"
+                    >
+                      Hapus
+                    </button>
+                  </div>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
       </div>
-    </div>
-
-    <!-- Centered Save Button Footer -->
-    <div class="dx-submit-footer">
-      <button type="button" class="cw-btn-primary btn-save-diagnosis" @click="emit('save-diagnosis')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-          <polyline points="17 21 17 13 7 13 7 21"></polyline>
-          <polyline points="7 3 7 8 15 8"></polyline>
-        </svg>
-        <span>Simpan</span>
-      </button>
     </div>
   </div>
 </template>
@@ -618,6 +755,58 @@ onBeforeUnmount(() => {
 
 .font-bold {
   font-weight: 700;
+}
+
+.dx-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.dx-summary-item {
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  border-radius: 8px;
+  padding: 0.65rem 0.85rem;
+}
+
+.dx-summary-label {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #0f766e;
+  margin-bottom: 0.2rem;
+}
+
+.dx-summary-val {
+  margin: 0;
+  font-size: 0.83rem;
+  color: #334155;
+}
+
+.dx-lock-pill {
+  display: inline-block;
+  margin-left: 0.35rem;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #0369a1;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.dx-group-cell,
+.dx-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.btn-dx-row-save,
+.btn-icd9-row-save {
+  height: 32px;
+  padding: 0 0.65rem;
+  font-size: 0.78rem;
 }
 </style>
 

@@ -11,6 +11,14 @@ const props = defineProps({
   surgeries: {
     type: Object,
     default: () => ({ requests: [] })
+  },
+  canSave: {
+    type: Boolean,
+    default: false
+  },
+  unavailableReason: {
+    type: String,
+    default: 'Monitor HAIs dalam mode baca-saja: tabel trx_surveilans tidak memiliki tabel log bertanggal/checklist IADP/VAP/Dekubitus dan kewenangan peran rawat jalan belum terbukti pada sistem lama.'
   }
 });
 
@@ -349,6 +357,11 @@ const removeModuleLog = (modId, id) => {
 
 <template>
   <div class="hais-page-wrap">
+    <div v-if="!canSave" class="hais-unavailable-banner" role="status">
+      {{ unavailableReason }}
+    </div>
+
+    <fieldset :disabled="!canSave" class="hais-readonly-fieldset">
     <!-- Main Card: MONITORING HAIS -->
     <div class="hais-card">
       <div class="hais-card-header">
@@ -422,7 +435,8 @@ const removeModuleLog = (modId, id) => {
               <button
                 type="button"
                 class="cw-btn-primary btn-save-hais-main"
-                @click="handleSaveMainInfection"
+                :disabled="!canSave"
+                @click="canSave && handleSaveMainInfection()"
               >
                 Simpan
               </button>
@@ -515,7 +529,8 @@ const removeModuleLog = (modId, id) => {
               <button
                 type="button"
                 class="cw-btn-primary btn-save-hais-module"
-                @click="handleSaveModule(mod)"
+                :disabled="!canSave"
+                @click="canSave && handleSaveModule(mod)"
               >
                 Simpan
               </button>
@@ -524,10 +539,31 @@ const removeModuleLog = (modId, id) => {
         </div>
       </div>
     </div>
+    </fieldset>
   </div>
 </template>
 
 <style scoped>
+.hais-unavailable-banner {
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  border: 1px solid #fde68a;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.hais-readonly-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
 .hais-page-wrap {
   display: flex;
   flex-direction: column;

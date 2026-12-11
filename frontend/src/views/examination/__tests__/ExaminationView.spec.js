@@ -22,6 +22,7 @@ vi.mock('@/services/examination/examination.service', () => ({
     list: vi.fn(),
     get: vi.fn(),
     updateStatus: vi.fn(),
+    saveAssessment: vi.fn(),
     saveVitals: vi.fn(),
     saveClinical: vi.fn(),
     saveAllergies: vi.fn(),
@@ -160,8 +161,13 @@ describe('Examination Stage 1 Views', () => {
     }
     examinationService.get.mockResolvedValue(visitDetailPayload)
     examinationService.saveAllergies.mockResolvedValue({ data: { allergy_note: 'Debu' } })
-    examinationService.saveVitals.mockResolvedValue({ data: { id: 1, visit_id: 11 } })
-    examinationService.saveClinical.mockResolvedValue({ data: { id: 1, visit_id: 11 } })
+    examinationService.saveAssessment.mockResolvedValue({
+      data: {
+        ...visitDetailPayload.data,
+        vitals: { systole: '120', diastole: '80' },
+        dokter: { chief_complaint: 'Batuk kering', ppa_instruction: '', dpjp_id: 1, dpjp: 'dr. Ahmad Pratama, Sp.PD' },
+      },
+    })
 
     const wrapper = mount(ExaminationPatientView, {
       global: { stubs: { AppToast: true } },
@@ -199,7 +205,13 @@ describe('Examination Stage 1 Views', () => {
     await wrapper.find('.btn-save-dokter').trigger('click')
     await flushPromises()
 
-    expect(examinationService.saveVitals).toHaveBeenCalledWith('11', expect.objectContaining({ systole: 120, diastole: 80 }))
-    expect(examinationService.saveClinical).toHaveBeenCalledWith('11', expect.objectContaining({ role: 'dokter', chief_complaint: 'Batuk kering' }))
+    expect(examinationService.saveAssessment).toHaveBeenCalledWith(
+      '11',
+      expect.objectContaining({
+        role: 'dokter',
+        chief_complaint: 'Batuk kering',
+        vitals: expect.objectContaining({ systole: 120, diastole: 80 }),
+      }),
+    )
   })
 })

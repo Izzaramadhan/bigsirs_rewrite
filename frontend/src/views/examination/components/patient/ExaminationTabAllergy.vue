@@ -6,6 +6,15 @@ const props = defineProps({
     type: String,
     default: ''
   },
+  allergyInfo: {
+    type: Object,
+    default: () => ({
+      drug_allergy: '',
+      food_allergy: '',
+      other_allergy: '',
+      source: 'none',
+    }),
+  },
   saving: {
     type: Boolean,
     default: false
@@ -53,6 +62,20 @@ const handleSave = () => {
 
       <!-- Horizontal Field Row Body -->
       <div class="allergy-form-body">
+        <div
+          v-if="allergyInfo?.drug_allergy || allergyInfo?.food_allergy"
+          class="allergy-mpi-summary"
+          role="status"
+        >
+          <span class="allergy-mpi-title">Data Alergi Profil Pasien (MPI):</span>
+          <span v-if="allergyInfo.drug_allergy" class="allergy-mpi-chip">
+            Obat: {{ allergyInfo.drug_allergy }}
+          </span>
+          <span v-if="allergyInfo.food_allergy" class="allergy-mpi-chip">
+            Makanan: {{ allergyInfo.food_allergy }}
+          </span>
+        </div>
+
         <div class="allergy-input-box">
           <div class="allergy-h-row">
             <label class="allergy-h-label" for="allergy-note">Alergi</label>
@@ -146,6 +169,34 @@ const handleSave = () => {
 .allergy-form-body {
   padding: 1.25rem;
   background: #ffffff;
+}
+
+.allergy-mpi-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.85rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: 8px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  font-size: 0.82rem;
+  color: #991b1b;
+}
+
+.allergy-mpi-title {
+  font-weight: 700;
+}
+
+.allergy-mpi-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #fca5a5;
+  font-weight: 600;
 }
 
 .allergy-input-box {

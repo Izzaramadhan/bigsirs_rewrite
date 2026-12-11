@@ -6,11 +6,13 @@ use App\Actions\Examination\GetAllergy;
 use App\Actions\Examination\GetExaminationDetail;
 use App\Actions\Examination\ListExaminations;
 use App\Actions\Examination\SaveAllergy;
+use App\Actions\Examination\SaveAssessment;
 use App\Actions\Examination\SaveClinicalAssessment;
 use App\Actions\Examination\SaveVitals;
 use App\Actions\Examination\UpdateExaminationStatus;
 use App\Http\Requests\Examination\ListExaminationsRequest;
 use App\Http\Requests\Examination\SaveAllergyRequest;
+use App\Http\Requests\Examination\SaveAssessmentRequest;
 use App\Http\Requests\Examination\SaveClinicalAssessmentRequest;
 use App\Http\Requests\Examination\SaveVitalsRequest;
 use App\Http\Requests\Examination\UpdateExaminationStatusRequest;
@@ -38,6 +40,22 @@ final class ExaminationController
         return response()->json([
             'message' => 'Status pelayanan kunjungan berhasil diperbarui.',
             'data' => ExaminationResource::make($updated),
+        ]);
+    }
+
+    public function saveAssessment(SaveAssessmentRequest $request, int $visit, SaveAssessment $saveAssessment): JsonResponse
+    {
+        $payloads = $request->toPayloads();
+        $detail = $saveAssessment->handle(
+            $visit,
+            $payloads['has_vitals'],
+            $payloads['vitals'],
+            $payloads['clinical'],
+        );
+
+        return response()->json([
+            'message' => 'Tanda-tanda vital dan asesmen klinis berhasil disimpan.',
+            'data' => ExaminationDetailResource::make($detail),
         ]);
     }
 

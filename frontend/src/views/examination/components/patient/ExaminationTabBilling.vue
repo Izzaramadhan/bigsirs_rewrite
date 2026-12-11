@@ -1,154 +1,104 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed } from 'vue'
 
 const props = defineProps({
   patient: {
     type: Object,
-    required: true
+    required: true,
   },
-  procedures: {
-    type: Array,
-    default: () => []
-  },
-  orders: {
+  billingSummary: {
     type: Object,
-    required: true
-  }
-});
+    default: null,
+  },
+  loading: {
+    type: Boolean,
+    default: false,
+  },
+  error: {
+    type: String,
+    default: '',
+  },
+})
 
-const emit = defineEmits(['complete-examination']);
+const emit = defineEmits(['refresh-billing'])
 
-const isDateGroupOpen = ref(true);
-
-const longMonthNames = [
-  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
-];
-
-const formattedVisitDate = computed(() => {
-  const raw = props.patient.admission_date;
-  if (!raw) {
-    const now = new Date();
-    return `${now.getDate()} ${longMonthNames[now.getMonth()]} ${now.getFullYear()}`;
-  }
-  const parts = String(raw).split('-');
-  if (parts.length !== 3) return raw;
-  const day = Number(parts[2]);
-  const monthIdx = Number(parts[1]) - 1;
-  const year = parts[0];
-  return `${day} ${longMonthNames[monthIdx] || parts[1]} ${year}`;
-});
+const isDateGroupOpen = ref(true)
 
 const formatCurrency = (val) => {
+  if (val === null || val === undefined) return 'Belum terpetakan'
   return new Intl.NumberFormat('id-ID', {
     style: 'currency',
     currency: 'IDR',
-    minimumFractionDigits: 0
-  }).format(Number(val) || 0);
-};
+    minimumFractionDigits: 0,
+  }).format(Number(val) || 0)
+}
 
-const billingItems = computed(() => {
-  const items = [
-    {
-      id: 'BILL-ADM',
-      category: 'Administrasi',
-      name: `Registrasi & Jasa Pemeriksaan (${props.patient.polyclinic || 'Poliklinik'})`,
-      qty: 1,
-      unitPrice: 75000,
-      subtotal: 75000
-    }
-  ];
+const jenisLabel = (jenis) => {
+  const code = String(jenis || '').toUpperCase()
+  if (code === 'TDK') return 'Tindakan Medis'
+  if (code === 'OBT') return 'Farmasi / Obat'
+  if (code === 'RCK') return 'Obat Racikan'
+  if (code === 'LAB') return 'Laboratorium'
+  if (code === 'RAD') return 'Radiologi'
+  return code || 'Layanan'
+}
 
-  props.procedures.forEach((proc) => {
-    items.push({
-      id: proc.id,
-      category: proc.mode === 'Paket' ? 'Tindakan Paket' : 'Tindakan Medis',
-      name: proc.name,
-      qty: proc.quantity || 1,
-      unitPrice: proc.tariff,
-      subtotal: proc.subtotal ?? proc.tariff
-    });
-  });
+const sourceLabel = (src) => {
+  if (src === 'trx_billing_detail') return 'Sudah Masuk Billing'
+  return 'Order Klinis (Belum Masuk Billing)'
+}
 
-  (props.orders.pharmacy || []).forEach((rx) => {
-    const unitPrice = Number(rx.price) || 12500;
-    const qty = Math.max(1, Number(rx.qty) || 1);
-    items.push({
-      id: rx.id,
-      category: rx.mode === 'Paket' ? 'Farmasi / Paket Resep' : 'Farmasi / Obat',
-      name: `${rx.name} (${rx.signa})`,
-      qty,
-      unitPrice,
-      subtotal: qty * unitPrice
-    });
-  });
+const lineItems = computed(() =>
+  Array.isArray(props.billingSummary?.items) ? props.billingSummary.items : [],
+)
 
-  (props.orders.racikan || []).forEach((rck) => {
-    const total = Number(rck.total_price) || 25000;
-    const qty = Math.max(1, Number(rck.qty) || 1);
-    items.push({
-      id: rck.id,
-      category: 'Obat Racikan',
-      name: `${rck.name} (${rck.signa})`,
-      qty,
-      unitPrice: Math.round(total / qty),
-      subtotal: total
-    });
-  });
-
-  (props.orders.lab || []).forEach((lab) => {
-    const unitPrice = Number(lab.price) || 95000;
-    items.push({
-      id: lab.id,
-      category: 'Laboratorium',
-      name: lab.category ? `${lab.item} (${lab.category})` : lab.item,
-      qty: 1,
-      unitPrice,
-      subtotal: unitPrice
-    });
-  });
-
-  (props.orders.radiology || []).forEach((rad) => {
-    const unitPrice = Number(rad.price) || 165000;
-    items.push({
-      id: rad.id,
-      category: 'Radiologi',
-      name: rad.category ? `${rad.item} (${rad.category} - ${rad.note || 'Umum/Residen'})` : rad.item,
-      qty: 1,
-      unitPrice,
-      subtotal: unitPrice
-    });
-  });
-
-  return items;
-});
-
-const totalBill = computed(() => {
-  return billingItems.value.reduce((acc, item) => acc + item.subtotal, 0);
-});
+const displayVisitDate = computed(
+  () => props.billingSummary?.service_date || props.patient.admission_date || '-',
+)
 </script>
 
 <template>
   <div class="clinical-workspace-panel bill-page-wrap">
-    <!-- Outer Card: TAGIHAN -->
     <div class="bill-panel">
       <div class="bill-panel-header">
-        <span class="bill-panel-title">TAGIHAN</span>
-        <span class="cw-pill cw-pill--primary">Penjamin: {{ patient.guarantor_type || 'UMUM' }}</span>
+        <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
+          <span class="bill-panel-title">TAGIHAN KUNJUNGAN (BACA-SAJA)</span>
+          <span v-if="billingSummary" class="cw-pill cw-pill--primary">
+            Status: {{ billingSummary.status || patient.billing_status }}
+          </span>
+          <span class="cw-pill">Penjamin: {{ billingSummary?.guarantor_type || patient.guarantor_type || 'UMUM' }}</span>
+        </div>
+        <button type="button" class="cw-btn-secondary btn-refresh-billing" :disabled="loading" @click="emit('refresh-billing')">
+          {{ loading ? 'Memuat...' : 'Muat Ulang Tagihan' }}
+        </button>
       </div>
 
       <div class="bill-panel-body">
-        <!-- Expandable Date Group Strip (e.g. 10 November 2026) -->
-        <div class="bill-date-accordion">
+        <p class="bill-readonly-notice">
+          Ringkasan tagihan ini direkonsiliasi langsung di server (<code>trx_billing_detail</code> dan layanan/order klinis yang belum masuk kasir) tanpa menghitung ganda. Pembayaran &amp; diskon hanya dilakukan melalui modul Kasir / Billing.
+        </p>
+
+        <div v-if="loading && !billingSummary" class="bill-state-box">
+          Memuat rincian tagihan dari server...
+        </div>
+
+        <div v-else-if="error" class="bill-error-box">
+          {{ error }}
+        </div>
+
+        <div v-else-if="billingSummary" class="bill-date-accordion">
           <button
             type="button"
             class="bill-date-bar"
             :aria-expanded="isDateGroupOpen"
             @click="isDateGroupOpen = !isDateGroupOpen"
           >
-            <span class="bill-date-label">{{ formattedVisitDate }}</span>
+            <span class="bill-date-label">
+              {{ displayVisitDate }}
+              <template v-if="billingSummary.invoice_number"> &bull; Invoice: {{ billingSummary.invoice_number }}</template>
+            </span>
             <span class="bill-date-meta">
-              <span class="font-mono bill-date-total">{{ formatCurrency(totalBill) }}</span>
+              <span class="font-mono bill-date-total">{{ formatCurrency(billingSummary.verified_subtotal) }}</span>
               <span class="bill-date-chevron">{{ isDateGroupOpen ? '−' : '+' }}</span>
             </span>
           </button>
@@ -161,44 +111,61 @@ const totalBill = computed(() => {
                     <th>No</th>
                     <th>Kategori</th>
                     <th>Uraian Layanan / Item</th>
+                    <th>Sumber</th>
                     <th>Qty</th>
                     <th>Tarif Satuan</th>
+                    <th>Diskon</th>
                     <th>Subtotal</th>
+                    <th>Status</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="(row, idx) in billingItems" :key="row.id">
+                  <tr v-if="lineItems.length === 0">
+                    <td colspan="9" style="text-align: center; color: #94a3b8; padding: 1.2rem;">
+                      Belum ada layanan atau rincian tagihan pada kunjungan ini.
+                    </td>
+                  </tr>
+                  <tr v-for="(row, idx) in lineItems" v-else :key="row.id">
                     <td>{{ idx + 1 }}</td>
-                    <td><span class="cw-pill">{{ row.category }}</span></td>
-                    <td>{{ row.name }}</td>
+                    <td><span class="cw-pill">{{ jenisLabel(row.jenis) }}</span></td>
+                    <td>
+                      <div style="font-weight: 600;">{{ row.name }}</div>
+                      <div v-if="row.code" class="font-mono" style="font-size: 0.78rem; color: #64748b;">{{ row.code }}</div>
+                    </td>
+                    <td style="font-size: 0.8rem; color: #475569;">{{ sourceLabel(row.source) }}</td>
                     <td class="font-mono">{{ row.qty }}</td>
-                    <td class="font-mono">{{ formatCurrency(row.unitPrice) }}</td>
+                    <td class="font-mono">{{ formatCurrency(row.price) }}</td>
+                    <td class="font-mono">{{ formatCurrency(row.discount ?? 0) }}</td>
                     <td class="font-mono font-bold">{{ formatCurrency(row.subtotal) }}</td>
+                    <td>
+                      <span class="cw-pill">{{ row.status }}</span>
+                    </td>
                   </tr>
                 </tbody>
                 <tfoot>
                   <tr class="bill-total-row">
-                    <td colspan="5" class="text-right font-bold">Total Estimasi Tagihan</td>
-                    <td class="font-mono font-bold total-amount">{{ formatCurrency(totalBill) }}</td>
+                    <td colspan="7" class="text-right font-bold">Subtotal Terverifikasi</td>
+                    <td colspan="2" class="font-mono font-bold total-amount">{{ formatCurrency(billingSummary.verified_subtotal) }}</td>
+                  </tr>
+                  <tr class="bill-total-row">
+                    <td colspan="7" class="text-right font-bold">Diskon Tercatat / Sudah Dibayar</td>
+                    <td colspan="2" class="font-mono">
+                      {{ formatCurrency(billingSummary.recorded_discount) }} / {{ formatCurrency(billingSummary.paid_amount) }}
+                    </td>
+                  </tr>
+                  <tr class="bill-total-row">
+                    <td colspan="7" class="text-right font-bold">Sisa Tagihan</td>
+                    <td colspan="2" class="font-mono font-bold total-amount">{{ formatCurrency(billingSummary.remaining_balance) }}</td>
                   </tr>
                 </tfoot>
               </table>
             </div>
+            <p v-if="(billingSummary.unpriced_item_count ?? 0) > 0" class="bill-unpriced-note">
+              Terdapat {{ billingSummary.unpriced_item_count }} item layanan yang belum memiliki tarif terpetakan sehingga tidak dijumlahkan ke subtotal.
+            </p>
           </div>
         </div>
       </div>
-    </div>
-
-    <!-- Centered Complete Button Footer -->
-    <div class="bill-complete-footer">
-      <button type="button" class="cw-btn-primary btn-complete-billing" @click="emit('complete-examination')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-          <polyline points="17 21 17 13 7 13 7 21"></polyline>
-          <polyline points="7 3 7 8 15 8"></polyline>
-        </svg>
-        <span>Selesai</span>
-      </button>
     </div>
   </div>
 </template>
@@ -292,6 +259,39 @@ const totalBill = computed(() => {
   padding: 0.9rem 1rem;
   border-top: 1px solid var(--color-border-soft);
   background: #ffffff;
+}
+
+.bill-readonly-notice {
+  margin: 0 0 0.9rem;
+  padding: 0.65rem 0.95rem;
+  border-radius: 6px;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  color: #0369a1;
+  font-size: 0.83rem;
+}
+
+.bill-state-box {
+  padding: 1rem;
+  text-align: center;
+  color: #64748b;
+  font-size: 0.88rem;
+}
+
+.bill-error-box {
+  padding: 0.85rem 1rem;
+  border-radius: 6px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 0.85rem;
+}
+
+.bill-unpriced-note {
+  margin: 0.65rem 0 0;
+  font-size: 0.82rem;
+  color: #b45309;
+  font-weight: 500;
 }
 
 .bill-total-row td {

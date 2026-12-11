@@ -10,12 +10,19 @@ use App\Models\Contracts\MarksDeletedRows;
 use App\Models\Examination\ClinicalExamination;
 use App\Models\Examination\LabOrder;
 use App\Models\Examination\NursingExamination;
+use App\Models\Examination\Odontogram;
+use App\Models\Examination\PatientDiagnosis;
+use App\Models\Examination\PatientIcd9;
 use App\Models\Examination\PrescriptionOrder;
 use App\Models\Examination\ProcedureOrder;
 use App\Models\Examination\RadiologyOrder;
+use App\Models\Examination\SurgeryReport;
+use App\Models\Examination\SurgerySchedule;
 use App\Models\Examination\VitalSign;
+use App\Models\Examination\VkProcedureLog;
 use App\Models\MasterData\Doctor;
 use App\Models\MasterData\Employee;
+use App\Models\MasterData\FollowUpHandling;
 use App\Models\MasterData\Polyclinic;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -81,7 +88,10 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
     'status_surveilans', 'cek_farmasi', 'cek_billing', 'status_akses',
     'status_lama_kunjungan', 'kasus', 'status', 'status_coding',
     'waktu_mulai_periksa', 'waktu_selesai_periksa', 'id_dpjp_residen', 'cek_lunas_visit',
-    'id_jenis_layanan', 'kode_booking', 'created_at',
+    'id_jenis_layanan', 'kode_booking', 'kondisi_akhir_pasien',
+    'transportasi_pasien_pulang', 'transportasi_pasien_pulang_lain',
+    'edukasi_pasien_pulang', 'alasan_rujuk_internal', 'persetujuan_surat_kontrol',
+    'created_at',
 ])]
 final class Visit extends Model implements MarksDeletedRows
 {
@@ -232,6 +242,31 @@ final class Visit extends Model implements MarksDeletedRows
             ->orderBy('id');
     }
 
+    /** @return HasMany<PatientDiagnosis, $this> */
+    public function diagnoses(): HasMany
+    {
+        return $this->hasMany(PatientDiagnosis::class, 'id_visit')
+            ->where('status', 1)
+            ->orderBy('kategori')
+            ->orderBy('id');
+    }
+
+    /** @return HasMany<PatientIcd9, $this> */
+    public function icd9Procedures(): HasMany
+    {
+        return $this->hasMany(PatientIcd9::class, 'id_visit')
+            ->where('status', 1)
+            ->orderBy('id');
+    }
+
+    /** @return HasMany<Odontogram, $this> */
+    public function odontograms(): HasMany
+    {
+        return $this->hasMany(Odontogram::class, 'id_visit')
+            ->where('status', 1)
+            ->orderBy('id');
+    }
+
     /** @return HasMany<PrescriptionOrder, $this> */
     public function prescriptionOrders(): HasMany
     {
@@ -254,5 +289,35 @@ final class Visit extends Model implements MarksDeletedRows
         return $this->hasMany(RadiologyOrder::class, 'id_visit')
             ->where('status', '1')
             ->orderBy('id');
+    }
+
+    /** @return BelongsTo<FollowUpHandling, $this> */
+    public function followUpHandling(): BelongsTo
+    {
+        return $this->belongsTo(FollowUpHandling::class, 'id_penanganan_lanjutan')->withDeleted();
+    }
+
+    /** @return HasMany<SurgerySchedule, $this> */
+    public function surgerySchedules(): HasMany
+    {
+        return $this->hasMany(SurgerySchedule::class, 'id_visit')
+            ->where('status', 1)
+            ->orderByDesc('id');
+    }
+
+    /** @return HasMany<SurgeryReport, $this> */
+    public function surgeryReports(): HasMany
+    {
+        return $this->hasMany(SurgeryReport::class, 'id_visit')
+            ->where('status', 1)
+            ->orderByDesc('id');
+    }
+
+    /** @return HasMany<VkProcedureLog, $this> */
+    public function vkProcedureLogs(): HasMany
+    {
+        return $this->hasMany(VkProcedureLog::class, 'id_visit')
+            ->where('status', 1)
+            ->orderByDesc('id');
     }
 }

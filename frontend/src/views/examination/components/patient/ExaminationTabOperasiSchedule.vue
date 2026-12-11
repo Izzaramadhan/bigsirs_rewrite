@@ -1,331 +1,303 @@
 <script setup>
-import { ref, computed, watch } from 'vue';
-import ClinicalSelect from './ClinicalSelect.vue';
+import { ref, computed, watch } from 'vue'
+import ClinicalSelect from './ClinicalSelect.vue'
 
 const props = defineProps({
-  unit: {
-    type: String,
-    required: true // 'VK' | 'IBS'
-  },
-  title: {
-    type: String,
-    required: true // 'OPERASI VK' | 'IBS'
-  },
-  idPrefix: {
-    type: String,
-    default: 'vk' // 'vk' | 'ibs'
-  },
-  surgeries: {
-    type: Object,
-    required: true
-  },
-  doctors: {
+  schedules: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
-  scheduleOptions: {
-    type: Object,
-    default: () => ({ specialties: [], classes: [], roomsByClass: {} })
+  specializations: {
+    type: Array,
+    default: () => [],
   },
-  defaultDoctor: {
-    type: String,
-    default: ''
-  }
-});
+  beds: {
+    type: Array,
+    default: () => [],
+  },
+  defaultPolyclinicId: {
+    type: [Number, String],
+    default: null,
+  },
+  saving: {
+    type: Boolean,
+    default: false,
+  },
+  disabled: {
+    type: Boolean,
+    default: false,
+  },
+})
 
-const emit = defineEmits(['add-order', 'remove-order']);
+const emit = defineEmits(['save-schedule', 'cancel-schedule'])
 
-const pad2 = (n) => String(n).padStart(2, '0');
-const formatNowDDMMYYYYHHMM = () => {
-  const now = new Date();
-  return `${pad2(now.getDate())}-${pad2(now.getMonth() + 1)}-${now.getFullYear()} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
-};
+const pad2 = (n) => String(n).padStart(2, '0')
+const formatNowLocalDatetime = () => {
+  const now = new Date()
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}T${pad2(now.getHours())}:${pad2(now.getMinutes())}`
+}
 
+const editingId = ref(null)
 const draft = ref({
-  schedule: formatNowDDMMYYYYHHMM(),
-  specialty: '',
-  doctor: '',
+  scheduledAt: formatNowLocalDatetime(),
+  specializationId: '',
   procedureType: '',
-  roomClass: '',
-  room: '',
-  bed: ''
-});
+  roomClassId: '',
+  roomId: '',
+  bedId: '',
+})
 
-const localErr = ref('');
-const perPage = ref(10);
-const currentPage = ref(1);
-const searchQuery = ref('');
-const sortKey = ref('');
-const sortDir = ref('asc');
+const localErr = ref('')
+const searchQuery = ref('')
 
-const specialtyOptions = computed(() => props.scheduleOptions?.specialties || []);
+const specialtyOptions = computed(() =>
+  (Array.isArray(props.specializations) ? props.specializations : [])
+    .filter((s) => s && s.id && (s.is_active === undefined || s.is_active))
+    .map((s) => ({
+      value: String(s.id),
+      label: s.name || s.nama_spesialisasi || `Spesialisasi #${s.id}`,
+    })),
+)
 
-const doctorOptions = computed(() => {
-  const base = Array.isArray(props.doctors) ? [...props.doctors] : [];
-  if (props.defaultDoctor && props.defaultDoctor !== '-' && !base.includes(props.defaultDoctor)) {
-    base.unshift(props.defaultDoctor);
-  }
-  return base;
-});
+const activeBeds = computed(() =>
+  (Array.isArray(props.beds) ? props.beds : []).filter(
+    (b) => b && b.id && (b.is_active === undefined || b.is_active) && b.availability !== 'terpakai',
+  ),
+)
 
-const classOptions = computed(() => props.scheduleOptions?.classes || []);
-
-const roomsForSelectedClass = computed(() => {
-  const map = props.scheduleOptions?.roomsByClass || {};
-  if (!draft.value.roomClass) return [];
-  return Array.isArray(map[draft.value.roomClass]) ? map[draft.value.roomClass] : [];
-});
-
-const roomOptions = computed(() => roomsForSelectedClass.value.map((r) => r.name));
-
-const bedOptions = computed(() => {
-  const found = roomsForSelectedClass.value.find((r) => r.name === draft.value.room);
-  return found && Array.isArray(found.beds) ? found.beds : [];
-});
-
-// Cascade reset when Kelas or Kamar/Bangsal changes
-watch(
-  () => draft.value.roomClass,
-  () => {
-    if (!roomOptions.value.includes(draft.value.room)) {
-      draft.value.room = '';
-      draft.value.bed = '';
+const classOptions = computed(() => {
+  const map = new Map()
+  activeBeds.value.forEach((b) => {
+    const rc = b.room?.room_class
+    if (rc?.id && !map.has(String(rc.id))) {
+      map.set(String(rc.id), { value: String(rc.id), label: rc.name })
     }
-  }
-);
+  })
+  return Array.from(map.values())
+})
+
+const roomOptions = computed(() => {
+  const map = new Map()
+  activeBeds.value.forEach((b) => {
+    if (!b.room?.id) return
+    if (draft.value.roomClassId && String(b.room.room_class_id) !== draft.value.roomClassId) return
+    const key = String(b.room.id)
+    if (!map.has(key)) {
+      const label = b.room?.ward?.name ? `${b.room.name} (${b.room.ward.name})` : b.room.name
+      map.set(key, { value: key, label })
+    }
+  })
+  return Array.from(map.values())
+})
+
+const bedOptions = computed(() =>
+  activeBeds.value
+    .filter((b) => {
+      if (draft.value.roomId) return String(b.room_id) === draft.value.roomId
+      if (draft.value.roomClassId) return String(b.room?.room_class_id) === draft.value.roomClassId
+      return true
+    })
+    .map((b) => ({
+      value: String(b.id),
+      label: b.display_name || b.name || `Bed #${b.id}`,
+    })),
+)
 
 watch(
-  () => draft.value.room,
+  () => draft.value.roomClassId,
   () => {
-    if (!bedOptions.value.includes(draft.value.bed)) {
-      draft.value.bed = '';
+    if (draft.value.roomId && !roomOptions.value.some((r) => r.value === draft.value.roomId)) {
+      draft.value.roomId = ''
     }
-  }
-);
+    if (draft.value.bedId && !bedOptions.value.some((b) => b.value === draft.value.bedId)) {
+      draft.value.bedId = ''
+    }
+  },
+)
 
-const unitRequests = computed(() => {
-  return (props.surgeries?.requests || []).filter((item) => item.unit === props.unit);
-});
+watch(
+  () => draft.value.roomId,
+  () => {
+    if (draft.value.bedId && !bedOptions.value.some((b) => b.value === draft.value.bedId)) {
+      draft.value.bedId = ''
+    }
+  },
+)
 
 const filteredRows = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase();
-  let rows = unitRequests.value;
-  if (q) {
-    rows = rows.filter((row) =>
-      [row.schedule, row.room, row.bed, row.room_class, row.specialty, row.procedure_name, row.doctor]
-        .some((v) => String(v || '').toLowerCase().includes(q))
-    );
+  const rows = Array.isArray(props.schedules) ? props.schedules : []
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return rows
+  return rows.filter((row) =>
+    [
+      row.booking_code,
+      row.scheduled_at,
+      row.room_name,
+      row.bed_name,
+      row.room_class_name,
+      row.specialization_name,
+      row.procedure_type,
+    ].some((v) => String(v || '').toLowerCase().includes(q)),
+  )
+})
+
+const resetDraft = () => {
+  editingId.value = null
+  draft.value = {
+    scheduledAt: formatNowLocalDatetime(),
+    specializationId: '',
+    procedureType: '',
+    roomClassId: '',
+    roomId: '',
+    bedId: '',
   }
-  if (sortKey.value) {
-    const dir = sortDir.value === 'asc' ? 1 : -1;
-    rows = [...rows].sort((a, b) => {
-      const va = String(a[sortKey.value] || '').toLowerCase();
-      const vb = String(b[sortKey.value] || '').toLowerCase();
-      return va.localeCompare(vb) * dir;
-    });
+  localErr.value = ''
+}
+
+const loadScheduleIntoDraft = (row) => {
+  if (props.disabled || props.saving || !row?.can_edit) return
+  resetDraft()
+  editingId.value = row.id
+  draft.value = {
+    scheduledAt: row.scheduled_at ? row.scheduled_at.replace(' ', 'T').slice(0, 16) : formatNowLocalDatetime(),
+    specializationId: row.specialization_id ? String(row.specialization_id) : '',
+    procedureType: row.procedure_type || '',
+    roomClassId: row.room_class_id ? String(row.room_class_id) : '',
+    roomId: row.room_id ? String(row.room_id) : '',
+    bedId: row.bed_id ? String(row.bed_id) : '',
   }
-  return rows;
-});
-
-const totalEntries = computed(() => filteredRows.value.length);
-const totalPages = computed(() => Math.max(1, Math.ceil(totalEntries.value / perPage.value)));
-
-watch([searchQuery, perPage], () => {
-  currentPage.value = 1;
-});
-
-watch(totalPages, (tp) => {
-  if (currentPage.value > tp) currentPage.value = tp;
-});
-
-const paginatedRows = computed(() => {
-  const start = (currentPage.value - 1) * perPage.value;
-  return filteredRows.value.slice(start, start + perPage.value);
-});
-
-const startEntryIndex = computed(() => {
-  if (totalEntries.value === 0) return 0;
-  return (currentPage.value - 1) * perPage.value + 1;
-});
-
-const endEntryIndex = computed(() => {
-  if (totalEntries.value === 0) return 0;
-  return Math.min(currentPage.value * perPage.value, totalEntries.value);
-});
-
-const toggleSort = (key) => {
-  if (sortKey.value === key) {
-    sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc';
-  } else {
-    sortKey.value = key;
-    sortDir.value = 'asc';
-  }
-};
-
-const getSortSymbol = (key) => {
-  if (sortKey.value !== key) return '↕';
-  return sortDir.value === 'asc' ? '↑' : '↓';
-};
+}
 
 const handleSave = () => {
-  if (!draft.value.schedule.trim()) {
-    localErr.value = 'Jadwal Operasi wajib diisi.';
-    return;
+  if (props.disabled || props.saving) return
+  if (!draft.value.scheduledAt) {
+    localErr.value = 'Jadwal operasi wajib diisi.'
+    return
   }
-  if (!draft.value.specialty) {
-    localErr.value = 'Spesialisasi wajib dipilih.';
-    return;
-  }
-  if (!draft.value.doctor) {
-    localErr.value = 'Dokter wajib dipilih.';
-    return;
+  if (!draft.value.specializationId) {
+    localErr.value = 'Spesialisasi operasi wajib dipilih.'
+    return
   }
   if (!draft.value.procedureType.trim()) {
-    localErr.value = 'Jenis Tindakan wajib diisi.';
-    return;
+    localErr.value = 'Jenis tindakan operasi wajib diisi.'
+    return
   }
-  if (!draft.value.roomClass) {
-    localErr.value = 'Kelas wajib dipilih.';
-    return;
-  }
-  if (!draft.value.room) {
-    localErr.value = 'Kamar / Bangsal wajib dipilih.';
-    return;
-  }
-  if (!draft.value.bed) {
-    localErr.value = 'Bed wajib dipilih.';
-    return;
+  if (!draft.value.bedId) {
+    localErr.value = 'Bed ruang operasi wajib dipilih.'
+    return
   }
 
-  localErr.value = '';
-  emit('add-order', {
-    bucket: 'surgery_requests',
-    entry: {
-      id: `${props.unit}-${Date.now()}`,
-      unit: props.unit,
-      schedule: draft.value.schedule.trim(),
-      planned_date: draft.value.schedule.trim(),
-      specialty: draft.value.specialty,
-      doctor: draft.value.doctor,
-      operator: draft.value.doctor,
-      procedure_name: draft.value.procedureType.trim(),
-      room_class: draft.value.roomClass,
-      room: draft.value.room,
-      bed: draft.value.bed,
-      anesthesia: props.unit === 'VK' ? 'VK / Obstetri' : 'Bedah Sentral (IBS)',
-      priority: 'Elektif',
-      note: `${draft.value.room} - ${draft.value.bed} (${draft.value.roomClass})`
-    }
-  });
+  localErr.value = ''
+  const normalizedDatetime =
+    draft.value.scheduledAt.length === 16
+      ? `${draft.value.scheduledAt.replace('T', ' ')}:00`
+      : draft.value.scheduledAt.replace('T', ' ')
 
-  draft.value = {
-    schedule: formatNowDDMMYYYYHHMM(),
-    specialty: '',
-    doctor: '',
-    procedureType: '',
-    roomClass: '',
-    room: '',
-    bed: ''
-  };
-};
+  emit('save-schedule', {
+    scheduleId: editingId.value,
+    payload: {
+      bed_id: Number(draft.value.bedId),
+      specialization_id: Number(draft.value.specializationId),
+      polyclinic_id: props.defaultPolyclinicId ? Number(props.defaultPolyclinicId) : null,
+      scheduled_at: normalizedDatetime,
+      procedure_type: draft.value.procedureType.trim(),
+    },
+    onSuccess: resetDraft,
+  })
+}
 </script>
 
 <template>
   <div class="clinical-workspace-panel ops-page-wrap">
     <div class="ops-card">
       <div class="ops-card-header">
-        <span class="ops-card-title">{{ title }}</span>
+        <span class="ops-card-title">
+          {{ editingId ? `UBAH JADWAL OPERASI IBS #${editingId}` : 'JADWAL OPERASI IBS' }}
+        </span>
+        <button
+          v-if="editingId"
+          type="button"
+          class="cw-btn-secondary"
+          :disabled="saving"
+          @click="resetDraft"
+        >
+          Batal Edit
+        </button>
       </div>
 
       <div class="ops-card-body">
-        <!-- 2-Column Horizontal Form Grid -->
         <div class="ops-form-grid">
-          <!-- Left Column -->
           <div class="ops-form-col">
             <div class="ops-field-row">
-              <label class="ops-label" :for="`${idPrefix}-schedule`">Jadwal Operasi</label>
+              <label class="ops-label" for="ibs-schedule">
+                Waktu Operasi <span class="cw-req">*</span>
+              </label>
               <input
-                :id="`${idPrefix}-schedule`"
-                v-model="draft.schedule"
-                type="text"
+                id="ibs-schedule"
+                v-model="draft.scheduledAt"
+                type="datetime-local"
                 class="cw-input font-mono"
-                placeholder="DD-MM-YYYY HH:mm"
+                :disabled="disabled || saving"
               />
             </div>
 
             <div class="ops-field-row">
-              <label class="ops-label" :for="`${idPrefix}-spesialisasi`">
+              <label class="ops-label" for="ibs-spesialisasi">
                 Pilih Spesialisasi <span class="cw-req">*</span>
               </label>
               <ClinicalSelect
-                :id="`${idPrefix}-spesialisasi`"
-                v-model="draft.specialty"
+                id="ibs-spesialisasi"
+                v-model="draft.specializationId"
                 :options="specialtyOptions"
-                placeholder="-- silahkan pilih --"
-              />
-            </div>
-
-            <div class="ops-field-row">
-              <label class="ops-label" :for="`${idPrefix}-dokter`">
-                Pilih Dokter <span class="cw-req">*</span>
-              </label>
-              <ClinicalSelect
-                :id="`${idPrefix}-dokter`"
-                v-model="draft.doctor"
-                :options="doctorOptions"
-                placeholder="-- silahkan pilih --"
+                placeholder="-- pilih spesialisasi --"
               />
             </div>
 
             <div class="ops-field-row ops-field-row--top">
-              <label class="ops-label" :for="`${idPrefix}-tindakan`">
+              <label class="ops-label" for="ibs-tindakan">
                 Jenis Tindakan <span class="cw-req">*</span>
               </label>
               <textarea
-                :id="`${idPrefix}-tindakan`"
+                id="ibs-tindakan"
                 v-model="draft.procedureType"
                 rows="2"
                 class="cw-textarea ops-textarea"
-                :placeholder="`Masukkan jenis tindakan ${unit}...`"
+                placeholder="Masukkan jenis tindakan operasi IBS..."
+                :disabled="disabled || saving"
               ></textarea>
             </div>
           </div>
 
-          <!-- Right Column -->
           <div class="ops-form-col">
             <div class="ops-field-row">
-              <label class="ops-label" :for="`${idPrefix}-kelas`">
-                Pilih Kelas <span class="cw-req">*</span>
-              </label>
+              <label class="ops-label" for="ibs-kelas">Filter Kelas</label>
               <ClinicalSelect
-                :id="`${idPrefix}-kelas`"
-                v-model="draft.roomClass"
+                id="ibs-kelas"
+                v-model="draft.roomClassId"
                 :options="classOptions"
-                placeholder="-- silahkan pilih --"
+                placeholder="-- semua kelas --"
               />
             </div>
 
             <div class="ops-field-row">
-              <label class="ops-label" :for="`${idPrefix}-kamar`">
-                Pilih Kamar / Bangsal <span class="cw-req">*</span>
-              </label>
+              <label class="ops-label" for="ibs-kamar">Filter Kamar</label>
               <ClinicalSelect
-                :id="`${idPrefix}-kamar`"
-                v-model="draft.room"
+                id="ibs-kamar"
+                v-model="draft.roomId"
                 :options="roomOptions"
-                placeholder="-- silahkan pilih --"
+                placeholder="-- semua kamar --"
               />
             </div>
 
             <div class="ops-field-row">
-              <label class="ops-label" :for="`${idPrefix}-bed`">
+              <label class="ops-label" for="ibs-bed">
                 Pilih Bed <span class="cw-req">*</span>
               </label>
               <ClinicalSelect
-                :id="`${idPrefix}-bed`"
-                v-model="draft.bed"
+                id="ibs-bed"
+                v-model="draft.bedId"
                 :options="bedOptions"
-                placeholder="-- silahkan pilih --"
+                placeholder="-- pilih bed tersedia --"
               />
             </div>
           </div>
@@ -333,41 +305,33 @@ const handleSave = () => {
 
         <p v-if="localErr" class="ops-err-text">{{ localErr }}</p>
 
-        <!-- Centered Save Button -->
         <div class="ops-submit-row">
-          <button type="button" class="cw-btn-primary btn-save-ops" :class="`btn-save-${idPrefix}`" @click="handleSave">
+          <button
+            type="button"
+            class="cw-btn-primary btn-save-ops btn-save-ibs"
+            :disabled="disabled || saving"
+            @click="handleSave"
+          >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
               <polyline points="17 21 17 13 7 13 7 21"></polyline>
               <polyline points="7 3 7 8 15 8"></polyline>
             </svg>
-            <span>Simpan</span>
+            <span>{{ saving ? 'Menyimpan...' : editingId ? 'Perbarui Jadwal IBS' : 'Simpan Jadwal IBS' }}</span>
           </button>
         </div>
 
         <hr class="ops-divider" />
 
-        <!-- DataTable Toolbar -->
         <div class="ops-table-toolbar">
           <div class="ops-records-ctrl">
-            <select
-              :id="`${idPrefix}-per-page`"
-              v-model.number="perPage"
-              class="cw-select ops-per-page-select"
-              aria-label="Records per page"
-            >
-              <option :value="10">10</option>
-              <option :value="25">25</option>
-              <option :value="50">50</option>
-              <option :value="100">100</option>
-            </select>
-            <span>records</span>
+            <span>Total jadwal kunjungan: <strong>{{ filteredRows.length }}</strong></span>
           </div>
 
           <div class="ops-search-ctrl">
-            <label :for="`${idPrefix}-search`">Search:</label>
+            <label for="ibs-search">Search:</label>
             <input
-              :id="`${idPrefix}-search`"
+              id="ibs-search"
               v-model="searchQuery"
               type="search"
               class="cw-input ops-search-input"
@@ -376,88 +340,64 @@ const handleSave = () => {
           </div>
         </div>
 
-        <!-- 7-Column Sortable DataTable -->
         <div class="cw-table-wrap">
-          <table class="cw-table ops-table" :class="`${idPrefix}-table`">
+          <table class="cw-table ops-table ibs-table">
             <thead>
               <tr>
                 <th class="col-no">No.</th>
-                <th class="sortable-th" @click="toggleSort('schedule')">
-                  <span>Jadwal Operasi</span>
-                  <span class="sort-icon">{{ getSortSymbol('schedule') }}</span>
-                </th>
-                <th class="sortable-th" @click="toggleSort('room')">
-                  <span>Kamar</span>
-                  <span class="sort-icon">{{ getSortSymbol('room') }}</span>
-                </th>
-                <th class="sortable-th" @click="toggleSort('specialty')">
-                  <span>Poliklinik</span>
-                  <span class="sort-icon">{{ getSortSymbol('specialty') }}</span>
-                </th>
-                <th class="sortable-th" @click="toggleSort('procedure_name')">
-                  <span>Jenis Tindakan</span>
-                  <span class="sort-icon">{{ getSortSymbol('procedure_name') }}</span>
-                </th>
-                <th class="sortable-th" @click="toggleSort('doctor')">
-                  <span>Dokter</span>
-                  <span class="sort-icon">{{ getSortSymbol('doctor') }}</span>
-                </th>
+                <th>Kode Booking</th>
+                <th>Jadwal Operasi</th>
+                <th>Kamar / Bed</th>
+                <th>Spesialisasi</th>
+                <th>Jenis Tindakan</th>
+                <th>Status</th>
                 <th class="col-aksi">Aksi</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-if="paginatedRows.length === 0">
-                <td colspan="7" class="ops-empty-cell">No data available in table</td>
+              <tr v-if="filteredRows.length === 0">
+                <td colspan="8" class="ops-empty-cell">Belum ada jadwal operasi IBS pada kunjungan ini.</td>
               </tr>
-              <tr v-for="(row, idx) in paginatedRows" v-else :key="row.id">
-                <td class="font-mono col-no">{{ startEntryIndex + idx }}</td>
-                <td class="font-mono">{{ row.schedule }}</td>
+              <tr v-for="(row, idx) in filteredRows" v-else :key="row.id">
+                <td class="font-mono col-no">{{ idx + 1 }}</td>
+                <td class="font-mono">{{ row.booking_code }}</td>
+                <td class="font-mono">{{ row.scheduled_at }}</td>
                 <td>
                   <div class="ops-room-cell">
-                    <span class="font-semibold">{{ row.room }}</span>
-                    <span class="ops-room-sub">{{ row.bed }} &bull; {{ row.room_class }}</span>
+                    <span class="font-semibold">{{ row.room_name || '-' }}</span>
+                    <span class="ops-room-sub">{{ row.bed_name }} &bull; {{ row.room_class_name }}</span>
                   </div>
                 </td>
-                <td>{{ row.specialty }}</td>
-                <td>{{ row.procedure_name }}</td>
-                <td>{{ row.doctor }}</td>
+                <td>{{ row.specialization_name || '-' }}</td>
+                <td>{{ row.procedure_type }}</td>
+                <td>
+                  <span class="cw-pill cw-pill--primary">
+                    {{ row.is_performed ? 'Terlaksana' : 'Terjadwal' }}
+                  </span>
+                </td>
                 <td class="col-aksi">
-                  <button
-                    type="button"
-                    class="cw-btn-danger-icon"
-                    @click="emit('remove-order', { bucket: 'surgery_requests', id: row.id })"
-                  >
-                    Hapus
-                  </button>
+                  <div style="display: flex; gap: 0.4rem; justify-content: center;">
+                    <button
+                      type="button"
+                      class="cw-btn-secondary"
+                      :disabled="disabled || saving || !row.can_edit"
+                      @click="loadScheduleIntoDraft(row)"
+                    >
+                      Ubah
+                    </button>
+                    <button
+                      type="button"
+                      class="cw-btn-danger-icon"
+                      :disabled="disabled || saving || !row.can_cancel"
+                      @click="emit('cancel-schedule', row.id)"
+                    >
+                      Batalkan
+                    </button>
+                  </div>
                 </td>
               </tr>
             </tbody>
           </table>
-        </div>
-
-        <!-- Bottom Entries Info & Pagination -->
-        <div class="ops-table-footer">
-          <span class="ops-entries-info">
-            Showing {{ startEntryIndex }} to {{ endEntryIndex }} of {{ totalEntries }} entries
-          </span>
-          <div v-if="totalPages > 1" class="ops-pager">
-            <button
-              type="button"
-              class="cw-btn-secondary ops-page-btn"
-              :disabled="currentPage <= 1"
-              @click="currentPage--"
-            >
-              Sebelumnya
-            </button>
-            <button
-              type="button"
-              class="cw-btn-secondary ops-page-btn"
-              :disabled="currentPage >= totalPages"
-              @click="currentPage++"
-            >
-              Berikutnya
-            </button>
-          </div>
         </div>
       </div>
     </div>

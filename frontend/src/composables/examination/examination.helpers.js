@@ -72,6 +72,7 @@ export function normalizeEmployeesByRole(res) {
   }
 
   return {
+    allEmployees: normalized.filter((item, idx, arr) => arr.findIndex((x) => x.id === item.id) === idx),
     nurses: filterStrictByPosition(/perawat|ners|keperawatan/),
     midwives: filterStrictByPosition(/bidan|kebidanan/),
   }
@@ -185,7 +186,7 @@ export function createEmptyClinicalForm() {
       weight: '',
       height: '',
       waist_circumference: '',
-      gcs: 'E4V5M6 (Compos Mentis)',
+      gcs: '',
     },
     dokter: {
       date: today,
@@ -202,8 +203,8 @@ export function createEmptyClinicalForm() {
       plan: '',
     },
     physical: {
-      general: 'Baik',
-      consciousness: 'Compos mentis',
+      general: '',
+      consciousness: '',
       head_neck: '',
       thorax: '',
       abdomen: '',
@@ -214,8 +215,8 @@ export function createEmptyClinicalForm() {
       nurse_id: null,
       nurse_name: '',
       chief_complaint: '',
-      smoking: 'Tidak',
-      general_condition: 'Compos mentis',
+      smoking: '',
+      general_condition: '',
       physical_exam_note: '',
       advice: '',
       external_file_name: '',
@@ -231,12 +232,23 @@ export function createEmptyClinicalForm() {
       modules: {},
     },
     resume: {
-      blood_type: '-',
+      follow_up_handling_id: null,
+      follow_up_handling_name: '',
       disposition: '',
+      doctor_id: null,
       doctor: '',
+      paramedic_id: null,
       paramedic: '',
-      next_control_date: '',
+      final_condition: '',
+      discharge_transport: '',
+      discharge_transport_other: '',
+      discharge_education: '',
       discharge_advice: '',
+      internal_referral_reason: '',
+      control_letter_consent: 'tidak',
+      verified_at: null,
+      completed_at: null,
+      is_finalized: false,
     },
   }
 }
@@ -271,6 +283,8 @@ export function createEmptyPatientWorkspaceState() {
       blood_type: '-',
       initial_diagnosis: '—',
       billing_status: 'belum bayar',
+      has_allergy: false,
+      polyclinic_id: null,
       visit_history: [],
     },
     staffAvailability: {
@@ -278,9 +292,29 @@ export function createEmptyPatientWorkspaceState() {
       perawat: false,
       bidan: false,
       bidan_schema_mapped: false,
+      hais_schema_mapped: false,
     },
+    haisMapping: null,
     allergyNote: '',
+    allergyInfo: {
+      has_allergy: false,
+      status: 'tidak',
+      source: 'none',
+      drug_allergy: '',
+      food_allergy: '',
+      other_allergy: '',
+    },
     clinicalForm: createEmptyClinicalForm(),
+    diagnoses: [],
+    icd9List: [],
+    odontograms: [],
+    procedures: [],
+    prescriptions: [],
+    labOrders: [],
+    radiologyOrders: [],
+    surgerySchedules: [],
+    vkLogs: [],
+    surgeryReports: [],
   }
 }
 
@@ -308,6 +342,7 @@ export function normalizePatientWorkspaceRecord(record = {}) {
     address: record.address || record.patient?.address || '—',
     guarantor: record.guarantor || record.guarantor_info?.name || 'UMUM',
     guarantor_type: record.guarantor_type || record.guarantor_info?.type || 'UMUM',
+    polyclinic_id: record.polyclinic_id ?? record.polyclinic_info?.id ?? null,
     polyclinic: record.polyclinic || record.polyclinic_info?.name || '—',
     doctor_id: docId,
     doctor: docName,
@@ -322,6 +357,7 @@ export function normalizePatientWorkspaceRecord(record = {}) {
     blood_type: bloodType === '-' ? '- (Belum Tahu)' : bloodType,
     initial_diagnosis: record.complaint || '—',
     billing_status: record.billing_status || 'belum bayar',
+    has_allergy: Boolean(record.has_allergy ?? (typeof record.allergy_note === 'string' && record.allergy_note.trim() !== '')),
     visit_history: Array.isArray(record.visit_history) ? record.visit_history : [],
   }
 
@@ -351,8 +387,8 @@ export function normalizePatientWorkspaceRecord(record = {}) {
 
   clinical.dokter = {
     ...clinical.dokter,
-    chief_complaint: record.dokter?.chief_complaint ?? complaintFromRecord,
-    ppa_instruction: record.dokter?.ppa_instruction ?? record.nursing?.advice ?? '',
+    chief_complaint: record.dokter !== undefined ? (record.dokter?.chief_complaint ?? '') : complaintFromRecord,
+    ppa_instruction: record.dokter?.ppa_instruction ?? '',
     dpjp_id: record.dokter?.dpjp_id ?? docId,
     dpjp: record.dokter?.dpjp || (docName !== '—' ? docName : ''),
   }
@@ -361,16 +397,34 @@ export function normalizePatientWorkspaceRecord(record = {}) {
     ...clinical.nursing,
     nurse_id: record.nursing?.nurse_id ?? record.nurse_id ?? null,
     nurse_name: record.nursing?.nurse_name ?? record.nurse_name ?? '',
-    chief_complaint: record.nursing?.chief_complaint ?? complaintFromRecord,
-    smoking: record.nursing?.smoking || 'Tidak',
-    general_condition: record.nursing?.general_condition || record.physical?.consciousness || 'Compos mentis',
-    physical_exam_note:
-      record.nursing?.physical_exam_note ||
-      record.clinical_examination?.pemeriksaan_fisik ||
-      record.soap?.objective ||
-      '',
-    advice: record.nursing?.advice ?? record.dokter?.ppa_instruction ?? '',
+    chief_complaint: record.nursing?.chief_complaint ?? '',
+    smoking: record.nursing?.smoking ?? '',
+    general_condition: record.nursing?.general_condition ?? '',
+    physical_exam_note: record.nursing?.physical_exam_note ?? '',
+    advice: record.nursing?.advice ?? '',
     external_file_name: '',
+  }
+
+  const resData = record.resume || {}
+  clinical.resume = {
+    ...clinical.resume,
+    follow_up_handling_id: resData.follow_up_handling_id ?? null,
+    follow_up_handling_name: resData.follow_up_handling_name ?? '',
+    disposition: resData.follow_up_handling_name ?? '',
+    doctor_id: resData.doctor_id ?? docId ?? null,
+    doctor: resData.doctor_name || (docName !== '—' ? docName : ''),
+    paramedic_id: resData.paramedic_id ?? record.nurse_id ?? null,
+    paramedic: resData.paramedic_name || record.nurse_name || '',
+    final_condition: resData.final_condition ?? '',
+    discharge_transport: resData.discharge_transport ?? '',
+    discharge_transport_other: resData.discharge_transport_other ?? '',
+    discharge_education: resData.discharge_education ?? '',
+    discharge_advice: resData.discharge_instruction ?? '',
+    internal_referral_reason: resData.internal_referral_reason ?? '',
+    control_letter_consent: resData.control_letter_consent || 'tidak',
+    verified_at: resData.verified_at ?? null,
+    completed_at: resData.completed_at ?? null,
+    is_finalized: Boolean(resData.is_finalized ?? record.service_locked),
   }
 
   return {
@@ -380,8 +434,34 @@ export function normalizePatientWorkspaceRecord(record = {}) {
       perawat: Boolean(record.staff_availability?.perawat ?? false),
       bidan: Boolean(record.staff_availability?.bidan ?? false),
       bidan_schema_mapped: Boolean(record.staff_availability?.bidan_schema_mapped ?? false),
+      hais_schema_mapped: Boolean(record.staff_availability?.hais_schema_mapped ?? false),
     },
+    haisMapping: record.hais_mapping ?? null,
     allergyNote: typeof record.allergy_note === 'string' ? record.allergy_note : '',
+    allergyInfo: {
+      has_allergy: Boolean(record.allergy_info?.has_allergy ?? record.has_allergy ?? (typeof record.allergy_note === 'string' && record.allergy_note.trim() !== '')),
+      status: record.allergy_info?.status || record.patient?.allergy_status || 'tidak',
+      source: record.allergy_info?.source || 'none',
+      drug_allergy: record.allergy_info?.drug_allergy || '',
+      food_allergy: record.allergy_info?.food_allergy || '',
+      other_allergy: record.allergy_info?.other_allergy || '',
+    },
     clinicalForm: clinical,
+    diagnoses: Array.isArray(record.diagnoses)
+      ? record.diagnoses.map((dx) => ({ ...dx, dirty: false }))
+      : [],
+    icd9List: Array.isArray(record.icd9_procedures)
+      ? record.icd9_procedures.map((proc) => ({ ...proc, dirty: false }))
+      : [],
+    odontograms: Array.isArray(record.odontograms) ? record.odontograms : [],
+    procedures: Array.isArray(record.procedures)
+      ? record.procedures.map((item) => ({ ...item, dirty: false }))
+      : [],
+    prescriptions: Array.isArray(record.prescriptions) ? record.prescriptions : [],
+    labOrders: Array.isArray(record.lab_orders) ? record.lab_orders : [],
+    radiologyOrders: Array.isArray(record.radiology_orders) ? record.radiology_orders : [],
+    surgerySchedules: Array.isArray(record.surgery_schedules) ? record.surgery_schedules : [],
+    vkLogs: Array.isArray(record.vk_logs) ? record.vk_logs : [],
+    surgeryReports: Array.isArray(record.surgery_reports) ? record.surgery_reports : [],
   }
 }

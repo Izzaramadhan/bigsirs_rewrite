@@ -33,6 +33,7 @@ final class ListMedicalProcedureOptionsRequest extends LookupRequest
         return [
             'search' => ['sometimes', 'nullable', 'string', 'max:100'],
             'category_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'polyclinic_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'is_visible' => ['sometimes', 'nullable', 'boolean'],
             'ids' => ['sometimes', 'nullable', 'string', 'max:255', 'regex:/^\d+(,\d+)*$/'],
             'page' => ['sometimes', 'integer', 'min:1'],
@@ -57,6 +58,14 @@ final class ListMedicalProcedureOptionsRequest extends LookupRequest
 
         if ($this->filled('category_id')) {
             $query->where('id_kategori', $this->integer('category_id'));
+        }
+
+        if ($this->filled('polyclinic_id')) {
+            $polyclinicId = $this->integer('polyclinic_id');
+            $query->where(static function (Builder $poliFilter) use ($polyclinicId): void {
+                $poliFilter->whereDoesntHave('polyclinics')
+                    ->orWhereHas('polyclinics', static fn (Builder $p) => $p->where('ref_poliklinik.id', $polyclinicId));
+            });
         }
     }
 }

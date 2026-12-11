@@ -1,50 +1,67 @@
 <script setup>
-import { ref, reactive, computed } from 'vue';
+import { ref, reactive, computed, watch } from 'vue'
+import ClinicalSelect from './ClinicalSelect.vue'
 
 const props = defineProps({
   patient: {
     type: Object,
-    required: true
+    required: true,
   },
   allergyNote: {
     type: String,
-    default: ''
+    default: '',
   },
   clinicalForm: {
     type: Object,
-    required: true
-  },
-  diagnosisForm: {
-    type: Object,
-    required: true
+    required: true,
   },
   diagnoses: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
   icd9List: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
   procedures: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
-  orders: {
-    type: Object,
-    required: true
+  prescriptions: {
+    type: Array,
+    default: () => [],
+  },
+  labOrders: {
+    type: Array,
+    default: () => [],
+  },
+  radiologyOrders: {
+    type: Array,
+    default: () => [],
+  },
+  followUpHandlings: {
+    type: Array,
+    default: () => [],
   },
   doctors: {
     type: Array,
-    default: () => []
+    default: () => [],
   },
   paramedics: {
     type: Array,
-    default: () => []
-  }
-});
+    default: () => [],
+  },
+  saving: {
+    type: Boolean,
+    default: false,
+  },
+  disabled: {
+    type: Boolean,
+    default: false,
+  },
+})
 
-const emit = defineEmits(['print-resume', 'complete-examination']);
+const emit = defineEmits(['print-resume', 'save-resume'])
 
 const sectionsOpen = reactive({
   umum: true,
@@ -54,62 +71,159 @@ const sectionsOpen = reactive({
   tindakan: true,
   order: true,
   alergi: true,
-  lanjutan: true
-});
+  lanjutan: true,
+})
 
-const doctorError = ref('');
+const validationError = ref('')
 
 const toggleSection = (key) => {
-  sectionsOpen[key] = !sectionsOpen[key];
-};
+  sectionsOpen[key] = !sectionsOpen[key]
+}
 
-const doctorOptions = computed(() => {
-  const list = new Set(props.doctors);
-  if (props.patient.doctor && props.patient.doctor !== '-') {
-    list.add(props.patient.doctor);
-  }
-  if (props.clinicalForm.resume?.doctor) {
-    list.add(props.clinicalForm.resume.doctor);
-  }
-  return Array.from(list);
-});
+const doctorOptions = computed(() =>
+  (Array.isArray(props.doctors) ? props.doctors : [])
+    .filter((d) => d && d.id)
+    .map((d) => ({ value: String(d.id), label: d.name || `Dokter #${d.id}` })),
+)
+
+const paramedicOptions = computed(() =>
+  (Array.isArray(props.paramedics) ? props.paramedics : [])
+    .filter((p) => p && p.id)
+    .map((p) => ({
+      value: String(p.id),
+      label: p.position_name ? `${p.name} (${p.position_name})` : p.name,
+    })),
+)
+
+const followUpOptions = computed(() =>
+  (Array.isArray(props.followUpHandlings) ? props.followUpHandlings : [])
+    .filter((f) => f && f.id && (f.is_active === undefined || f.is_active))
+    .map((f) => ({
+      value: String(f.id),
+      label: f.name || f.nama || `Penanganan #${f.id}`,
+    })),
+)
+
+const resumeDraft = reactive({
+  follow_up_handling_id: '',
+  doctor_id: '',
+  paramedic_id: '',
+  final_condition: '',
+  discharge_transport: '',
+  discharge_education: '',
+  discharge_advice: '',
+  control_letter_consent: 'tidak',
+})
+
+watch(
+  () => props.clinicalForm?.resume,
+  (r) => {
+    resumeDraft.follow_up_handling_id = r?.follow_up_handling_id ? String(r.follow_up_handling_id) : ''
+    resumeDraft.doctor_id = r?.doctor_id ? String(r.doctor_id) : ''
+    resumeDraft.paramedic_id = r?.paramedic_id ? String(r.paramedic_id) : ''
+    resumeDraft.final_condition = r?.final_condition || ''
+    resumeDraft.discharge_transport = r?.discharge_transport || ''
+    resumeDraft.discharge_education = r?.discharge_education || ''
+    resumeDraft.discharge_advice = r?.discharge_advice || ''
+    resumeDraft.control_letter_consent = r?.control_letter_consent || 'tidak'
+  },
+  { immediate: true, deep: true },
+)
 
 const parsedBloodPressure = computed(() => {
-  const raw = String(props.clinicalForm.vitals?.blood_pressure || '').trim();
-  const match = raw.match(/^(\d+)\s*\/\s*(\d+)$/);
+  const raw = String(props.clinicalForm.vitals?.blood_pressure || '').trim()
+  const match = raw.match(/^(\d+)\s*\/\s*(\d+)$/)
   if (match) {
-    return { systole: match[1], diastole: match[2] };
+    return { systole: match[1], diastole: match[2] }
   }
-  return { systole: raw || '-', diastole: '-' };
-});
+  return {
+    systole: props.clinicalForm.vitals?.systole || '-',
+    diastole: props.clinicalForm.vitals?.diastole || '-',
+  }
+})
 
 const physicalSummary = computed(() => {
-  const phys = props.clinicalForm.physical || {};
-  const parts = [phys.head_neck, phys.thorax, phys.abdomen, phys.extremities].filter(Boolean);
-  return parts.length > 0 ? parts.join('; ') : '-';
-});
+  const phys = props.clinicalForm.physical || {}
+  const parts = [phys.head_neck, phys.thorax, phys.abdomen, phys.extremities].filter(Boolean)
+  return parts.length > 0 ? parts.join('; ') : '-'
+})
 
 const computedBmi = computed(() => {
-  const w = parseFloat(props.clinicalForm.vitals?.weight);
-  const hCm = parseFloat(props.clinicalForm.vitals?.height);
-  if (!w || !hCm || hCm <= 0) return '-';
-  const hM = hCm / 100;
-  const bmi = w / (hM * hM);
-  let category = 'Normal';
-  if (bmi < 18.5) category = 'Kurus';
-  else if (bmi >= 25 && bmi < 30) category = 'Berlebih';
-  else if (bmi >= 30) category = 'Obesitas';
-  return `${bmi.toFixed(1)} kg/m² (${category})`;
-});
+  const w = parseFloat(props.clinicalForm.vitals?.weight)
+  const hCm = parseFloat(props.clinicalForm.vitals?.height)
+  if (!w || !hCm || hCm <= 0) return '-'
+  const hM = hCm / 100
+  const bmi = w / (hM * hM)
+  let category = 'Normal'
+  if (bmi < 18.5) category = 'Kurus'
+  else if (bmi >= 25 && bmi < 30) category = 'Berlebih'
+  else if (bmi >= 30) category = 'Obesitas'
+  return `${bmi.toFixed(1)} kg/m² (${category})`
+})
 
-const handleCompleteClick = () => {
-  if (!props.clinicalForm.resume.doctor) {
-    doctorError.value = 'Dokter pemeriksa wajib dipilih.';
-    return;
+const flattenedLabItems = computed(() =>
+  (Array.isArray(props.labOrders) ? props.labOrders : []).flatMap((ord) =>
+    (Array.isArray(ord.items) ? ord.items : []).map((it) => ({
+      id: `${ord.id}-${it.id}`,
+      label: it.item_name ? `${it.group_name} - ${it.item_name}` : it.group_name,
+      result: it.result || '',
+      status: ord.status_pemeriksaan,
+    })),
+  ),
+)
+
+const flattenedRadItems = computed(() =>
+  (Array.isArray(props.radiologyOrders) ? props.radiologyOrders : []).flatMap((ord) =>
+    (Array.isArray(ord.items) ? ord.items : []).map((it) => ({
+      id: `${ord.id}-${it.id}`,
+      label: it.group_name,
+      category: it.category_name || '',
+      status: ord.status_pemeriksaan,
+    })),
+  ),
+)
+
+const flattenedRxItems = computed(() =>
+  (Array.isArray(props.prescriptions) ? props.prescriptions : []).flatMap((rx) => [
+    ...(Array.isArray(rx.items) ? rx.items : []).map((it) => ({
+      id: `IT-${rx.id}-${it.id}`,
+      name: `${it.name} (${it.qty} ${it.unit})`,
+      signa: it.signa || '-',
+      usage: it.usage_rule || '-',
+    })),
+    ...(Array.isArray(rx.compounds) ? rx.compounds : []).map((cmp) => ({
+      id: `CMP-${rx.id}-${cmp.compound_id}`,
+      name: `Racikan: ${cmp.name} (${cmp.qty})`,
+      signa: cmp.signa || '-',
+      usage: cmp.usage_rule || '-',
+    })),
+  ]),
+)
+
+const handleSaveResume = (finalize = false) => {
+  if (props.disabled || props.saving) return
+  if (!resumeDraft.follow_up_handling_id) {
+    validationError.value = 'Penanganan Lanjutan wajib dipilih dari Master Penanganan Lanjutan.'
+    return
   }
-  doctorError.value = '';
-  emit('complete-examination');
-};
+  if (!resumeDraft.doctor_id) {
+    validationError.value = 'Dokter pemeriksa wajib dipilih.'
+    return
+  }
+  validationError.value = ''
+
+  emit('save-resume', {
+    follow_up_handling_id: Number(resumeDraft.follow_up_handling_id),
+    doctor_id: Number(resumeDraft.doctor_id),
+    paramedic_id: resumeDraft.paramedic_id ? Number(resumeDraft.paramedic_id) : null,
+    final_condition: resumeDraft.final_condition || '',
+    discharge_transport: resumeDraft.discharge_transport || '',
+    discharge_education: resumeDraft.discharge_education || '',
+    discharge_instruction: resumeDraft.discharge_advice || '',
+    control_letter_consent: resumeDraft.control_letter_consent || 'tidak',
+    finalize,
+  })
+}
 </script>
 
 <template>
@@ -245,8 +359,8 @@ const handleCompleteClick = () => {
       </button>
       <div v-show="sectionsOpen.diagnosis" class="accordion-body">
         <div class="dx-inline-summary">
-          <span><strong>Diagnosis Kerja :</strong> {{ diagnosisForm.working_diagnosis || '-' }}</span>
-          <span><strong>Diagnosis Akhir :</strong> {{ diagnosisForm.final_diagnosis || '-' }}</span>
+          <span><strong>Diagnosis Utama / Kerja :</strong> {{ clinicalForm.dokter?.chief_complaint || '-' }}</span>
+          <span><strong>Asesmen Klinis :</strong> {{ clinicalForm.soap?.assessment || '-' }}</span>
         </div>
 
         <div class="icd-sub-block">
@@ -367,11 +481,15 @@ const handleCompleteClick = () => {
             <table class="cw-table">
               <thead><tr><th>Pemeriksaan</th></tr></thead>
               <tbody>
-                <tr v-if="(orders.lab || []).length === 0">
+                <tr v-if="flattenedLabItems.length === 0">
                   <td class="empty-cell-center">Data Tidak Ada</td>
                 </tr>
-                <tr v-for="lab in orders.lab || []" v-else :key="lab.id">
-                  <td>{{ lab.item }} ({{ lab.category || lab.priority }})</td>
+                <tr v-for="lab in flattenedLabItems" v-else :key="lab.id">
+                  <td>
+                    {{ lab.label }}
+                    <span v-if="lab.result"> [Hasil: {{ lab.result }}]</span>
+                    <span class="proc-doc-note"> ({{ lab.status }})</span>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -385,11 +503,11 @@ const handleCompleteClick = () => {
             <table class="cw-table">
               <thead><tr><th>Pemeriksaan</th></tr></thead>
               <tbody>
-                <tr v-if="(orders.radiology || []).length === 0">
+                <tr v-if="flattenedRadItems.length === 0">
                   <td class="empty-cell-center">Data Tidak Ada</td>
                 </tr>
-                <tr v-for="rad in orders.radiology || []" v-else :key="rad.id">
-                  <td>{{ rad.item }} ({{ rad.category || rad.priority }})</td>
+                <tr v-for="rad in flattenedRadItems" v-else :key="rad.id">
+                  <td>{{ rad.label }} ({{ rad.category || rad.status }})</td>
                 </tr>
               </tbody>
             </table>
@@ -409,18 +527,13 @@ const handleCompleteClick = () => {
                 </tr>
               </thead>
               <tbody>
-                <tr v-if="(orders.pharmacy || []).length === 0 && (orders.racikan || []).length === 0">
+                <tr v-if="flattenedRxItems.length === 0">
                   <td colspan="3" class="empty-cell-center">Data Tidak Ada</td>
                 </tr>
-                <tr v-for="rx in orders.pharmacy || []" :key="rx.id">
-                  <td>{{ rx.name }} ({{ rx.qty }} {{ rx.unit }})</td>
+                <tr v-for="rx in flattenedRxItems" v-else :key="rx.id">
+                  <td>{{ rx.name }}</td>
                   <td>{{ rx.signa }}</td>
-                  <td>{{ rx.usage_rule || 'Sesudah / sesuai anjuran dokter' }}</td>
-                </tr>
-                <tr v-for="rck in orders.racikan || []" :key="rck.id">
-                  <td>Racikan: {{ rck.name }} ({{ rck.qty }} Bungkus)</td>
-                  <td>{{ rck.signa }}</td>
-                  <td>{{ rck.usage_rule || 'Sesudah makan' }}</td>
+                  <td>{{ rx.usage }}</td>
                 </tr>
               </tbody>
             </table>
@@ -457,20 +570,23 @@ const handleCompleteClick = () => {
       </div>
     </div>
 
-    <!-- Bottom Assignment Form (Penanganan Lanjutan, Dokter *, Paramedis) -->
+    <!-- Bottom Assignment Form (Penanganan Lanjutan, Dokter *, Paramedis, Instruksi) -->
     <div class="section-card-box resume-final-form">
+      <div v-if="clinicalForm.resume?.is_finalized" class="resume-locked-banner">
+        Resume Medis telah difinalisasi &amp; kunjungan berstatus Selesai. Form dalam mode baca-saja.
+      </div>
       <div class="resume-form-rows">
         <div class="rf-row">
-          <label class="cw-label" for="res-disposition">Penanganan Lanjutan</label>
+          <label class="cw-label" for="res-disposition">
+            Penanganan Lanjutan <span class="cw-req">*</span>
+          </label>
           <div class="rf-control">
-            <select id="res-disposition" v-model="clinicalForm.resume.disposition" class="cw-select">
-              <option value="">--- Silahkan Pilih ---</option>
-              <option value="Pulang / Kontrol Poliklinik">Pulang / Kontrol Poliklinik</option>
-              <option value="Rujuk Balik ke FKTP">Rujuk Balik ke FKTP / Puskesmas</option>
-              <option value="Rawat Inap (Admisi Ranap)">Anjuran Rawat Inap</option>
-              <option value="Rujuk RS Rujukan Lanjutan">Rujuk RS Rujukan Lanjutan</option>
-              <option value="Pulang Atas Permintaan Sendiri">Pulang Atas Permintaan Sendiri</option>
-            </select>
+            <ClinicalSelect
+              id="res-disposition"
+              v-model="resumeDraft.follow_up_handling_id"
+              :options="followUpOptions"
+              placeholder="--- Pilih Penanganan Lanjutan ---"
+            />
           </div>
         </div>
 
@@ -479,52 +595,80 @@ const handleCompleteClick = () => {
             Dokter <span class="cw-req">*</span>
           </label>
           <div class="rf-control">
-            <div class="doc-select-wrap">
-              <select
-                id="res-doctor"
-                v-model="clinicalForm.resume.doctor"
-                class="cw-select"
-                :class="{ 'is-error': doctorError }"
-                @change="doctorError = ''"
-              >
-                <option value="">--- Silahkan Pilih ---</option>
-                <option v-for="doc in doctorOptions" :key="doc" :value="doc">{{ doc }}</option>
-              </select>
-              <button
-                v-if="clinicalForm.resume.doctor"
-                type="button"
-                class="btn-clear-select"
-                title="Kosongkan Dokter"
-                aria-label="Kosongkan Dokter"
-                @click="clinicalForm.resume.doctor = ''"
-              >
-                &times;
-              </button>
-            </div>
-            <span v-if="doctorError" class="rf-err-text">{{ doctorError }}</span>
+            <ClinicalSelect
+              id="res-doctor"
+              v-model="resumeDraft.doctor_id"
+              :options="doctorOptions"
+              placeholder="--- Pilih Dokter ---"
+            />
           </div>
         </div>
 
         <div class="rf-row">
           <label class="cw-label" for="res-paramedic">Paramedis</label>
           <div class="rf-control">
-            <select id="res-paramedic" v-model="clinicalForm.resume.paramedic" class="cw-select">
-              <option value="">--- Silahkan Pilih ---</option>
-              <option v-for="pm in paramedics" :key="pm" :value="pm">{{ pm }}</option>
-            </select>
+            <ClinicalSelect
+              id="res-paramedic"
+              v-model="resumeDraft.paramedic_id"
+              :options="paramedicOptions"
+              placeholder="--- Opsional ---"
+            />
+          </div>
+        </div>
+
+        <div class="rf-row">
+          <label class="cw-label" for="res-condition">Kondisi Akhir Pasien</label>
+          <div class="rf-control">
+            <input
+              id="res-condition"
+              v-model="resumeDraft.final_condition"
+              type="text"
+              class="cw-input"
+              maxlength="45"
+              placeholder="Contoh: Membaik / Stabil"
+              :disabled="disabled || saving"
+            />
+          </div>
+        </div>
+
+        <div class="rf-row">
+          <label class="cw-label" for="res-instruction">Instruksi Pulang</label>
+          <div class="rf-control">
+            <textarea
+              id="res-instruction"
+              v-model="resumeDraft.discharge_advice"
+              rows="2"
+              class="cw-textarea"
+              placeholder="Instruksi minum obat & kontrol ulang..."
+              :disabled="disabled || saving"
+            ></textarea>
           </div>
         </div>
       </div>
+      <p v-if="validationError" class="rf-err-text">{{ validationError }}</p>
     </div>
 
-    <!-- Bottom Centered Complete Button -->
-    <div class="resume-complete-footer">
-      <button type="button" class="cw-btn-primary btn-complete-exam" @click="handleCompleteClick">
+    <!-- Bottom Centered Save / Finalize Buttons -->
+    <div class="resume-complete-footer" style="gap: 0.75rem;">
+      <button
+        type="button"
+        class="cw-btn-secondary btn-save-resume-draft"
+        :disabled="disabled || saving"
+        @click="handleSaveResume(false)"
+      >
+        <span>{{ saving ? 'Menyimpan...' : 'Simpan Draf' }}</span>
+      </button>
+      <button
+        type="button"
+        class="cw-btn-primary btn-complete-exam"
+        :disabled="disabled || saving"
+        @click="handleSaveResume(true)"
+      >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="9 11 12 14 22 4"></polyline>
           <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
         </svg>
-        <span>Selesai</span>
+        <span>{{ clinicalForm.resume?.is_finalized ? 'Telah Selesai' : 'Selesai & Finalisasi' }}</span>
       </button>
     </div>
   </div>
@@ -787,6 +931,17 @@ const handleCompleteClick = () => {
   width: 16px;
   height: 16px;
   flex-shrink: 0;
+}
+
+.resume-locked-banner {
+  margin-bottom: 0.75rem;
+  padding: 0.65rem 0.9rem;
+  border-radius: 6px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  font-size: 0.84rem;
+  font-weight: 600;
 }
 
 @media (max-width: 640px) {

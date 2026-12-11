@@ -13,7 +13,11 @@ final class LaboratoryGroupOptionsController
     public function __invoke(ListLaboratoryGroupOptionsRequest $request): JsonResponse
     {
         $query = LaboratoryGroup::query()
-            ->select(['id', 'nama', 'id_kategori_lab', 'harga', 'harga_jaspel', 'status']);
+            ->with([
+                'category:id,nama,status',
+                'items:ref_item_lab.id,ref_item_lab.nama,ref_item_lab.satuan,ref_item_lab.status',
+            ])
+            ->select(['id', 'nama', 'id_kategori_lab', 'harga', 'diskon', 'harga_jaspel', 'status']);
 
         return LookupCollection::response($request->paginate($query), LaboratoryGroupOptionResource::class, $request);
     }

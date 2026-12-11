@@ -88,6 +88,18 @@ class LookupService {
     return this.fetchAllPages('/lookups/laboratory-categories', params)
   }
 
+  async getLaboratoryGroups(params = {}) {
+    return this.fetchAllPages('/lookups/laboratory-groups', params)
+  }
+
+  async getRadiologyItems(params = {}) {
+    return this.fetchOptions('/lookups/radiology-items', params)
+  }
+
+  async getRadiologyGroups(params = {}) {
+    return this.fetchAllPages('/lookups/radiology-groups', params)
+  }
+
   async getLaboratoryItems(params = {}) {
     return this.fetchOptions('/lookups/laboratory-items', params)
   }
@@ -129,6 +141,14 @@ class LookupService {
   async getProceduresPage(params = {}) {
     const response = await axios.get('/lookups/procedures', { params })
     return response.data
+  }
+
+  async getProcedures(params = {}) {
+    return this.fetchOptions('/lookups/procedures', params)
+  }
+
+  async getProcedurePackages(params = {}) {
+    return this.fetchOptions('/lookups/procedure-packages', params)
   }
   
   async getProvinces(params = {}) {
@@ -228,6 +248,23 @@ class LookupService {
     return response.data
   }
 
+  async getMedicines(params = {}) {
+    return this.fetchOptions('/lookups/medicines', params)
+  }
+
+  async getMedicinePackages(params = {}) {
+    return this.fetchOptions('/lookups/medicine-packages', params)
+  }
+
+  async getMedicationSignas(params = {}) {
+    return this.fetchAllPages('/lookups/medication-signas', params)
+  }
+
+  async getWarehouseStocks(params = {}) {
+    const response = await axios.get('/logistics/warehouse-stocks', { params })
+    return extractCollection(response)
+  }
+
   async getGenericMedicines(params = {}) {
     const response = await axios.get('/lookups/generic-medicines', { params })
     return extractCollection(response)
@@ -281,6 +318,10 @@ class LookupService {
   async getRoomClassesPage(params = {}) {
     const response = await axios.get('/lookups/room-classes', { params })
     return response.data
+  }
+
+  async getBeds(params = {}) {
+    return this.getAllLookupPages('/lookups/beds', params)
   }
 }
 
