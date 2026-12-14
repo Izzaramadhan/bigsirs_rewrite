@@ -1576,7 +1576,15 @@ it('mencegah penglipatan diskon historis saat cicilan, mempertahankan item yang 
         ->assertJsonPath('data.net_total', 0)
         ->assertJsonPath('data.remaining_balance', 0)
         ->assertJsonPath('data.raw_billing_status_lunas', 'sudah bayar')
+        ->assertJsonPath('data.can_cancel_bill', true)
         ->assertJsonPath('data.status', 'Lunas');
+
+    // Tagihan Rp0 terkonfirmasi yang belum menerima pembayaran wajib bisa langsung dibatalkan tanpa buka ulang konfirmasi
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/cancel", [
+        'reason' => 'Pembatalan langsung tagihan Rp0 terkonfirmasi tanpa pembayaran',
+    ])->assertOk()
+        ->assertJsonPath('data.bill_status', 'cancelled')
+        ->assertJsonPath('data.status', 'Dibatalkan');
 
     // 3. Item yang dikeluarkan dengan alasan 'Salah input' tetap dikeluarkan meski tagihan dibatalkan & dibentuk ulang dengan alasan yang sama
     $admThird = Admission::create([
@@ -1638,6 +1646,12 @@ it('mencegah penglipatan diskon historis saat cicilan, mempertahankan item yang 
     ])->assertOk()
         ->assertJsonPath('data.net_total', 50000);
 
+    // Simulasi catatan pra-migrasi (exclusion_scope = null) pada item yang sudah dikeluarkan dengan alasan 'Salah input'
+    BillingItemLink::query()
+        ->where('id_visit', $visitThird->id)
+        ->where('id_billing_detail', (int) $item100k['billing_detail_id'])
+        ->update(['exclusion_scope' => null]);
+
     $this->postJson("/api/v1/billings/{$visitThird->id}/cancel", [
         'reason' => 'Salah input',
     ])->assertOk()
@@ -1650,4 +1664,115 @@ it('mencegah penglipatan diskon historis saat cicilan, mempertahankan item yang 
         ->assertJsonCount(1, 'data.items');
 
     expect($rebuiltThird->json('data.items.0.code'))->toBe('TDK-EX-50');
+
+    // 4. Multi-header dengan diskon historis pada header lama (Rp20.000) + diskon header baru (Rp10.000) = Rp30.000 dari bruto Rp150.000
+    $admFourth = Admission::create([
+        'id_pasien' => $this->patientTwo->id,
+        'id_jenis_asuransi' => $this->umum->id,
+        'waktu_admisi' => '2026-12-12 10:00:00',
+        'cara_masuk' => 'poliklinik',
+        'status' => ActiveFlag::Active,
+        'created_at' => '2026-12-12 10:00:00',
+    ]);
+    $visitFourth = Visit::create([
+        'id_admisi' => $admFourth->id,
+        'id_poliklinik' => $this->polyUmum->id,
+        'id_dokter' => $this->doctor->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Ya',
+        'cek_farmasi' => 'Tidak',
+        'cek_lunas_visit' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-12 10:00:00',
+    ]);
+    $hdrMhDiscOld = Billing::create([
+        'id_admisi' => $admFourth->id,
+        'id_visit' => $visitFourth->id,
+        'no_invoice' => 'INV-MH-DISC-1',
+        'status_lunas' => 'belum bayar',
+        'diskon' => 0,
+        'status' => '1',
+        'created_at' => '2026-12-12 10:05:00',
+    ]);
+    BillingDetail::create([
+        'id_billing' => $hdrMhDiscOld->id,
+        'id_visit' => $visitFourth->id,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-MHD-1',
+        'nama' => 'Tindakan Header 1',
+        'harga' => 100000,
+        'jumlah_item' => 1,
+        'total' => 100000,
+        'diskon' => 0,
+        'sub_total' => 100000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-12 10:05:00',
+    ]);
+    BillingDetailDiscount::create([
+        'id_billing' => $hdrMhDiscOld->id,
+        'diskon_total' => 20000,
+        'harga_total' => 100000,
+        'total_bayar' => 0,
+        'sisa_bayar' => 80000,
+        'status' => '1',
+        'checklist_ke' => 1,
+        'no_invoice' => 'INV-MH-DISC-1',
+        'created_at' => '2026-12-12 10:05:00',
+    ]);
+    $hdrMhDiscNew = Billing::create([
+        'id_admisi' => $admFourth->id,
+        'id_visit' => $visitFourth->id,
+        'no_invoice' => 'INV-MH-DISC-2',
+        'status_lunas' => 'belum bayar',
+        'diskon' => 10000,
+        'status' => '1',
+        'created_at' => '2026-12-12 10:10:00',
+    ]);
+    BillingDetail::create([
+        'id_billing' => $hdrMhDiscNew->id,
+        'id_visit' => $visitFourth->id,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-MHD-2',
+        'nama' => 'Tindakan Header 2',
+        'harga' => 50000,
+        'jumlah_item' => 1,
+        'total' => 50000,
+        'diskon' => 0,
+        'sub_total' => 50000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-12 10:10:00',
+    ]);
+
+    $this->postJson("/api/v1/billings/{$visitFourth->id}/confirm")
+        ->assertOk()
+        ->assertJsonPath('data.gross_subtotal', 150000)
+        ->assertJsonPath('data.bill_discount', 30000)
+        ->assertJsonPath('data.net_total', 120000)
+        ->assertJsonPath('data.remaining_balance', 120000);
+
+    // Pembayaran Rp140.000 ditolak karena kewajiban bersih adalah Rp120.000
+    $this->postJson("/api/v1/billings/{$visitFourth->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 140000,
+        'tendered_amount' => 140000,
+        'idempotency_key' => 'mh-hist-disc-overpay',
+    ])->assertUnprocessable();
+
+    $this->postJson("/api/v1/billings/{$visitFourth->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 120000,
+        'tendered_amount' => 120000,
+        'idempotency_key' => 'mh-hist-disc-exact',
+    ])->assertCreated()
+        ->assertJsonPath('data.bill_discount', 30000)
+        ->assertJsonPath('data.net_total', 120000)
+        ->assertJsonPath('data.remaining_balance', 0)
+        ->assertJsonPath('data.status', 'Lunas');
 });

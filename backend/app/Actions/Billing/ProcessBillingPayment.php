@@ -100,7 +100,6 @@ final class ProcessBillingPayment
                         $verifiedSubtotal += max(0, ($price * $qty) - $discount);
                     }
 
-                    $headerDiscount = (int) $lockedBillings->sum(static fn (Billing $header): int => max(0, (int) ($header->diskon ?? 0)));
                     $billDiscount = $this->support->resolveVisitBillDiscount($lockedBillings, true);
                     $netTotal = max(0, $verifiedSubtotal - $billDiscount);
 
@@ -239,14 +238,30 @@ final class ProcessBillingPayment
                         'updated_at' => $now,
                     ]);
 
-                    // Pastikan $billing->id_visit & diskon historis selalu tersimpan pada header yang diproses Rewrite.
+                    // Pastikan $billing->id_visit & diskon historis tiap header tersimpan pada header yang diproses Rewrite.
                     if ($billing->id_visit === null) {
                         $billing->id_visit = $visit->id;
                     }
-                    if ($headerDiscount === 0 && $billDiscount > 0) {
-                        $billing->diskon = $billDiscount;
-                    }
                     $billing->save();
+
+                    foreach ($lockedBillings as $header) {
+                        if ((int) ($header->diskon ?? 0) === 0) {
+                            $headerLegacyDiscount = (int) BillingDetailDiscount::query()
+                                ->where('id_billing', $header->id)
+                                ->where('status', '1')
+                                ->whereNotExists(static function ($sub): void {
+                                    $sub->selectRaw('1')
+                                        ->from('billing_payments as bp')
+                                        ->whereColumn('bp.id_discount_record', 'trx_billing_detail_diskon.id');
+                                })
+                                ->lockForUpdate()
+                                ->sum('diskon_total');
+                            if ($headerLegacyDiscount > 0) {
+                                $header->diskon = $headerLegacyDiscount;
+                                $header->save();
+                            }
+                        }
+                    }
 
                     foreach ($activeDetails as $detail) {
                         if ($detail->id_billing_detail_diskon === null) {

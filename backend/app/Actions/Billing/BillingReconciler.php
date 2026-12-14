@@ -221,7 +221,16 @@ final class BillingReconciler
             ->unique('id')
             ->values();
 
-        $headerDiscount = (int) $billings->sum(static fn (Billing $b): int => max(0, (int) ($b->diskon ?? 0)));
+        $headerDiscount = 0;
+        $legacyDiscountHeaderIds = [];
+        foreach ($billings as $b) {
+            $disc = max(0, (int) ($b->diskon ?? 0));
+            if ($disc > 0) {
+                $headerDiscount += $disc;
+            } else {
+                $legacyDiscountHeaderIds[] = (int) $b->id;
+            }
+        }
         $paymentLinkedDiscountIds = $allPayments
             ->pluck('id_discount_record')
             ->filter(static fn (mixed $id): bool => $id !== null)
@@ -229,10 +238,11 @@ final class BillingReconciler
             ->all();
         $discountRecordsDiscount = (int) $discountRecords
             ->reject(static fn (BillingDetailDiscount $d): bool => in_array((int) $d->id, $paymentLinkedDiscountIds, true))
+            ->filter(static fn (BillingDetailDiscount $d): bool => in_array((int) $d->id_billing, $legacyDiscountHeaderIds, true))
             ->sum(static fn (BillingDetailDiscount $d): int => max(0, (int) ($d->diskon_total ?? 0)));
-        // Header diskon dan rincian trx_billing_detail_diskon tidak dijumlahkan ganda;
-        // catatan checklist pembayaran yang tertaut billing_payments juga tidak dihitung sebagai diskon tagihan.
-        $billDiscount = $headerDiscount > 0 ? $headerDiscount : $discountRecordsDiscount;
+        // Diskon dihitung per header (prioritas trx_billing.diskon, fallback trx_billing_detail_diskon historis)
+        // tanpa menggandakan catatan checklist pembayaran yang tertaut billing_payments.
+        $billDiscount = $headerDiscount + $discountRecordsDiscount;
         $netTotal = max(0, $verifiedSubtotal - $billDiscount);
 
         $remainingBalance = max(0, $netTotal - $recordedPaidAmount);
@@ -296,11 +306,15 @@ final class BillingReconciler
             && $unbilledPricedCount === 0
             && $patientResponsibility > 0;
 
+        $hasNonZeroSettledHeader = $netTotal > 0
+            && $billings->contains(static fn (Billing $b): bool => strtolower((string) $b->status_lunas) === 'sudah bayar');
+
         $canCancelBill = ! $readOnlyContext
             && ! $needsReconciliation
             && ! $isCancelledBill
             && $primaryBilling !== null
-            && $recordedPaidAmount === 0;
+            && $recordedPaidAmount === 0
+            && ! $hasNonZeroSettledHeader;
 
         $canReopen = ! $readOnlyContext
             && ! $needsReconciliation

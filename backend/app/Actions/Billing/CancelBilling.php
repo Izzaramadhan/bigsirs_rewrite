@@ -50,18 +50,6 @@ final class CancelBilling
                 throw new BusinessRuleException('Tidak ada tagihan aktif untuk dibatalkan pada kunjungan ini.');
             }
 
-            if (
-                $this->support->hasAnyRecordedPayment($lockedBillings)
-                || $lockedBillings->contains(static fn (Billing $header): bool => strtolower((string) $header->status_lunas) === 'sudah bayar')
-            ) {
-                throw new BusinessRuleException('Tagihan yang sudah dibayar tidak dapat dibatalkan langsung. Lakukan pembalikan pembayaran terlebih dahulu.');
-            }
-
-            $state = $this->support->findOrCreateVisitState($visit, $billing, $now);
-            if ($state->bill_status === BillingVisitState::STATUS_CANCELLED) {
-                throw new BusinessRuleException('Tagihan kunjungan ini sudah dibatalkan.');
-            }
-
             $billingIds = $lockedBillings->pluck('id')->map(static fn ($id): int => (int) $id)->all();
             $activeDetails = BillingDetail::query()
                 ->with('itemLink')
@@ -69,6 +57,27 @@ final class CancelBilling
                 ->where('status', 1)
                 ->lockForUpdate()
                 ->get();
+
+            $verifiedSubtotal = 0;
+            foreach ($activeDetails as $activeDetail) {
+                $qty = max(1, (int) ($activeDetail->jumlah_item ?? 1));
+                $unitPrice = (int) round((float) ($activeDetail->harga ?? 0));
+                $itemDiscount = max(0, (int) ($activeDetail->diskon ?? 0));
+                $verifiedSubtotal += max(0, ($unitPrice * $qty) - $itemDiscount);
+            }
+            $netTotal = max(0, $verifiedSubtotal - $this->support->resolveVisitBillDiscount($lockedBillings, true));
+            $hasPayment = $this->support->hasAnyRecordedPayment($lockedBillings);
+            $hasNonZeroSettledHeader = $netTotal > 0
+                && $lockedBillings->contains(static fn (Billing $header): bool => strtolower((string) $header->status_lunas) === 'sudah bayar');
+
+            if ($hasPayment || $hasNonZeroSettledHeader) {
+                throw new BusinessRuleException('Tagihan yang sudah dibayar tidak dapat dibatalkan langsung. Lakukan pembalikan pembayaran terlebih dahulu.');
+            }
+
+            $state = $this->support->findOrCreateVisitState($visit, $billing, $now);
+            if ($state->bill_status === BillingVisitState::STATUS_CANCELLED) {
+                throw new BusinessRuleException('Tagihan kunjungan ini sudah dibatalkan.');
+            }
 
             foreach ($activeDetails as $detail) {
                 $detail->status = 0;

@@ -1153,32 +1153,33 @@ final class BillingSupport
     }
 
     /**
-     * Menghitung diskon tagihan lintas header tanpa menghitung ganda catatan checklist pembayaran
-     * pada `trx_billing_detail_diskon` yang sudah tertaut ke `billing_payments`.
+     * Menghitung diskon tagihan per header secara seragam (prioritas `trx_billing.diskon` per header,
+     * fallback ke `trx_billing_detail_diskon` historis mandiri pada header yang `diskon`-nya 0/null)
+     * tanpa menghitung ganda catatan checklist pembayaran yang sudah tertaut ke `billing_payments`.
      *
      * @param  Collection<int, Billing>  $billings
      */
     public function resolveVisitBillDiscount(Collection $billings, bool $lock = false): int
     {
-        $headerDiscount = (int) $billings->sum(static fn (Billing $header): int => max(0, (int) ($header->diskon ?? 0)));
-        if ($headerDiscount > 0) {
-            return $headerDiscount;
+        $explicitHeaderDiscount = 0;
+        $legacyDiscountBillingIds = [];
+
+        foreach ($billings as $header) {
+            $headerDisc = max(0, (int) ($header->diskon ?? 0));
+            if ($headerDisc > 0) {
+                $explicitHeaderDiscount += $headerDisc;
+            } elseif ((int) $header->id > 0) {
+                $legacyDiscountBillingIds[] = (int) $header->id;
+            }
         }
 
-        $billingIds = $billings
-            ->pluck('id')
-            ->map(static fn (mixed $id): int => (int) $id)
-            ->filter(static fn (int $id): bool => $id > 0)
-            ->unique()
-            ->values()
-            ->all();
-
-        if ($billingIds === []) {
-            return 0;
+        $legacyDiscountBillingIds = array_values(array_unique($legacyDiscountBillingIds));
+        if ($legacyDiscountBillingIds === []) {
+            return $explicitHeaderDiscount;
         }
 
         $query = BillingDetailDiscount::query()
-            ->whereIn('id_billing', $billingIds)
+            ->whereIn('id_billing', $legacyDiscountBillingIds)
             ->where('status', '1')
             ->whereNotExists(static function ($sub): void {
                 $sub->selectRaw('1')
@@ -1190,7 +1191,7 @@ final class BillingSupport
             $query->lockForUpdate();
         }
 
-        return max(0, (int) $query->sum('diskon_total'));
+        return $explicitHeaderDiscount + max(0, (int) $query->sum('diskon_total'));
     }
 
     public function clearCancellationExclusions(Visit $visit, BillingVisitState $state): void
@@ -1203,7 +1204,24 @@ final class BillingSupport
         $cancelLinkQuery->where(static function ($query) use ($state, $trimmedReason): void {
             $query->where('exclusion_scope', BillingItemLink::EXCLUSION_BILL)
                 ->orWhere(static function ($legacy) use ($state, $trimmedReason): void {
-                    $legacy->whereNull('exclusion_scope');
+                    $legacy->whereNull('exclusion_scope')
+                        ->whereNotExists(static function ($sub): void {
+                            $sub->selectRaw('1')
+                                ->from('billing_audit_logs as bal')
+                                ->whereColumn('bal.id_visit', 'billing_item_links.id_visit')
+                                ->where('bal.action', 'cancel_item')
+                                ->whereColumn('bal.entity_id', 'billing_item_links.id_billing_detail');
+                        })
+                        ->whereNotExists(static function ($sub): void {
+                            $sub->selectRaw('1')
+                                ->from('trx_billing_detail as tbd')
+                                ->join('trx_billing as tb', 'tb.id', '=', 'tbd.id_billing')
+                                ->whereColumn('tbd.id', 'billing_item_links.id_billing_detail')
+                                ->whereNotNull('tb.deleted_at')
+                                ->whereNotNull('tbd.deleted_at')
+                                ->whereColumn('tbd.deleted_at', '<', 'tb.deleted_at');
+                        });
+
                     if ($trimmedReason !== '') {
                         $legacy->where('charge_reason', $trimmedReason);
                     } elseif ($state->id_billing !== null) {
