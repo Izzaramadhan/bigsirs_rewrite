@@ -1662,6 +1662,12 @@ it('mencegah penglipatan diskon historis saat cicilan, mempertahankan item yang 
     ])->assertOk()
         ->assertJsonPath('data.bill_status', 'cancelled');
 
+    // Simulasi audit cancel_bill lama yang belum menyimpan daftar cancelled_bill_link_ids
+    BillingAuditLog::query()
+        ->where('id_visit', $visitThird->id)
+        ->where('action', 'cancel_bill')
+        ->update(['after_values' => json_encode(['bill_status' => 'cancelled', 'status' => '0'])]);
+
     $rebuiltThird = $this->postJson("/api/v1/billings/{$visitThird->id}/generate")
         ->assertOk()
         ->assertJsonPath('data.bill_status', 'open')
@@ -1859,4 +1865,92 @@ it('mencegah penglipatan diskon historis saat cicilan, mempertahankan item yang 
 
     expect((string) $hdrLegacyTotalSettled->fresh()->status)->toBe('1')
         ->and((int) $detailLegacyTotalSettled->fresh()->status)->toBe(1);
+
+    // 6. Pembalikan cicilan pertama (Rp30.000) saat cicilan kedua (Rp20.000) masih aktif wajib mengarahkan detail ke catatan cicilan aktif
+    $admSixth = Admission::create([
+        'id_pasien' => $this->patientTwo->id,
+        'id_jenis_asuransi' => $this->umum->id,
+        'waktu_admisi' => '2026-12-12 12:00:00',
+        'cara_masuk' => 'poliklinik',
+        'status' => ActiveFlag::Active,
+        'created_at' => '2026-12-12 12:00:00',
+    ]);
+    $visitSixth = Visit::create([
+        'id_admisi' => $admSixth->id,
+        'id_poliklinik' => $this->polyUmum->id,
+        'id_dokter' => $this->doctor->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Ya',
+        'cek_farmasi' => 'Tidak',
+        'cek_lunas_visit' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-12 12:00:00',
+    ]);
+    $hdrInstallRev = Billing::create([
+        'id_admisi' => $admSixth->id,
+        'id_visit' => $visitSixth->id,
+        'no_invoice' => 'INV-REV-INST-01',
+        'status_lunas' => 'belum bayar',
+        'diskon' => 0,
+        'status' => '1',
+        'created_at' => '2026-12-12 12:05:00',
+    ]);
+    $detailInstallRev = BillingDetail::create([
+        'id_billing' => $hdrInstallRev->id,
+        'id_visit' => $visitSixth->id,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-REV-100',
+        'nama' => 'Tindakan Uji Reversal Cicilan',
+        'harga' => 100000,
+        'jumlah_item' => 1,
+        'total' => 100000,
+        'diskon' => 0,
+        'sub_total' => 100000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-12 12:05:00',
+    ]);
+
+    $this->postJson("/api/v1/billings/{$visitSixth->id}/confirm")->assertOk();
+
+    $inst1 = $this->postJson("/api/v1/billings/{$visitSixth->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 30000,
+        'tendered_amount' => 30000,
+        'idempotency_key' => 'rev-inst-1',
+    ])->assertCreated();
+    $inst2 = $this->postJson("/api/v1/billings/{$visitSixth->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 20000,
+        'tendered_amount' => 20000,
+        'idempotency_key' => 'rev-inst-2',
+    ])->assertCreated();
+
+    $payment1 = BillingPayment::query()->findOrFail((int) $inst1->json('meta.payment_id'));
+    $payment2 = BillingPayment::query()->findOrFail((int) $inst2->json('meta.payment_id'));
+    expect((int) $detailInstallRev->fresh()->id_billing_detail_diskon)->toBe((int) $payment1->id_discount_record);
+
+    $supPosRev = Position::create(['kode' => 'SPV-REV', 'jabatan' => 'Supervisor Keuangan', 'deskripsi' => 'Keuangan', 'status' => ActiveFlag::Active]);
+    $supEmpRev = Employee::create([
+        'id_mpi' => MasterPersonIndex::create(['nama' => 'Supervisor Uji Reversal', 'no_hp' => '081900002', 'status' => ActiveFlag::Active])->id,
+        'nip' => '9988002',
+        'id_jabatan' => $supPosRev->id,
+        'status' => ActiveFlag::Active,
+    ]);
+    $supRev = User::factory()->create(['id_pegawai' => $supEmpRev->id, 'nama' => 'Supervisor Uji Reversal']);
+    Auth::signIn($supRev, [Billing::MENU_LINK]);
+
+    $this->postJson("/api/v1/billings/{$visitSixth->id}/payments/{$payment1->id}/reverse", [
+        'reason' => 'Pembalikan cicilan pertama untuk menguji pointer detail diskon',
+    ])->assertOk()
+        ->assertJsonPath('data.paid_amount', 20000)
+        ->assertJsonPath('data.remaining_balance', 80000)
+        ->assertJsonPath('data.status', 'Dibayar Sebagian');
+
+    expect((int) $detailInstallRev->fresh()->id_billing_detail_diskon)->toBe((int) $payment2->id_discount_record);
 });

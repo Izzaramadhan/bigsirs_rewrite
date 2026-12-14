@@ -1082,6 +1082,37 @@ it('mengecualikan tagihan dibatalkan dan klaim penjamin terverifikasi dari bloki
         ->assertOk()
         ->assertJsonPath('data.has_unpaid_bills', false);
 
+    // 8. Multi-header dengan diskon 100% ditempatkan pada header utama (status open, sisa Rp0) TIDAK memblokir admisi
+    $mhSecondHeader = Billing::create([
+        'id_admisi' => (int) $emptyVisitAdm->json('data.id'),
+        'id_visit' => $emptyVisitId,
+        'no_invoice' => 'INV-MH-DISC-ZERO',
+        'status_lunas' => 'belum bayar',
+        'diskon' => 150000,
+        'status' => '1',
+        'created_at' => now('Asia/Jakarta'),
+    ]);
+    BillingDetail::create([
+        'id_billing' => $mhSecondHeader->id,
+        'id_visit' => $emptyVisitId,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-DISC-50',
+        'nama' => 'Tindakan Tambahan Multi Header',
+        'harga' => 50000,
+        'jumlah_item' => 1,
+        'total' => 50000,
+        'diskon' => 0,
+        'sub_total' => 50000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
+        'created_at' => now('Asia/Jakarta'),
+    ]);
+    BillingDetailDiscount::where('id_billing', $emptyBill->id)->update(['status' => '0', 'deleted_at' => now('Asia/Jakarta')]);
+
+    $this->getJson(route('v1.patients.show', ['patient' => $this->patientB->id]))
+        ->assertOk()
+        ->assertJsonPath('data.has_unpaid_bills', false);
+
     $this->postJson(route('v1.admissions.store'), admissionPayload([
         'patient_id' => $this->patientB->id,
         'polyclinic_id' => $this->polyUmum->id,

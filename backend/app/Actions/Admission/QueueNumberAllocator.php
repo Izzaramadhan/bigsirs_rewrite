@@ -149,16 +149,22 @@ final class QueueNumberAllocator
             })
             ->whereRaw('EXISTS (
                 SELECT 1
-                FROM trx_billing_detail AS tbd
-                WHERE tbd.id_billing = tb.id
+                FROM trx_billing AS tb_act
+                JOIN trx_billing_detail AS tbd ON tbd.id_billing = tb_act.id
+                WHERE tb_act.status = \'1\'
+                  AND tb_act.deleted_at IS NULL
+                  AND (tb_act.id_visit = trx_visit.id OR (tb_act.id_visit IS NULL AND tb_act.id_admisi = trx_admisi.id))
                   AND tbd.status = 1
                   AND tbd.deleted_at IS NULL
             )')
             ->whereRaw('(
                 EXISTS (
                     SELECT 1
-                    FROM trx_billing_detail AS tbd
-                    WHERE tbd.id_billing = tb.id
+                    FROM trx_billing AS tb_unp
+                    JOIN trx_billing_detail AS tbd ON tbd.id_billing = tb_unp.id
+                    WHERE tb_unp.status = \'1\'
+                      AND tb_unp.deleted_at IS NULL
+                      AND (tb_unp.id_visit = trx_visit.id OR (tb_unp.id_visit IS NULL AND tb_unp.id_admisi = trx_admisi.id))
                       AND tbd.status = 1
                       AND tbd.deleted_at IS NULL
                       AND tbd.harga IS NULL
@@ -176,35 +182,52 @@ final class QueueNumberAllocator
                                 ELSE 0
                             END
                         ), 0)
-                        FROM trx_billing_detail AS tbd
-                        WHERE tbd.id_billing = tb.id
+                        FROM trx_billing AS tb_sub
+                        JOIN trx_billing_detail AS tbd ON tbd.id_billing = tb_sub.id
+                        WHERE tb_sub.status = \'1\'
+                          AND tb_sub.deleted_at IS NULL
+                          AND (tb_sub.id_visit = trx_visit.id OR (tb_sub.id_visit IS NULL AND tb_sub.id_admisi = trx_admisi.id))
                           AND tbd.status = 1
                           AND tbd.deleted_at IS NULL
                     )
                     - (
-                        CASE
-                            WHEN COALESCE(tb.diskon, 0) > 0 THEN COALESCE(tb.diskon, 0)
-                            ELSE (
-                                SELECT COALESCE(SUM(tdd.diskon_total), 0)
-                                FROM trx_billing_detail_diskon AS tdd
-                                WHERE tdd.id_billing = tb.id
-                                  AND tdd.status = \'1\'
-                                  AND tdd.deleted_at IS NULL
-                                  AND NOT EXISTS (
-                                      SELECT 1
-                                      FROM billing_payments AS bp
-                                      WHERE bp.id_discount_record = tdd.id
-                                  )
-                            )
-                        END
+                        SELECT COALESCE(SUM(CASE WHEN COALESCE(tb_d1.diskon, 0) > 0 THEN tb_d1.diskon ELSE 0 END), 0)
+                        FROM trx_billing AS tb_d1
+                        WHERE tb_d1.status = \'1\'
+                          AND tb_d1.deleted_at IS NULL
+                          AND (tb_d1.id_visit = trx_visit.id OR (tb_d1.id_visit IS NULL AND tb_d1.id_admisi = trx_admisi.id))
                     )
-                    - COALESCE(
-                        NULLIF(tb.bayar, 0),
-                        CASE
-                            WHEN COALESCE(tb.total_bayar, 0) > COALESCE(tb.kembali, 0)
-                                THEN COALESCE(tb.total_bayar, 0) - COALESCE(tb.kembali, 0)
-                            ELSE 0
-                        END
+                    - (
+                        SELECT COALESCE(SUM(tdd.diskon_total), 0)
+                        FROM trx_billing_detail_diskon AS tdd
+                        JOIN trx_billing AS tb_d2 ON tb_d2.id = tdd.id_billing
+                        WHERE tb_d2.status = \'1\'
+                          AND tb_d2.deleted_at IS NULL
+                          AND COALESCE(tb_d2.diskon, 0) <= 0
+                          AND (tb_d2.id_visit = trx_visit.id OR (tb_d2.id_visit IS NULL AND tb_d2.id_admisi = trx_admisi.id))
+                          AND tdd.status = \'1\'
+                          AND tdd.deleted_at IS NULL
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM billing_payments AS bp
+                              WHERE bp.id_discount_record = tdd.id
+                          )
+                    )
+                    - (
+                        SELECT COALESCE(SUM(
+                            COALESCE(
+                                NULLIF(tb_p.bayar, 0),
+                                CASE
+                                    WHEN COALESCE(tb_p.total_bayar, 0) > COALESCE(tb_p.kembali, 0)
+                                        THEN COALESCE(tb_p.total_bayar, 0) - COALESCE(tb_p.kembali, 0)
+                                    ELSE 0
+                                END
+                            )
+                        ), 0)
+                        FROM trx_billing AS tb_p
+                        WHERE tb_p.status = \'1\'
+                          AND tb_p.deleted_at IS NULL
+                          AND (tb_p.id_visit = trx_visit.id OR (tb_p.id_visit IS NULL AND tb_p.id_admisi = trx_admisi.id))
                     )
                 ) > 0
             )');

@@ -833,6 +833,35 @@ final class BillingSupport
             $billing->status_lunas = $newStatus;
         }
 
+        $inactiveDiscountIds = BillingDetailDiscount::query()
+            ->withDeleted()
+            ->whereIn('id_billing', $billingIds)
+            ->where(static function ($q): void {
+                $q->where('status', '0')
+                    ->orWhereNotNull('deleted_at');
+            })
+            ->lockForUpdate()
+            ->pluck('id')
+            ->merge(
+                $allPayments
+                    ->where('status', BillingPayment::STATUS_REVERSED)
+                    ->pluck('id_discount_record')
+                    ->filter(static fn (mixed $id): bool => $id !== null),
+            )
+            ->map(static fn (mixed $id): int => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        $activeDiscountId = $latestPayment instanceof BillingPayment && $latestPayment->id_discount_record !== null
+            ? (int) $latestPayment->id_discount_record
+            : BillingDetailDiscount::query()
+                ->whereIn('id_billing', $billingIds)
+                ->where('status', '1')
+                ->whereNull('deleted_at')
+                ->orderByDesc('id')
+                ->value('id');
+
         $detailStatus = match ($newStatus) {
             'sudah bayar' => 'sudah bayar',
             'kurang bayar' => 'kurang bayar',
@@ -840,11 +869,19 @@ final class BillingSupport
         };
         foreach ($activeDetails as $detail) {
             $detail->status_lunas = $detailStatus;
+            $hasInactiveLink = $detail->id_billing_detail_diskon !== null
+                && in_array((int) $detail->id_billing_detail_diskon, $inactiveDiscountIds, true);
+
             if ($latestPayment instanceof BillingPayment) {
                 $detail->cara_bayar = BillingPayment::LEGACY_METHODS[$latestPayment->payment_method] ?? $latestPayment->payment_method;
+                if ($detail->id_billing_detail_diskon === null || $hasInactiveLink) {
+                    $detail->id_billing_detail_diskon = $activeDiscountId !== null ? (int) $activeDiscountId : null;
+                }
             } elseif ($paidAmount === 0) {
                 $detail->cara_bayar = null;
                 $detail->id_billing_detail_diskon = null;
+            } elseif ($hasInactiveLink) {
+                $detail->id_billing_detail_diskon = $activeDiscountId !== null ? (int) $activeDiscountId : null;
             }
             $detail->save();
         }
@@ -1247,6 +1284,12 @@ final class BillingSupport
             ? $latestCancelAudit->after_values
             : null;
 
+        $hasBillScopedExclusions = BillingItemLink::query()
+            ->where('id_visit', $visit->id)
+            ->where('excluded_from_bill', true)
+            ->where('exclusion_scope', BillingItemLink::EXCLUSION_BILL)
+            ->exists();
+
         if ($afterValues !== null && array_key_exists('cancelled_bill_link_ids', $afterValues)) {
             $recordedLinkIds = array_values(array_unique(array_filter(
                 array_map(static fn (mixed $id): int => (int) $id, (array) $afterValues['cancelled_bill_link_ids']),
@@ -1259,6 +1302,10 @@ final class BillingSupport
                     $query->orWhereIn('id', $recordedLinkIds);
                 }
             });
+        } elseif ($hasBillScopedExclusions) {
+            // Jika pembatalan tagihan sudah menandai tautan dengan exclusion_scope='bill',
+            // jangan sentuh tautan lama yang exclusion_scope-nya NULL.
+            $cancelLinkQuery->where('exclusion_scope', BillingItemLink::EXCLUSION_BILL);
         } else {
             $trimmedReason = trim((string) ($state->cancellation_reason ?? ''));
             $cancelLinkQuery->where(static function ($query) use ($state, $trimmedReason): void {
