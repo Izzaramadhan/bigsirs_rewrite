@@ -3,6 +3,7 @@
 namespace App\Http\Resources\Examination;
 
 use App\Actions\Examination\AllergyResolver;
+use App\Enums\ActiveFlag;
 use App\Enums\GuarantorType;
 use App\Models\Admission\Admission;
 use App\Models\Admission\Queue;
@@ -64,12 +65,15 @@ final class ExaminationResource extends JsonResource
             : null;
 
         $queueLoaded = $this->whenLoaded('queue');
-        $queue = $queueLoaded instanceof Queue ? $queueLoaded : null;
+        $queue = $queueLoaded instanceof Queue && $queueLoaded->status === ActiveFlag::Active
+            ? $queueLoaded
+            : null;
         if (
             $queue === null
             && $admission !== null
             && $admission->relationLoaded('queue')
             && $admission->queue instanceof Queue
+            && $admission->queue->status === ActiveFlag::Active
             && ((int) $admission->queue->id_visit === (int) $visit->id || (int) $admission->queue->id_visit === 0)
         ) {
             $queue = $admission->queue;
@@ -344,6 +348,9 @@ final class ExaminationResource extends JsonResource
         $docPerson = $docForResume?->person;
         $nursePerson = $nurseForResume?->person;
 
+        $verifiedAt = $clinicalForResume?->verifiedDpjpAt()?->format('Y-m-d H:i:s');
+        $isCompleted = strtolower((string) ($visit->status_dilayani ?? 'tidak')) === 'ya';
+
         $data['resume'] = [
             'follow_up_handling_id' => $visit->id_penanganan_lanjutan,
             'follow_up_handling_name' => $followUp !== null ? (string) ($followUp->nama ?? '') : '',
@@ -358,9 +365,9 @@ final class ExaminationResource extends JsonResource
             'discharge_instruction' => $clinicalForResume !== null ? (string) ($clinicalForResume->instruksi_pulang ?? '') : '',
             'internal_referral_reason' => (string) ($visit->alasan_rujuk_internal ?? ''),
             'control_letter_consent' => (string) ($visit->persetujuan_surat_kontrol ?? 'tidak'),
-            'verified_at' => $clinicalForResume?->verifiedDpjpAt()?->format('Y-m-d H:i:s'),
+            'verified_at' => $verifiedAt,
             'completed_at' => $visit->waktu_selesai_periksa?->format('Y-m-d H:i:s'),
-            'is_finalized' => $visit->isServiceLocked(),
+            'is_finalized' => $isCompleted && $verifiedAt !== null,
         ];
 
         return $data;

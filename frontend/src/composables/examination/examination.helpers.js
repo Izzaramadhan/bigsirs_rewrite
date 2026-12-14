@@ -426,6 +426,8 @@ export function normalizePatientWorkspaceRecord(record = {}) {
   }
 
   const resData = record.resume || {}
+  const verifiedAt = resData.verified_at ?? null
+  const isCompletedStatus = (record.status || 'Menunggu') === 'Selesai'
   clinical.resume = {
     ...clinical.resume,
     follow_up_handling_id: resData.follow_up_handling_id ?? null,
@@ -442,9 +444,9 @@ export function normalizePatientWorkspaceRecord(record = {}) {
     discharge_advice: resData.discharge_instruction ?? '',
     internal_referral_reason: resData.internal_referral_reason ?? '',
     control_letter_consent: resData.control_letter_consent || 'tidak',
-    verified_at: resData.verified_at ?? null,
+    verified_at: verifiedAt,
     completed_at: resData.completed_at ?? null,
-    is_finalized: Boolean(resData.is_finalized ?? record.service_locked),
+    is_finalized: Boolean(resData.is_finalized && isCompletedStatus && verifiedAt),
   }
 
   return {

@@ -347,6 +347,44 @@ it('menampilkan daftar kunjungan aktif dan menolak ID salah atau kunjungan dari 
     expect($newerActiveQueue->fresh()->status_panggil)->toBe('1')
         ->and($this->queueOne->fresh()->status_panggil)->toBe('0');
 
+    // Antrean nonaktif yang dibuat lebih baru ('099', status=0) tidak boleh menggantikan antrean aktif ('002') di daftar maupun detail/call
+    Queue::create([
+        'id_poliklinik' => $this->polyUmum->id,
+        'no_rm' => $this->patient->no_rm,
+        'id_dokter' => $this->doctor->id,
+        'no_antrian' => '099',
+        'tanggal' => '2026-12-09',
+        'id_admisi' => $this->visitOne->id_admisi,
+        'id_visit' => $this->visitOne->id,
+        'dilayani' => '0',
+        'status_panggil' => '0',
+        'status' => ActiveFlag::Inactive,
+        'created_at' => '2026-12-09 08:52:00',
+    ]);
+
+    $this->getJson("/api/v1/examinations/{$this->visitOne->id}")
+        ->assertOk()
+        ->assertJsonPath('data.queue_number', '002')
+        ->assertJsonPath('data.queue_called', true);
+
+    // Pengurutan di semua kolom join (antrian, waktu, nama, klinik, dokter) harus sukses di SQLite & MySQL 5.7
+    // dan jumlah total tidak terduplikasi oleh baris antrean ganda per visit
+    foreach (['antrian', 'queue_number', 'waktu', 'nama', 'klinik', 'dokter'] as $sortCol) {
+        $sorted = $this->getJson("/api/v1/examinations?sort={$sortCol}&direction=asc")->assertOk();
+        expect($sorted->json('meta.total'))->toBe(3);
+    }
+
+    // Kunjungan yang masih Sedang Diperiksa & terkunci billing tanpa verifikasi DPJP harus mengembalikan is_finalized = false
+    DB::table('trx_visit')->where('id', $this->visitTwo->id)->update([
+        'status_dilayani' => 'Proses',
+        'cek_billing' => 'Ya',
+    ]);
+    $billingLockedInProgress = $this->getJson("/api/v1/examinations/{$this->visitTwo->id}")->assertOk();
+    expect($billingLockedInProgress->json('data.status'))->toBe('Sedang Diperiksa')
+        ->and($billingLockedInProgress->json('data.service_locked'))->toBeTrue()
+        ->and($billingLockedInProgress->json('data.resume.verified_at'))->toBeNull()
+        ->and($billingLockedInProgress->json('data.resume.is_finalized'))->toBeFalse();
+
     // Mulai Pemeriksaan hanya memperbarui antrean aktif terbaru dan tidak menyentuh antrean nonaktif lama
     $visitOnlyInactiveQueue = Visit::create([
         'id_admisi' => $this->visitOne->id_admisi,

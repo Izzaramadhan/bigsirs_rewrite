@@ -14,6 +14,7 @@ use App\Models\Registration\Patient;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -125,7 +126,10 @@ final class Admission extends Model implements MarksDeletedRows
     /** @return HasOne<Queue, $this> */
     public function queue(): HasOne
     {
-        return $this->hasOne(Queue::class, 'id_admisi')->latestOfMany('id');
+        return $this->hasOne(Queue::class, 'id_admisi')
+            ->ofMany(['id' => 'max'], static function (Builder $query): void {
+                $query->where('status', ActiveFlag::Active->value);
+            });
     }
 
     /** @return HasMany<Billing, $this> */

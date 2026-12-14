@@ -223,6 +223,7 @@ describe('Examination Part 6: Operasi dan Resume Medis', () => {
           follow_up_handling_name: 'Kontrol Rawat Jalan',
           doctor_id: 1,
           doctor_name: 'dr. Hendra Bedah, Sp.B',
+          verified_at: '2026-12-11 10:00:00',
           is_finalized: true,
         },
       },
@@ -291,5 +292,31 @@ describe('Examination Part 6: Operasi dan Resume Medis', () => {
     expect(examinationService.saveResume).not.toHaveBeenCalled()
     expect(wrapperWithDx.text()).toContain('Kondisi Akhir Pasien')
     expect(wrapperWithDx.text()).toContain('Instruksi Pulang')
+  })
+
+  it('tidak menampilkan banner finalisasi resume ketika kunjungan Sedang Diperiksa terkunci billing tanpa verifikasi DPJP', async () => {
+    const baseData = (await examinationService.get('77')).data
+    examinationService.get.mockResolvedValueOnce({
+      data: {
+        ...baseData,
+        status: 'Sedang Diperiksa',
+        service_status: 'Proses',
+        service_locked: true,
+        resume: {
+          ...baseData.resume,
+          verified_at: null,
+          is_finalized: true,
+        },
+      },
+    })
+
+    const wrapper = mount(ExaminationPatientView)
+    await flushPromises()
+
+    await wrapper.findAll('button').find((b) => b.text().includes('RESUME')).trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.resume-locked-banner').exists()).toBe(false)
+    expect(wrapper.find('.btn-complete-exam').text()).not.toContain('Telah Selesai')
   })
 })

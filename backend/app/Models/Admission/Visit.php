@@ -33,6 +33,7 @@ use App\Models\MasterData\Polyclinic;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -198,8 +199,9 @@ final class Visit extends Model implements MarksDeletedRows
     public function queue(): HasOne
     {
         return $this->hasOne(Queue::class, 'id_visit')
-            ->where('status', ActiveFlag::Active)
-            ->latestOfMany('id');
+            ->ofMany(['id' => 'max'], static function (Builder $query): void {
+                $query->where('status', ActiveFlag::Active->value);
+            });
     }
 
     /** @return HasOne<VitalSign, $this> */

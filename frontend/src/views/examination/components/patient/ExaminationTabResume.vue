@@ -76,6 +76,14 @@ const sectionsOpen = reactive({
 
 const validationError = ref('')
 
+const isResumeFinalized = computed(() =>
+  Boolean(
+    props.clinicalForm?.resume?.is_finalized &&
+      props.patient?.status === 'Selesai' &&
+      props.clinicalForm?.resume?.verified_at,
+  ),
+)
+
 const toggleSection = (key) => {
   sectionsOpen[key] = !sectionsOpen[key]
 }
@@ -599,7 +607,7 @@ const handleSaveResume = (finalize = false) => {
 
     <!-- Bottom Assignment Form (Penanganan Lanjutan, Dokter *, Paramedis, Instruksi) -->
     <div class="section-card-box resume-final-form">
-      <div v-if="clinicalForm.resume?.is_finalized" class="resume-locked-banner">
+      <div v-if="isResumeFinalized" class="resume-locked-banner">
         Resume Medis telah difinalisasi &amp; kunjungan berstatus Selesai. Form dalam mode baca-saja.
       </div>
       <div class="resume-form-rows">
@@ -699,7 +707,7 @@ const handleSaveResume = (finalize = false) => {
           <polyline points="9 11 12 14 22 4"></polyline>
           <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
         </svg>
-        <span>{{ clinicalForm.resume?.is_finalized ? 'Telah Selesai' : 'Selesai & Finalisasi' }}</span>
+        <span>{{ isResumeFinalized ? 'Telah Selesai' : 'Selesai & Finalisasi' }}</span>
       </button>
     </div>
   </div>
