@@ -51,7 +51,7 @@ final class ExportBillingsCsv
                 'Sisa Tagihan',
             ]);
 
-            foreach ($query->cursor() as $visit) {
+            foreach ($query->lazy(200) as $visit) {
                 /** @var Visit $visit */
                 $row = $this->reconciler->reconcile($visit, includeItems: false, readOnlyContext: false);
 

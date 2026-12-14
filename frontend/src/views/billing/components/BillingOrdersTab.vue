@@ -57,6 +57,7 @@ const emit = defineEmits([
   'cancel-item',
   'edit-discount',
   'confirm-bill',
+  'reopen-bill',
   'open-verify',
   'submit-payment',
   'print-invoice',
@@ -161,7 +162,7 @@ const canGenerateOrSync = computed(() => {
       <strong>Tagihan Dibatalkan:</strong> {{ bill.cancellation_reason || 'Tagihan dibatalkan kasir.' }}
     </BaseAlert>
     <BaseAlert v-else-if="serverSummary.unpriced_item_count > 0" tone="warning">
-      Terdapat <strong>{{ serverSummary.unpriced_item_count }} item order</strong> yang belum memiliki tarif di server sehingga konfirmasi &amp; pembayaran belum dapat dilanjutkan.
+      Terdapat <strong>{{ serverSummary.unpriced_item_count }} komponen tagihan</strong> yang belum memiliki tarif valid. Silakan atur harga melalui <strong>Koreksi Item</strong> atau kecualikan item sebelum mengonfirmasi tagihan.
     </BaseAlert>
     <BaseAlert v-else-if="bill.unbilled_priced_count > 0" tone="info">
       Terdapat <strong>{{ bill.unbilled_priced_count }} item order bertarif (perkiraan)</strong> yang belum disinkronkan menjadi snapshot rincian tagihan. Klik <strong>Bentuk / Sinkronkan Tagihan</strong> terlebih dahulu.
@@ -394,6 +395,17 @@ const canGenerateOrSync = computed(() => {
         >
           <ShieldCheck class="size-4" aria-hidden="true" />
           <span>Verifikasi Penjamin</span>
+        </BaseButton>
+
+        <BaseButton
+          v-if="bill.can_reopen && bill.permissions?.can_reopen !== false"
+          variant="secondary"
+          class="btn-reopen-bill"
+          :disabled="mutating"
+          @click="emit('reopen-bill')"
+        >
+          <RefreshCw class="size-4" aria-hidden="true" />
+          <span>Buka Ulang Konfirmasi</span>
         </BaseButton>
 
         <BaseButton

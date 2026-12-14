@@ -3,6 +3,7 @@
 namespace App\Actions\Examination;
 
 use App\Enums\ActiveFlag;
+use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
 use App\Models\Examination\ClinicalExamination;
 use App\Models\Examination\PatientDiagnosis;
@@ -104,6 +105,49 @@ final class VisitFinder
         throw ValidationException::withMessages([
             'status' => ['Pelayanan kunjungan sudah selesai atau terkunci oleh farmasi/billing, catatan tidak dapat diubah.'],
         ]);
+    }
+
+    public function markVisitInProgress(Visit $visit): void
+    {
+        $dirty = false;
+        if (strtolower((string) ($visit->status_dilayani ?? 'tidak')) === 'tidak') {
+            $visit->status_dilayani = 'Proses';
+            $dirty = true;
+        }
+        if ($visit->waktu_mulai_periksa === null) {
+            $visit->waktu_mulai_periksa = now('Asia/Jakarta');
+            $dirty = true;
+        }
+        if ($dirty) {
+            $visit->save();
+        }
+    }
+
+    public function syncQueueServiceStatus(Visit $visit, bool $markCalled = false): void
+    {
+        $queue = Queue::query()
+            ->where('id_visit', $visit->id)
+            ->where('status', ActiveFlag::Active)
+            ->orderByDesc('id')
+            ->lockForUpdate()
+            ->first();
+
+        if (! $queue instanceof Queue) {
+            return;
+        }
+
+        $changed = false;
+        if ((string) $queue->dilayani !== '1') {
+            $queue->dilayani = '1';
+            $changed = true;
+        }
+        if ($markCalled && (string) $queue->status_panggil !== '1') {
+            $queue->status_panggil = '1';
+            $changed = true;
+        }
+        if ($changed) {
+            $queue->save();
+        }
     }
 
     /**

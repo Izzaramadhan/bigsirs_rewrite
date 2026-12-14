@@ -35,6 +35,7 @@ final class ListPatientsRequest extends ListRequest
     protected function filterRules(): array
     {
         return [
+            'search' => ['sometimes', 'nullable', 'string', 'max:100'],
             'birth_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
             'guarantor_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'is_active' => ['sometimes', 'nullable', 'boolean'],

@@ -51,6 +51,10 @@ export const billingService = {
     return http.post(`${API_URL}/${visitId}/confirm`, payload).then((res) => res.data)
   },
 
+  reopen(visitId, payload = {}) {
+    return http.post(`${API_URL}/${visitId}/reopen`, payload).then((res) => res.data)
+  },
+
   verifyClaim(visitId, payload) {
     return http.post(`${API_URL}/${visitId}/verify-claim`, payload).then((res) => res.data)
   },

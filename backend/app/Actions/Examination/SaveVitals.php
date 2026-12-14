@@ -91,17 +91,21 @@ final class SaveVitals
         if ($vital instanceof VitalSign) {
             $vital->fill($attributes);
             $vital->save();
+            $this->finder->markVisitInProgress($visit);
 
             return $vital;
         }
 
         $now = now('Asia/Jakarta');
 
-        return VitalSign::create([
+        $created = VitalSign::create([
             ...$attributes,
             'group' => 'ranap',
             'created_at' => $now,
             'create_time_stamp' => $now,
         ]);
+        $this->finder->markVisitInProgress($visit);
+
+        return $created;
     }
 }

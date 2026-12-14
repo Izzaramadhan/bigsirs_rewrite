@@ -283,6 +283,12 @@ export function useBilling() {
       'Gagal mengonfirmasi komponen tagihan.',
     )
 
+  const reopenBill = (visitId, reason) =>
+    runMutation(
+      () => billingService.reopen(visitId, { reason }),
+      'Gagal membuka ulang konfirmasi tagihan.',
+    )
+
   const verifyClaim = (visitId, { claimStatus, notes = '' }) =>
     runMutation(
       () => billingService.verifyClaim(visitId, { claim_status: claimStatus, notes: notes || null }),
@@ -419,6 +425,7 @@ export function useBilling() {
     cancelItem,
     updateBillDiscount,
     confirmBill,
+    reopenBill,
     verifyClaim,
     processPayment,
     reversePayment,

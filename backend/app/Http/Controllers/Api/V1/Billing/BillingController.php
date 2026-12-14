@@ -14,6 +14,7 @@ use App\Actions\Billing\ListBillingHistory;
 use App\Actions\Billing\ListBillings;
 use App\Actions\Billing\ProcessBillingPayment;
 use App\Actions\Billing\ReconcileLegacyBilling;
+use App\Actions\Billing\ReopenBilling;
 use App\Actions\Billing\ReverseBillingPayment;
 use App\Actions\Billing\UpdateBillingDiscount;
 use App\Actions\Billing\UpdateBillingItem;
@@ -25,6 +26,7 @@ use App\Http\Requests\Billing\GenerateBillingRequest;
 use App\Http\Requests\Billing\ListBillingHistoryRequest;
 use App\Http\Requests\Billing\ListBillingsRequest;
 use App\Http\Requests\Billing\ReconcileLegacyBillingRequest;
+use App\Http\Requests\Billing\ReopenBillingRequest;
 use App\Http\Requests\Billing\ReverseBillingPaymentRequest;
 use App\Http\Requests\Billing\StoreBillingChargeRequest;
 use App\Http\Requests\Billing\StoreBillingPaymentRequest;
@@ -191,6 +193,21 @@ final class BillingController
         return response()->json([
             'message' => 'Seluruh komponen tagihan berhasil dikonfirmasi.',
             'meta' => ['idempotent_replay' => $result['replayed']],
+            'data' => BillingDetailResource::make($result['billing']),
+        ]);
+    }
+
+    public function reopen(
+        ReopenBillingRequest $request,
+        int $visit,
+        ReopenBilling $action,
+    ): JsonResponse {
+        /** @var User $actor */
+        $actor = $request->user();
+        $result = $action->handle($visit, (string) $request->validated('reason'), $actor);
+
+        return response()->json([
+            'message' => 'Konfirmasi tagihan berhasil dibuka ulang untuk koreksi komponen.',
             'data' => BillingDetailResource::make($result['billing']),
         ]);
     }

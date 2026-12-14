@@ -118,6 +118,8 @@ final class SaveSurgeryReport
                 ]);
             }
 
+            $this->finder->markVisitInProgress($visit);
+
             return [
                 'report' => $report->load(self::relations()),
                 'idempotent_replay' => false,

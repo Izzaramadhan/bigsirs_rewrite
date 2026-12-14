@@ -41,7 +41,7 @@ final class ListBillings
                 'trx_antrian',
                 'trx_antrian.id',
                 '=',
-                DB::raw('(SELECT MAX(tq.id) FROM trx_antrian tq WHERE tq.id_visit = trx_visit.id AND tq.deleted_at IS NULL)'),
+                DB::raw("(SELECT MAX(tq.id) FROM trx_antrian tq WHERE tq.id_visit = trx_visit.id AND tq.status = '".ActiveFlag::Active->value."' AND tq.deleted_at IS NULL)"),
             )
             ->leftJoin('billing_visit_states', 'billing_visit_states.id_visit', '=', 'trx_visit.id')
             ->select('trx_visit.*')

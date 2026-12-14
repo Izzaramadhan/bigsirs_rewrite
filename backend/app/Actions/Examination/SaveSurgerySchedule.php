@@ -172,6 +172,8 @@ final class SaveSurgerySchedule
                 ]);
             }
 
+            $this->finder->markVisitInProgress($visit);
+
             return [
                 'schedule' => $schedule->load(self::relations()),
                 'idempotent_replay' => false,

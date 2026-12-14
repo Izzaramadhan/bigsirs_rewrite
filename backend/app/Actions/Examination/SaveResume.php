@@ -49,6 +49,7 @@ final class SaveResume
             }
 
             $visit->save();
+            $this->finder->syncQueueServiceStatus($visit, markCalled: $finalize);
 
             $clinical = ClinicalExamination::query()
                 ->where('id_visit', $visit->id)

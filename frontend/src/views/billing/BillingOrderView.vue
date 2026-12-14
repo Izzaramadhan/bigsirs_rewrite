@@ -48,6 +48,7 @@ const {
   cancelItem,
   updateBillDiscount,
   confirmBill,
+  reopenBill,
   verifyClaim,
   processPayment,
   reversePayment,
@@ -210,6 +211,17 @@ function handleOpenCancelBill() {
   isReasonModalOpen.value = true
 }
 
+function handleOpenReopenBill() {
+  reasonModalState.value = {
+    mode: 'reopen_bill',
+    title: 'Buka Ulang Konfirmasi Tagihan',
+    description: `Invoice ${activeBill.value?.invoice_number || activeBill.value?.visit_number || ''}`,
+    targetId: null,
+    minLen: 5,
+  }
+  isReasonModalOpen.value = true
+}
+
 async function handleConfirmReasonModal({ mode, reason, discount }) {
   if (!visitIdParam.value) return
   let res
@@ -219,6 +231,8 @@ async function handleConfirmReasonModal({ mode, reason, discount }) {
     res = await updateBillDiscount(visitIdParam.value, { discount, reason })
   } else if (mode === 'reverse_payment') {
     res = await reversePayment(visitIdParam.value, reasonModalState.value.targetId, { reason })
+  } else if (mode === 'reopen_bill') {
+    res = await reopenBill(visitIdParam.value, reason)
   } else if (mode === 'cancel_bill') {
     res = await cancelBill(visitIdParam.value, reason)
   }
@@ -476,6 +490,7 @@ function handleCallPatient() {
             @cancel-item="handleOpenCancelItem"
             @edit-discount="handleOpenEditDiscount"
             @confirm-bill="handleConfirmBill"
+            @reopen-bill="handleOpenReopenBill"
             @open-verify="isVerifyModalOpen = true"
             @submit-payment="isPaymentModalOpen = true"
             @print-invoice="handleOpenInvoice"

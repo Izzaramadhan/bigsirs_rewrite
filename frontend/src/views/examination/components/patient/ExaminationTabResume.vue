@@ -169,6 +169,18 @@ const computedBmi = computed(() => {
   return `${bmi.toFixed(1)} kg/m² (${category})`
 })
 
+const primaryDiagnosisText = computed(() => {
+  const primaries = (Array.isArray(props.diagnoses) ? props.diagnoses : []).filter((dx) => {
+    const tag = String(dx?.category || dx?.type || dx?.kategori || '').trim().toLowerCase()
+    return tag === 'primer' || tag === 'utama'
+  })
+  if (primaries.length === 0) return '-'
+  return primaries
+    .map((dx) => (dx.code ? `${dx.code} - ${dx.name}` : dx.name))
+    .filter(Boolean)
+    .join('; ') || '-'
+})
+
 const flattenedLabItems = computed(() =>
   (Array.isArray(props.labOrders) ? props.labOrders : []).flatMap((ord) =>
     (Array.isArray(ord.items) ? ord.items : []).map((it) => ({
@@ -281,7 +293,7 @@ const handleSaveResume = (finalize = false) => {
           <div class="resume-kv-row">
             <span class="rkv-label">Keluhan Utama</span>
             <span class="rkv-colon">:</span>
-            <span class="rkv-value">{{ clinicalForm.nursing?.chief_complaint || clinicalForm.soap?.subjective || clinicalForm.bidan?.chief_complaint || '-' }}</span>
+            <span class="rkv-value">{{ clinicalForm.dokter?.chief_complaint || clinicalForm.nursing?.chief_complaint || clinicalForm.soap?.subjective || clinicalForm.bidan?.chief_complaint || '-' }}</span>
           </div>
           <div class="resume-kv-row">
             <span class="rkv-label">Keadaan Umum</span>
@@ -301,7 +313,7 @@ const handleSaveResume = (finalize = false) => {
           <div class="resume-kv-row">
             <span class="rkv-label">Merokok</span>
             <span class="rkv-colon">:</span>
-            <span class="rkv-value">{{ clinicalForm.nursing?.smoking || 'Tidak' }}</span>
+            <span class="rkv-value">{{ clinicalForm.nursing?.smoking || '-' }}</span>
           </div>
         </div>
       </div>
@@ -353,7 +365,7 @@ const handleSaveResume = (finalize = false) => {
           <div class="resume-kv-row">
             <span class="rkv-label">Golongan Darah</span>
             <span class="rkv-colon">:</span>
-            <span class="rkv-value">{{ patient.blood_type || 'O' }}</span>
+            <span class="rkv-value">{{ patient.blood_type || '-' }}</span>
           </div>
         </div>
       </div>
@@ -394,7 +406,7 @@ const handleSaveResume = (finalize = false) => {
       </button>
       <div v-show="sectionsOpen.diagnosis" class="accordion-body">
         <div class="dx-inline-summary">
-          <span><strong>Diagnosis Utama / Kerja :</strong> {{ clinicalForm.dokter?.chief_complaint || '-' }}</span>
+          <span><strong>Diagnosis Utama / Kerja :</strong> {{ primaryDiagnosisText }}</span>
           <span><strong>Asesmen Klinis :</strong> {{ clinicalForm.soap?.assessment || '-' }}</span>
         </div>
 
@@ -493,7 +505,7 @@ const handleSaveResume = (finalize = false) => {
               <tr v-for="proc in procedures" v-else :key="proc.id">
                 <td>
                   <strong>{{ proc.name }}</strong>
-                  <span v-if="proc.doctor && proc.doctor !== '-'" class="proc-doc-note"> ({{ proc.doctor }})</span>
+                  <span v-if="(proc.doctor_name || proc.doctor) && (proc.doctor_name || proc.doctor) !== '-'" class="proc-doc-note"> ({{ proc.doctor_name || proc.doctor }})</span>
                 </td>
               </tr>
             </tbody>

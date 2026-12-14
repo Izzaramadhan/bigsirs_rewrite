@@ -113,6 +113,8 @@ final class SaveVkProcedureLog
                 ]);
             }
 
+            $this->finder->markVisitInProgress($visit);
+
             return [
                 'log' => $log->load(self::relations()),
                 'idempotent_replay' => false,

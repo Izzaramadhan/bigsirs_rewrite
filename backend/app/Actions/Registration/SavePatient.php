@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
 final class SavePatient
 {
@@ -264,26 +265,31 @@ final class SavePatient
 
         if ($driver === 'sqlite') {
             $maxNumeric = DB::table('ref_pasien')
-                ->whereRaw("length(no_rm) = 6 AND no_rm GLOB '[0-9][0-9][0-9][0-9][0-9][0-9]'")
-                ->max(DB::raw('CAST(no_rm AS INTEGER)'));
+                ->whereRaw("REPLACE(no_rm, '-', '') != '' AND REPLACE(no_rm, '-', '') NOT GLOB '*[^0-9]*' AND length(REPLACE(no_rm, '-', '')) <= 12")
+                ->max(DB::raw("CAST(REPLACE(no_rm, '-', '') AS INTEGER)"));
         } else {
             $maxNumeric = DB::table('ref_pasien')
-                ->whereRaw("no_rm REGEXP '^[0-9]{6}$'")
+                ->whereRaw("REPLACE(no_rm, '-', '') REGEXP '^[0-9]{1,12}$'")
                 ->lockForUpdate()
-                ->max(DB::raw('CAST(no_rm AS UNSIGNED)'));
+                ->max(DB::raw("CAST(REPLACE(no_rm, '-', '') AS UNSIGNED)"));
         }
 
         $candidate = ($maxNumeric !== null && (int) $maxNumeric > 0) ? ((int) $maxNumeric) + 1 : 1;
 
-        while ($candidate <= 999999) {
-            $formatted = str_pad((string) $candidate, 6, '0', STR_PAD_LEFT);
-            $dashed = sprintf('%s-%s-%s', substr($formatted, 0, 2), substr($formatted, 2, 2), substr($formatted, 4, 2));
+        while (true) {
+            $rawDigits = (string) $candidate;
+            $formatted = strlen($rawDigits) <= 6 ? str_pad($rawDigits, 6, '0', STR_PAD_LEFT) : $rawDigits;
+            $dashed = strlen($formatted) === 6
+                ? sprintf('%s-%s-%s', substr($formatted, 0, 2), substr($formatted, 2, 2), substr($formatted, 4, 2))
+                : null;
 
             $exists = Patient::query()
                 ->withDeleted()
                 ->where(function (Builder $query) use ($formatted, $dashed): void {
-                    $query->where('no_rm', $formatted)
-                        ->orWhere('no_rm', $dashed);
+                    $query->where('no_rm', $formatted);
+                    if ($dashed !== null) {
+                        $query->orWhere('no_rm', $dashed);
+                    }
                 })
                 ->exists();
 
@@ -293,8 +299,6 @@ final class SavePatient
 
             $candidate++;
         }
-
-        return (string) $candidate;
     }
 
     /**
@@ -309,7 +313,11 @@ final class SavePatient
             return $callback();
         }
 
-        DB::select('SELECT GET_LOCK(?, 10)', [self::REGISTRATION_LOCK_NAME]);
+        $lockResult = DB::selectOne('SELECT GET_LOCK(?, 10) AS acquired', [self::REGISTRATION_LOCK_NAME]);
+        $acquired = is_object($lockResult) ? (int) ($lockResult->acquired ?? 0) : 0;
+        if ($acquired !== 1) {
+            throw new ServiceUnavailableHttpException(5, 'Sistem sedang memproses pendaftaran pasien serentak. Silakan coba kembali.');
+        }
 
         try {
             return $callback();

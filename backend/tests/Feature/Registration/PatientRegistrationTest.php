@@ -264,6 +264,56 @@ it('melakukan rollback seluruh perubahan jika penulisan ref_pasien gagal di teng
         ->and(Patient::query()->withDeleted()->count())->toBe($initialPatientCount);
 });
 
+it('melanjutkan penomoran no_rm melewati format strip legacy dan batas 999999/1000000 tanpa duplikasi', function () {
+    Auth::signIn($this->staff, menus: [Patient::MENU_LINK]);
+
+    // Seed RM strip legacy 00-05-00
+    $legacyMpi = MasterPersonIndex::create([
+        'nama' => 'Pasien Strip Legacy',
+        'no_ktp' => '3471011205860111',
+        'gender' => 'L',
+        'tgl_lahir' => '1980-01-01',
+        'no_hp' => '0812000111',
+        'status' => ActiveFlag::Active,
+    ]);
+    Patient::create([
+        'id_mpi' => $legacyMpi->id,
+        'no_rm' => '00-05-00',
+        'id_jenis_asuransi' => $this->umum->id,
+        'status' => ActiveFlag::Active,
+    ]);
+
+    $afterLegacy = $this->postJson(route('v1.patients.store'), patientPayload([
+        'nik' => '3471011205860112',
+        'guarantor_id' => $this->umum->id,
+    ]))->assertCreated();
+    expect($afterLegacy->json('data.medical_record_number'))->toBe('000501');
+
+    // Seed 999999 dan 1000000 -> pasien berikutnya wajib mendapat 1000001 (bukan duplikat 1000000)
+    foreach ([['999999', '3471011205860113'], ['1000000', '3471011205860114']] as [$rm, $nik]) {
+        $mpi = MasterPersonIndex::create([
+            'nama' => "Pasien {$rm}",
+            'no_ktp' => $nik,
+            'gender' => 'P',
+            'tgl_lahir' => '1982-02-02',
+            'no_hp' => '0812000222',
+            'status' => ActiveFlag::Active,
+        ]);
+        Patient::create([
+            'id_mpi' => $mpi->id,
+            'no_rm' => $rm,
+            'id_jenis_asuransi' => $this->umum->id,
+            'status' => ActiveFlag::Active,
+        ]);
+    }
+
+    $nextOverMillion = $this->postJson(route('v1.patients.store'), patientPayload([
+        'nik' => '3471011205860115',
+        'guarantor_id' => $this->umum->id,
+    ]))->assertCreated();
+    expect($nextOverMillion->json('data.medical_record_number'))->toBe('1000001');
+});
+
 it('mencari pasien berdasarkan nama, NIK, nomor RM, tanggal lahir dan menampilkan detail beserta 404', function () {
     Auth::signIn($this->staff, menus: [Patient::MENU_LINK]);
 
@@ -308,6 +358,21 @@ it('mencari pasien berdasarkan nama, NIK, nomor RM, tanggal lahir dan menampilka
     $this->getJson(route('v1.patients.search', ['birth_date' => '1991-04-20']))
         ->assertOk()
         ->assertJsonCount(1, 'data');
+
+    // Pencarian direktori pasien (/api/v1/patients?search= / ?q=) harus benar-benar menyaring
+    $this->getJson(route('v1.patients.index', ['search' => 'ZZZZ_TIDAK_ADA_999']))
+        ->assertOk()
+        ->assertJsonCount(0, 'data')
+        ->assertJsonPath('meta.total', 0);
+
+    $this->getJson(route('v1.patients.index', ['q' => 'ZZZZ_TIDAK_ADA_999']))
+        ->assertOk()
+        ->assertJsonCount(0, 'data');
+
+    $this->getJson(route('v1.patients.index', ['search' => 'Rina']))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $patientId);
 
     // Daftar pasien dengan filter guarantor_id
     $this->getJson(route('v1.patients.index', ['guarantor_id' => $this->bpjs->id]))

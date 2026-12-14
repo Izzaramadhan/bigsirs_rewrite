@@ -6,12 +6,14 @@ use App\Enums\ActiveFlag;
 use App\Enums\DeletedMarker;
 use App\Models\Admission\Admission;
 use App\Models\Admission\Queue;
+use App\Models\Billing\BillingVisitState;
 use App\Models\MasterData\DoctorSchedule;
 use App\Models\Scopes\NotDeletedScope;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
 final class QueueNumberAllocator
 {
@@ -118,6 +120,7 @@ final class QueueNumberAllocator
     {
         $query = DB::table('trx_visit')
             ->join('trx_admisi', 'trx_admisi.id', '=', 'trx_visit.id_admisi')
+            ->leftJoin('billing_visit_states as bvs', 'bvs.id_visit', '=', 'trx_visit.id')
             ->where('trx_admisi.id_pasien', $patientId)
             ->where('trx_admisi.status', ActiveFlag::Active->value)
             ->whereNull('trx_admisi.deleted_at')
@@ -125,7 +128,15 @@ final class QueueNumberAllocator
             ->where(function (Builder $sub): void {
                 NotDeletedScope::constrain($sub, 'trx_visit.deleted_at', DeletedMarker::ZeroDate);
             })
-            ->whereIn('trx_visit.cek_lunas_visit', ['belum bayar', 'belum_lunas', 'kurang bayar']);
+            ->whereIn('trx_visit.cek_lunas_visit', ['belum bayar', 'belum_lunas', 'kurang bayar'])
+            ->where(function (Builder $sub): void {
+                $sub->whereNull('bvs.bill_status')
+                    ->orWhere('bvs.bill_status', '!=', BillingVisitState::STATUS_CANCELLED);
+            })
+            ->where(function (Builder $sub): void {
+                $sub->whereNull('bvs.guarantor_claim_status')
+                    ->orWhere('bvs.guarantor_claim_status', '!=', BillingVisitState::CLAIM_VERIFIED);
+            });
 
         if ($ignoreAdmissionId !== null) {
             $query->where('trx_admisi.id', '!=', $ignoreAdmissionId);
@@ -169,7 +180,11 @@ final class QueueNumberAllocator
             return $callback();
         }
 
-        DB::select('SELECT GET_LOCK(?, 10)', [self::ADMISSION_LOCK_NAME]);
+        $lockResult = DB::selectOne('SELECT GET_LOCK(?, 10) AS acquired', [self::ADMISSION_LOCK_NAME]);
+        $acquired = is_object($lockResult) ? (int) ($lockResult->acquired ?? 0) : 0;
+        if ($acquired !== 1) {
+            throw new ServiceUnavailableHttpException(5, 'Sistem sedang memproses pendaftaran/admisi serentak. Silakan coba kembali.');
+        }
 
         try {
             return $callback();

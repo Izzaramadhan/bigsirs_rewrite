@@ -89,6 +89,7 @@ final class SavePatientIcd9
             if ($existing instanceof PatientIcd9) {
                 $existing->fill($attributes);
                 $existing->save();
+                $this->finder->markVisitInProgress($visit);
 
                 return $existing->load(['icd9:id,kode,nama,status', 'odontogram:id,id_visit,no_gigi,kategori_gigi,status']);
             }
@@ -97,6 +98,7 @@ final class SavePatientIcd9
                 ...$attributes,
                 'created_at' => now('Asia/Jakarta'),
             ]);
+            $this->finder->markVisitInProgress($visit);
 
             return $created->load(['icd9:id,kode,nama,status', 'odontogram:id,id_visit,no_gigi,kategori_gigi,status']);
         });

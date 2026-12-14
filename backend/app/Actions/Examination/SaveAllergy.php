@@ -57,6 +57,8 @@ final class SaveAllergy
                 }
             }
 
+            $this->finder->markVisitInProgress($visit);
+
             $freshClinical = ClinicalExamination::query()
                 ->where('id_visit', $visit->id)
                 ->where('status', 1)

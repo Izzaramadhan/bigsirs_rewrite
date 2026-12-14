@@ -49,7 +49,26 @@ use Illuminate\Support\Facades\DB;
 use Tests\Support\Auth;
 
 beforeEach(function () {
-    $this->cashier = User::factory()->create(['nama' => 'Kasir Utama']);
+    $cashierPos = Position::create([
+        'kode' => 'KSR',
+        'jabatan' => 'Kasir Utama',
+        'deskripsi' => 'Kasir Keuangan',
+        'status' => ActiveFlag::Active,
+    ]);
+    $cashierEmp = Employee::create([
+        'id_mpi' => MasterPersonIndex::create([
+            'nama' => 'Kasir Utama',
+            'no_hp' => '0811000001',
+            'status' => ActiveFlag::Active,
+        ])->id,
+        'nip' => 'KSR-001',
+        'id_jabatan' => $cashierPos->id,
+        'status' => ActiveFlag::Active,
+    ]);
+    $this->cashier = User::factory()->create([
+        'id_pegawai' => $cashierEmp->id,
+        'nama' => 'Kasir Utama',
+    ]);
 
     $this->umum = Guarantor::create([
         'jenis_asuransi' => 'UMUM',
@@ -573,6 +592,19 @@ it('mendeduplikasi item resep dan lab parsial, mengunci snapshot tarif, memisahk
         ->assertJsonPath('data.bill_status', 'confirmed')
         ->assertJsonPath('data.can_pay', true);
 
+    // Uji buka ulang konfirmasi (reopen) sebelum ada pembayaran:
+    expect($this->postJson("/api/v1/billings/{$this->visitOne->id}/reopen", [
+        'reason' => 'Koreksi rincian tindakan sebelum pembayaran',
+    ])->assertOk()->json('data.bill_status'))->toBe('open');
+
+    // Reopen ulang tanpa pembayaran bisa di-edit kembali lalu dikonfirmasi lagi
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/confirm", [
+        'notes' => 'Konfirmasi ulang pasca reopen',
+        'idempotency_key' => 'confirm-v1-reopened',
+    ])->assertOk()
+        ->assertJsonPath('data.bill_status', 'confirmed')
+        ->assertJsonPath('data.can_reopen', true);
+
     // Edit/hapus item atau diskon setelah konfirmasi ditolak 422
     $this->patchJson("/api/v1/billings/{$this->visitOne->id}/items/{$tdkDetailId}", [
         'discount' => 0,
@@ -677,10 +709,24 @@ it('mendeduplikasi item resep dan lab parsial, mengunci snapshot tarif, memisahk
 
     expect($this->getJson('/api/v1/billings?status=Dibatalkan')->json('data.0.visit_id'))->toBe($this->visitOne->id);
 
-    // Export CSV mengembalikan stream CSV yang valid
+    // Export CSV sebelum regenerasi (saat Dibatalkan) berhasil tanpa crash stream
     $csvRes = $this->get('/api/v1/billings/export');
     $csvRes->assertOk();
     expect(strtolower((string) $csvRes->headers->get('content-type')))->toContain('text/csv');
+    $csvContent = $csvRes->streamedContent();
+    expect($csvContent)->toContain('Dibatalkan')
+        ->and($csvContent)->toContain($this->patientOne->no_rm);
+
+    // Tagihan yang dibatalkan dapat dibentuk ulang kembali menjadi open (P0-04)
+    $regenerated = $this->postJson("/api/v1/billings/{$this->visitOne->id}/generate")
+        ->assertOk()
+        ->assertJsonPath('data.bill_status', 'open');
+    expect($regenerated->json('data.net_total'))->toBeGreaterThan(0);
+
+    // Export CSV pasca regenerasi memastikan nomor invoice baru & net_total aktual ikut terekspor (P0-01)
+    $csvAfterRegen = $this->get('/api/v1/billings/export')->streamedContent();
+    expect($csvAfterRegen)->toContain((string) $regenerated->json('data.invoice_number'))
+        ->and($csvAfterRegen)->toContain((string) $regenerated->json('data.net_total'));
 });
 
 it('memisahkan konfirmasi komponen dan verifikasi penjamin serta menegakkan izin peran dan 401/403', function () {
@@ -728,7 +774,7 @@ it('memisahkan konfirmasi komponen dan verifikasi penjamin serta menegakkan izin
     Auth::signIn($this->cashier, [Billing::MENU_LINK], $viewerGroup);
     $this->postJson("/api/v1/billings/{$this->visitTwo->id}/generate")->assertForbidden();
 
-    // 403 Petugas Loket boleh generate, tidak boleh reverse/cancel bill
+    // 403 Petugas Loket boleh generate, tidak boleh reverse/cancel/reopen bill
     $loketPos = Position::create(['kode' => 'LKT', 'jabatan' => 'Petugas Loket Pendaftaran', 'deskripsi' => 'Loket', 'status' => ActiveFlag::Active]);
     $loketEmp = Employee::create([
         'id_mpi' => MasterPersonIndex::create(['nama' => 'Staf Loket', 'no_hp' => '0813', 'status' => ActiveFlag::Active])->id,
@@ -740,6 +786,37 @@ it('memisahkan konfirmasi komponen dan verifikasi penjamin serta menegakkan izin
     Auth::signIn($loketUser, [Billing::MENU_LINK]);
     $this->postJson("/api/v1/billings/{$this->visitTwo->id}/generate")->assertOk();
     $this->postJson("/api/v1/billings/{$this->visitTwo->id}/cancel", ['reason' => 'Percobaan loket membatalkan tagihan'])->assertForbidden();
+
+    // 403 Staf Administrasi, Kepala Perawat, jabatan nonaktif, dan akun tanpa pegawai/grup non-keuangan (P0-06)
+    foreach ([
+        ['ADM-U', 'Staf Administrasi', ActiveFlag::Active],
+        ['KPR', 'Kepala Perawat', ActiveFlag::Active],
+        ['KSR-OFF', 'Kasir Nonaktif', ActiveFlag::Inactive],
+    ] as $idx => [$code, $title, $posStatus]) {
+        $p = Position::create(['kode' => $code, 'jabatan' => $title, 'deskripsi' => $title, 'status' => $posStatus]);
+        $e = Employee::create([
+            'id_mpi' => MasterPersonIndex::create(['nama' => "Staff {$idx}", 'no_hp' => '0814'.$idx, 'status' => ActiveFlag::Active])->id,
+            'nip' => '99910'.$idx,
+            'id_jabatan' => $p->id,
+            'status' => ActiveFlag::Active,
+        ]);
+        $u = User::factory()->create(['id_pegawai' => $e->id, 'nama' => $title]);
+        Auth::signIn($u, [Billing::MENU_LINK]);
+        $this->postJson("/api/v1/billings/{$this->visitTwo->id}/cancel", ['reason' => 'Percobaan eskalasi hak akses'])->assertForbidden();
+        $this->postJson("/api/v1/billings/{$this->visitTwo->id}/reopen", ['reason' => 'Percobaan reopen tidak sah'])->assertForbidden();
+    }
+
+    // Akun tanpa id_pegawai dan grup non-keuangan harus fail-closed (403)
+    $noEmpUser = User::factory()->create(['id_pegawai' => null, 'nama' => 'Tanpa Pegawai']);
+    $genericGroup = UserGroup::factory()->create(['nama' => 'Grup Umum Biasa']);
+    Auth::signIn($noEmpUser, [Billing::MENU_LINK], $genericGroup);
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/generate")->assertForbidden();
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/cancel", ['reason' => 'Tanpa pegawai fail-closed'])->assertForbidden();
+
+    // Akun tanpa id_pegawai namun berada di grup eksplisit Administrator Sistem tetap diizinkan
+    $sysAdminGroup = UserGroup::factory()->create(['nama' => 'Administrator Sistem']);
+    Auth::signIn($noEmpUser, [Billing::MENU_LINK], $sysAdminGroup);
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/generate")->assertOk();
 
     // Verifikasi klaim penjamin pending membuat status Menunggu Verifikasi & konsisten pada filter status
     Auth::signIn($this->cashier, [Billing::MENU_LINK]);
@@ -895,4 +972,54 @@ it('tidak mengunci pemeriksaan berjalan saat tagihan dibuat dan mempertahankan s
         ->assertJsonPath('data.amount', 10000)
         ->assertJsonPath('data.remaining_after', 50000)
         ->assertJsonPath('data.status', 'Dibayar Sebagian');
+});
+
+it('mengizinkan penetapan tarif pada item belum bertarif sebelum konfirmasi tagihan (P0-05)', function () {
+    // Skenario deadlock lama: item lab tunggal tanpa id_grup_lab sehingga harga null (unpriced)
+    $labItem = LaboratoryItem::create([
+        'nama' => 'Item Lab Khusus',
+        'satuan' => 'u/L',
+        'status' => '1',
+    ]);
+    $labOrder = LabOrder::create([
+        'id_visit' => $this->visitOne->id,
+        'status_pemeriksaan' => 'proses',
+        'status' => 1,
+        'created_at' => '2026-12-11 08:20:00',
+    ]);
+    LabOrderItem::create([
+        'id_trx_lab' => $labOrder->id,
+        'id_grup_lab' => null,
+        'id_item_lab' => $labItem->id,
+        'nama_grup_lab' => null,
+        'status_pemeriksaan' => 'proses',
+        'status' => 1,
+        'created_at' => '2026-12-11 08:20:00',
+    ]);
+
+    Auth::signIn($this->cashier, [Billing::MENU_LINK]);
+
+    // Generate mengimpor item unpriced sebagai detail dengan harga null
+    $generated = $this->postJson("/api/v1/billings/{$this->visitOne->id}/generate")
+        ->assertOk()
+        ->assertJsonPath('data.unpriced_item_count', 1);
+
+    $unpricedRow = collect($generated->json('data.items'))->firstWhere('pricing_status', 'unpriced');
+    expect($unpricedRow)->not->toBeNull();
+    $detailId = (int) $unpricedRow['billing_detail_id'];
+
+    // Konfirmasi masih ditolak selama tarif item belum ditetapkan
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/confirm")->assertUnprocessable();
+
+    // Petugas menetapkan tarif item melalui Koreksi Item (PATCH /items/{detail}) -> bisa dikonfirmasi
+    $this->patchJson("/api/v1/billings/{$this->visitOne->id}/items/{$detailId}", [
+        'price' => 55000,
+        'reason' => 'Penetapan tarif pemeriksaan lab khusus oleh kasir',
+    ])->assertOk()
+        ->assertJsonPath('data.unpriced_item_count', 0)
+        ->assertJsonPath('data.verified_subtotal', 55000);
+
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/confirm")
+        ->assertOk()
+        ->assertJsonPath('data.bill_status', 'confirmed');
 });

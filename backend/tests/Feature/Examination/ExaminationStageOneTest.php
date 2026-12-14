@@ -367,6 +367,14 @@ it('menampilkan daftar kunjungan aktif dan menolak ID salah atau kunjungan dari 
         ->assertJsonPath('data.queue_number', '002')
         ->assertJsonPath('data.queue_called', true);
 
+    // Pencarian nomor antrean di MySQL 5.7 (kolom ENUM '0','1','2') wajib menemukan antrean aktif '002' dan tidak menemukan antrean nonaktif '099'
+    $searchActiveQueue = $this->getJson('/api/v1/examinations?search=002')->assertOk();
+    expect($searchActiveQueue->json('data'))->toHaveCount(1)
+        ->and($searchActiveQueue->json('data.0.visit_id'))->toBe($this->visitOne->id);
+
+    $searchInactiveQueue = $this->getJson('/api/v1/examinations?search=099')->assertOk();
+    expect($searchInactiveQueue->json('data'))->toHaveCount(0);
+
     // Pengurutan di semua kolom join (antrian, waktu, nama, klinik, dokter) harus sukses di SQLite & MySQL 5.7
     // dan jumlah total tidak terduplikasi oleh baris antrean ganda per visit
     foreach (['antrian', 'queue_number', 'waktu', 'nama', 'klinik', 'dokter'] as $sortCol) {
@@ -472,6 +480,9 @@ it('memisahkan catatan vital, klinis dokter, dan keperawatan antara dua kunjunga
         'weight' => 64,
         'height' => 170,
     ])->assertOk();
+
+    // Mutasi klinis pertama (save vitals) harus mentransisikan status_dilayani dari Tidak -> Proses (P0-07)
+    expect($this->visitTwo->fresh()->status_dilayani)->toBe('Proses');
 
     $v1Detail = $this->getJson("/api/v1/examinations/{$this->visitOne->id}")->assertOk();
     expect($v1Detail->json('data.vitals.systole'))->toBe('130')

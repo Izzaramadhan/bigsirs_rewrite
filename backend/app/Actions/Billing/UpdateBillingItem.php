@@ -92,6 +92,10 @@ final class UpdateBillingItem
                 'subtotal' => max(0, (int) $detail->sub_total),
             ];
 
+            if ($detail->harga === null && (! array_key_exists('price', $payload) || $payload['price'] === null)) {
+                throw new BusinessRuleException('Komponen belum memiliki tarif. Wajib mengisi harga satuan yang valid.');
+            }
+
             $newQty = array_key_exists('qty', $payload) && $payload['qty'] !== null
                 ? max(1, (int) $payload['qty'])
                 : $before['qty'];

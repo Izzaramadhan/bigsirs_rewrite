@@ -87,6 +87,7 @@ export function useExaminationWorkspace() {
   let latestProcedureSeq = 0
   let latestPharmacySeq = 0
   let latestOrderCatalogSeq = 0
+  let latestOperationCatalogSeq = 0
 
   const createIdempotencyKey = (prefix = 'ex') => {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -1157,13 +1158,13 @@ export function useExaminationWorkspace() {
   }
 
   async function loadOperationAndResumeCatalogs() {
-    const seq = ++latestOrderCatalogSeq
+    const seq = ++latestOperationCatalogSeq
     const tasks = []
 
     if (typeof lookupService.getSpecializations === 'function') {
       tasks.push(
         lookupService.getSpecializations({ is_active: true }).then((rows) => {
-          if (seq === latestOrderCatalogSeq) {
+          if (seq === latestOperationCatalogSeq) {
             specializationCatalog.value = Array.isArray(rows) ? rows : []
           }
         }),
@@ -1173,7 +1174,7 @@ export function useExaminationWorkspace() {
     if (typeof lookupService.getBeds === 'function') {
       tasks.push(
         lookupService.getBeds({ is_active: true, availability: 'kosong' }).then((rows) => {
-          if (seq === latestOrderCatalogSeq) {
+          if (seq === latestOperationCatalogSeq) {
             bedCatalog.value = Array.isArray(rows) ? rows : []
           }
         }),
@@ -1183,7 +1184,7 @@ export function useExaminationWorkspace() {
     if (typeof lookupService.getFollowUpHandlings === 'function') {
       tasks.push(
         lookupService.getFollowUpHandlings({ is_active: true }).then((rows) => {
-          if (seq === latestOrderCatalogSeq) {
+          if (seq === latestOperationCatalogSeq) {
             followUpHandlingCatalog.value = Array.isArray(rows) ? rows : []
           }
         }),

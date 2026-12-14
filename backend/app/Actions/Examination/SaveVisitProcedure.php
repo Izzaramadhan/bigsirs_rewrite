@@ -136,6 +136,8 @@ final class SaveVisitProcedure
                     $this->syncActors($existing, $actorIds);
                 }
 
+                $this->finder->markVisitInProgress($visit);
+
                 return [
                     'orders' => collect([$existing->load(self::itemRelations())]),
                     'idempotent_replay' => false,
@@ -226,6 +228,8 @@ final class SaveVisitProcedure
                     'id_user' => auth()->id() !== null ? (int) auth()->id() : null,
                 ]);
             }
+
+            $this->finder->markVisitInProgress($visit);
 
             return ['orders' => $createdOrders, 'idempotent_replay' => false];
         });

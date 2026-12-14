@@ -4,6 +4,7 @@ use App\Enums\ActiveFlag;
 use App\Enums\GuarantorType;
 use App\Enums\PolyclinicServiceType;
 use App\Models\Admission\Admission;
+use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
 use App\Models\Examination\ClinicalExamination;
 use App\Models\Examination\PatientDiagnosis;
@@ -395,7 +396,21 @@ it('menyimpan draf resume medis dan memfinalisasi kunjungan bersama ref_penangan
     ])->assertStatus(422)
         ->assertJsonValidationErrors(['final_condition', 'discharge_instruction', 'status']);
 
-    // Finalisasi resume -> status_dilayani = Ya + kunci edit
+    // Finalisasi resume -> status_dilayani = Ya, antrean disinkronkan (dilayani = 1, status_panggil = 1), + kunci edit
+    $resumeQueue = Queue::create([
+        'id_poliklinik' => $this->polyUmum->id,
+        'no_rm' => '000701',
+        'id_dokter' => $this->doctor->id,
+        'no_antrian' => '001',
+        'tanggal' => '2026-12-11',
+        'id_admisi' => $this->visitOne->id_admisi,
+        'id_visit' => $this->visitOne->id,
+        'dilayani' => '0',
+        'status_panggil' => '0',
+        'status' => ActiveFlag::Active,
+        'created_at' => '2026-12-11 08:05:00',
+    ]);
+
     $this->putJson("/api/v1/examinations/{$this->visitOne->id}/resume", [
         'follow_up_handling_id' => $this->followUpActive->id,
         'doctor_id' => $this->doctor->id,
@@ -407,10 +422,13 @@ it('menyimpan draf resume medis dan memfinalisasi kunjungan bersama ref_penangan
     ])->assertOk()
         ->assertJsonPath('data.status', 'Selesai')
         ->assertJsonPath('data.service_locked', true)
+        ->assertJsonPath('data.queue_called', true)
         ->assertJsonPath('data.resume.is_finalized', true);
 
     expect($this->visitOne->fresh()->status_dilayani)->toBe('Ya')
-        ->and($this->visitOne->fresh()->id_penanganan_lanjutan)->toBe($this->followUpActive->id);
+        ->and($this->visitOne->fresh()->id_penanganan_lanjutan)->toBe($this->followUpActive->id)
+        ->and($resumeQueue->fresh()->dilayani)->toBe('1')
+        ->and($resumeQueue->fresh()->status_panggil)->toBe('1');
 
     // Perubahan lanjutan ditolak 422 setelah finalisasi
     $this->putJson("/api/v1/examinations/{$this->visitOne->id}/resume", [

@@ -309,6 +309,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::delete('{visit}/items/{detail}', [BillingController::class, 'cancelItem'])->name('items.destroy');
                 Route::put('{visit}/discount', [BillingController::class, 'updateDiscount'])->name('discount.update');
                 Route::post('{visit}/confirm', [BillingController::class, 'confirm'])->name('confirm');
+                Route::post('{visit}/reopen', [BillingController::class, 'reopen'])->name('reopen');
                 Route::post('{visit}/verify-claim', [BillingController::class, 'verifyClaim'])->name('verify-claim');
                 Route::post('{visit}/payments', [BillingController::class, 'storePayment'])->name('payments.store');
                 Route::post('{visit}/payments/{payment}/reverse', [BillingController::class, 'reversePayment'])->name('payments.reverse');

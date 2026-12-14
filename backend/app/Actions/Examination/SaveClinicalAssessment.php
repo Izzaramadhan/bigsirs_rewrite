@@ -294,6 +294,8 @@ final class SaveClinicalAssessment
             }
         }
 
+        $this->finder->markVisitInProgress($visit);
+
         return $clinical;
     }
 }

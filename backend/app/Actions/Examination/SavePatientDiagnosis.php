@@ -139,6 +139,7 @@ final class SavePatientDiagnosis
             if ($existing instanceof PatientDiagnosis) {
                 $existing->fill($attributes);
                 $existing->save();
+                $this->finder->markVisitInProgress($visit);
 
                 return $existing->load(['icd10:id,code,nama,status', 'odontogram:id,id_visit,no_gigi,kategori_gigi,status']);
             }
@@ -148,6 +149,7 @@ final class SavePatientDiagnosis
                 ...$attributes,
                 'created_at' => $now,
             ]);
+            $this->finder->markVisitInProgress($visit);
 
             return $created->load(['icd10:id,code,nama,status', 'odontogram:id,id_visit,no_gigi,kategori_gigi,status']);
         });

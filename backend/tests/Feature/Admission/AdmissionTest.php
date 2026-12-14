@@ -6,6 +6,8 @@ use App\Enums\PolyclinicServiceType;
 use App\Models\Admission\Admission;
 use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
+use App\Models\Billing\BillingVisitState;
+use App\Models\Examination\VitalSign;
 use App\Models\MasterData\Doctor;
 use App\Models\MasterData\DoctorSchedule;
 use App\Models\MasterData\Guarantor;
@@ -771,4 +773,89 @@ it('menolak perubahan tanggal admisi jika dokter kunjungan lain tidak memiliki j
 
     expect(Admission::findOrFail($admId)->waktu_admisi?->format('Y-m-d'))->toBe('2026-12-15')
         ->and($secondQueue->fresh()->tanggal->format('Y-m-d'))->toBe('2026-12-15');
+});
+
+it('mengecualikan tagihan dibatalkan dan klaim penjamin terverifikasi dari blokir admisi serta menolak pembatalan jika ada data klinis', function () {
+    Auth::signIn($this->staff, menus: [Admission::MENU_LINK]);
+
+    // 1. Admisi dengan TTV aktif tidak boleh bisa dibatalkan (mencegah orphan clinical data)
+    $admClinical = $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientA->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-14',
+        'admission_time' => '08:30:00',
+    ]))->assertCreated();
+
+    $admClinicalId = (int) $admClinical->json('data.id');
+    $visitClinicalId = (int) $admClinical->json('data.visit_id');
+
+    VitalSign::create([
+        'id_visit' => $visitClinicalId,
+        'sistole' => 120,
+        'diastole' => 80,
+        'status' => 1,
+        'created_at' => '2026-12-14 08:35:00',
+    ]);
+
+    $this->postJson(route('v1.admissions.cancel', ['admission' => $admClinicalId]), [
+        'reason' => 'Uji pembatalan saat TTV aktif',
+    ])->assertUnprocessable();
+
+    $this->assertDatabaseHas('trx_admisi', ['id' => $admClinicalId, 'status' => '1']);
+
+    // 2. Jika kunjungan memiliki tagihan dengan klaim BPJS verified -> pasien TIDAK diblokir dari admisi baru
+    BillingVisitState::create([
+        'id_visit' => $visitClinicalId,
+        'bill_status' => BillingVisitState::STATUS_CONFIRMED,
+        'guarantor_claim_status' => BillingVisitState::CLAIM_VERIFIED,
+        'version' => 1,
+        'created_at' => now('Asia/Jakarta'),
+        'updated_at' => now('Asia/Jakarta'),
+    ]);
+
+    $this->getJson(route('v1.patients.show', ['patient' => $this->patientA->id]))
+        ->assertOk()
+        ->assertJsonPath('data.has_unpaid_bills', false);
+
+    $admBpjsNext = $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientA->id,
+        'polyclinic_id' => $this->polyGigi->id,
+        'doctor_id' => $this->doctorB->id,
+        'guarantor_id' => $this->bpjs->id,
+        'insurance_number' => '0001234567890',
+        'admission_date' => '2026-12-15',
+        'admission_time' => '09:30:00',
+    ]))->assertCreated();
+
+    // 3. Jika tagihan kunjungan kedua berstatus cancelled (meski cek_lunas_visit masih 'belum bayar') -> TIDAK memblokir admisi baru
+    BillingVisitState::create([
+        'id_visit' => (int) $admBpjsNext->json('data.visit_id'),
+        'bill_status' => BillingVisitState::STATUS_CANCELLED,
+        'guarantor_claim_status' => BillingVisitState::CLAIM_NOT_REQUIRED,
+        'version' => 1,
+        'created_at' => now('Asia/Jakarta'),
+        'updated_at' => now('Asia/Jakarta'),
+    ]);
+
+    DoctorSchedule::create([
+        'id_dokter' => $this->doctorA->id,
+        'id_poliklinik' => $this->polyUmum->id,
+        'hari_praktik' => 'Rabu',
+        'index_hari' => 3,
+        'jam_mulai' => '08:00:00',
+        'jam_selesai' => '12:00:00',
+        'libur' => false,
+        'status' => ActiveFlag::Active,
+    ]);
+
+    $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientA->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-16',
+        'admission_time' => '09:00:00',
+    ]))->assertCreated();
 });

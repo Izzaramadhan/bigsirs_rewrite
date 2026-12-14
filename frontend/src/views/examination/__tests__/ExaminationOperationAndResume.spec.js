@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ExaminationPatientView from '../ExaminationPatientView.vue'
+import { useExaminationWorkspace } from '@/composables/examination/useExaminationWorkspace'
 import examinationService from '@/services/examination/examination.service'
 import lookupService from '@/services/lookup.service'
 
@@ -39,6 +40,11 @@ vi.mock('@/services/lookup.service', () => ({
   default: {
     getDoctors: vi.fn(),
     getEmployees: vi.fn(),
+    getWarehouses: vi.fn(),
+    getMedicationSignas: vi.fn(),
+    getMedicinePackages: vi.fn(),
+    getLaboratoryGroups: vi.fn(),
+    getRadiologyGroups: vi.fn(),
     getSpecializations: vi.fn(),
     getBeds: vi.fn(),
     getFollowUpHandlings: vi.fn(),
@@ -52,6 +58,11 @@ describe('Examination Part 6: Operasi dan Resume Medis', () => {
     lookupService.getEmployees.mockResolvedValue({
       data: [{ id: 9, person: { nama: 'Ns. Budi, S.Kep' }, position: { jabatan: 'Perawat Pelaksana' } }],
     })
+    lookupService.getWarehouses.mockResolvedValue([{ id: 3, name: 'Depo Farmasi', is_active: true }])
+    lookupService.getMedicationSignas.mockResolvedValue([{ id: 1, name: '3 x 1' }])
+    lookupService.getMedicinePackages.mockResolvedValue([{ id: 2, name: 'Paket Dasar', is_active: true }])
+    lookupService.getLaboratoryGroups.mockResolvedValue([{ id: 4, name: 'Darah Rutin', is_active: true }])
+    lookupService.getRadiologyGroups.mockResolvedValue([{ id: 5, name: 'Thorax PA', is_active: true }])
     lookupService.getSpecializations.mockResolvedValue([
       { id: 3, name: 'Bedah Umum', is_active: true },
     ])
@@ -318,5 +329,52 @@ describe('Examination Part 6: Operasi dan Resume Medis', () => {
 
     expect(wrapper.find('.resume-locked-banner').exists()).toBe(false)
     expect(wrapper.find('.btn-complete-exam').text()).not.toContain('Telah Selesai')
+  })
+
+  it('tidak membuang katalog order saat dimuat bersamaan dengan katalog operasi/resume dan merender Diagnosis Utama serta Golongan Darah Resume secara akurat', async () => {
+    const baseData = (await examinationService.get('77')).data
+    examinationService.get.mockResolvedValueOnce({
+      data: {
+        ...baseData,
+        blood_type: '',
+        procedures: [
+          { id: 501, code: 'TDK-VK01', name: 'Partus Normal', qty: 1, doctor_name: 'dr. Hendra Bedah, Sp.B' },
+        ],
+        dokter: {
+          chief_complaint: 'Nyeri perut kanan bawah sejak kemarin',
+        },
+        diagnoses: [
+          { id: 601, code: 'K35', name: 'Acute appendicitis', type: 'Primer', kategori: 'Primer' },
+        ],
+      },
+    })
+
+    const wrapper = mount(ExaminationPatientView)
+    await flushPromises()
+
+    await wrapper.findAll('button').find((b) => b.text().includes('RESUME')).trigger('click')
+    await flushPromises()
+
+    // P0-03: Katalog order tidak terbuang & loading selesai saat dimuat bersamaan dengan katalog operasi/resume
+    const ws = useExaminationWorkspace()
+    await Promise.all([ws.loadOrderCatalogs(), ws.loadOperationAndResumeCatalogs()])
+    expect(ws.warehouseOptions.value).toHaveLength(1)
+    expect(ws.labCatalog.value).toHaveLength(1)
+    expect(ws.radiologyCatalog.value).toHaveLength(1)
+    expect(ws.followUpHandlingCatalog.value).toHaveLength(1)
+    expect(ws.loadingOrderCatalogs.value).toBe(false)
+
+    // P1-01: Diagnosis Utama memakai ICD-10 Primer, bukan chief_complaint; darah kosong '-' bukan 'O'; dokter tindakan tampil
+    const text = wrapper.text()
+    expect(text).toContain('Diagnosis Utama / Kerja : K35 - Acute appendicitis')
+    expect(text).toContain('Nyeri perut kanan bawah sejak kemarin')
+    expect(text).toContain('(dr. Hendra Bedah, Sp.B)')
+    const bloodRow = wrapper.findAll('.resume-kv-row').find((r) => r.text().includes('Golongan Darah'))
+    expect(bloodRow?.text()).toContain('-')
+    expect(bloodRow?.text()).not.toContain(': O')
+    expect(bloodRow?.text()).not.toContain(':-O')
+    const smokeRow = wrapper.findAll('.resume-kv-row').find((r) => r.text().includes('Merokok'))
+    expect(smokeRow?.text()).toContain('-')
+    expect(smokeRow?.text()).not.toContain('Tidak')
   })
 })

@@ -278,9 +278,21 @@ final class BillingReconciler
             && $primaryBilling !== null
             && $recordedPaidAmount === 0;
 
+        $canReopen = ! $readOnlyContext
+            && ! $needsReconciliation
+            && ! $isCancelledBill
+            && $isConfirmedBill
+            && $primaryBilling !== null
+            && $recordedPaidAmount === 0;
+
+        $isGuarantorVerified = $visitState?->guarantor_claim_status === BillingVisitState::CLAIM_VERIFIED
+            && strtoupper($guarantorType) !== 'UMUM';
+        $guarantorAmount = $isGuarantorVerified ? $remainingBalance : 0;
+        $patientResponsibility = $isGuarantorVerified ? 0 : $remainingBalance;
+
         $authUser = auth()->user();
         $permissions = $readOnlyContext
-            ? ['can_write' => false, 'can_cancel' => false, 'can_reverse' => false]
+            ? ['can_write' => false, 'can_cancel' => false, 'can_reverse' => false, 'can_reopen' => false]
             : $this->authorizer->permissionsFor($authUser instanceof User ? $authUser : null);
 
         $payload = [
@@ -351,10 +363,13 @@ final class BillingReconciler
             'tendered_amount' => $recordedTenderedAmount,
             'change_amount' => $recordedChange,
             'remaining_balance' => $remainingBalance,
+            'guarantor_amount' => $guarantorAmount,
+            'patient_responsibility' => $patientResponsibility,
             'unpriced_item_count' => $unpricedCount,
             'unbilled_priced_count' => $unbilledPricedCount,
             'item_count' => count($items),
             'can_confirm' => $canConfirm,
+            'can_reopen' => $canReopen,
             'can_pay' => $canPay,
             'can_cancel_bill' => $canCancelBill,
             'permissions' => $permissions,

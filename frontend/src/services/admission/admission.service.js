@@ -17,7 +17,7 @@ export const admissionService = {
 
   create(payload, config = {}) {
     const headers = payload?.idempotency_key
-      ? { ...(config.headers || {}), 'X-Idempotency-Key': String(payload.idempotency_key) }
+      ? { ...config.headers, 'X-Idempotency-Key': String(payload.idempotency_key) }
       : config.headers
     return api.post(API_URL, payload, { ...config, headers }).then((res) => res.data)
   },

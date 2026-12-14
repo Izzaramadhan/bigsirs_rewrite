@@ -148,6 +148,8 @@ final class SaveRadiologyOrder
                 ]);
             }
 
+            $this->finder->markVisitInProgress($visit);
+
             return [
                 'order' => $order->load(self::relations()),
                 'idempotent_replay' => false,

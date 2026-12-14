@@ -7,6 +7,21 @@ use App\Models\Admission\Admission;
 use App\Models\Admission\AdmissionAuditLog;
 use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
+use App\Models\Billing\Billing;
+use App\Models\Billing\BillingPayment;
+use App\Models\Examination\ClinicalExamination;
+use App\Models\Examination\LabOrder;
+use App\Models\Examination\MidwiferyAssessment;
+use App\Models\Examination\NursingExamination;
+use App\Models\Examination\PatientDiagnosis;
+use App\Models\Examination\PatientIcd9;
+use App\Models\Examination\PrescriptionOrder;
+use App\Models\Examination\ProcedureOrder;
+use App\Models\Examination\RadiologyOrder;
+use App\Models\Examination\SurgeryReport;
+use App\Models\Examination\SurgerySchedule;
+use App\Models\Examination\VitalSign;
+use App\Models\Examination\VkProcedureLog;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -42,9 +57,9 @@ final class CancelAdmission
                     ->get();
 
                 foreach ($visits as $visit) {
-                    if (! $visit->canCancel()) {
+                    if (! $visit->canCancel() || $this->hasClinicalOrBillingActivity($visit)) {
                         throw ValidationException::withMessages([
-                            'admission' => ['Admisi tidak dapat dibatalkan karena pasien sudah dalam pelayanan atau memiliki transaksi farmasi/billing.'],
+                            'admission' => ['Admisi tidak dapat dibatalkan karena pasien sudah dalam pelayanan atau memiliki data pemeriksaan/farmasi/billing aktif.'],
                         ]);
                     }
                 }
@@ -83,5 +98,26 @@ final class CancelAdmission
                 }
             });
         });
+    }
+
+    private function hasClinicalOrBillingActivity(Visit $visit): bool
+    {
+        $visitId = $visit->id;
+
+        return VitalSign::query()->where('id_visit', $visitId)->where('status', 1)->lockForUpdate()->exists()
+            || ClinicalExamination::query()->where('id_visit', $visitId)->where('status', 1)->lockForUpdate()->exists()
+            || NursingExamination::query()->where('id_visit', $visitId)->where('status', 1)->lockForUpdate()->exists()
+            || MidwiferyAssessment::query()->where('id_visit', $visitId)->where('status', 1)->lockForUpdate()->exists()
+            || PatientDiagnosis::query()->where('id_visit', $visitId)->where('status', 1)->lockForUpdate()->exists()
+            || PatientIcd9::query()->where('id_visit', $visitId)->where('status', 1)->lockForUpdate()->exists()
+            || ProcedureOrder::query()->where('id_visit', $visitId)->where('status', 1)->lockForUpdate()->exists()
+            || PrescriptionOrder::query()->where('id_visit', $visitId)->where('status', 1)->lockForUpdate()->exists()
+            || LabOrder::query()->where('id_visit', $visitId)->where('status', 1)->lockForUpdate()->exists()
+            || RadiologyOrder::query()->where('id_visit', $visitId)->where('status', '1')->lockForUpdate()->exists()
+            || SurgerySchedule::query()->where('id_visit', $visitId)->where('status', 1)->lockForUpdate()->exists()
+            || VkProcedureLog::query()->where('id_visit', $visitId)->where('status', 1)->lockForUpdate()->exists()
+            || SurgeryReport::query()->where('id_visit', $visitId)->where('status', 1)->lockForUpdate()->exists()
+            || Billing::query()->where('id_visit', $visitId)->where('status', '1')->lockForUpdate()->exists()
+            || BillingPayment::query()->where('id_visit', $visitId)->where('status', BillingPayment::STATUS_POSTED)->lockForUpdate()->exists();
     }
 }

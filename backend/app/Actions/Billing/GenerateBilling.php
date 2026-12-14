@@ -61,9 +61,23 @@ final class GenerateBilling
 
                     /** @var Billing|null $billing */
                     $billing = $headerResolution['billings']->first();
+                    $reopenedFromCancelled = $state instanceof BillingVisitState
+                        && $state->bill_status === BillingVisitState::STATUS_CANCELLED
+                        && ! $billing instanceof Billing;
 
-                    if ($state instanceof BillingVisitState && $state->bill_status === BillingVisitState::STATUS_CANCELLED && $billing === null) {
-                        throw new BusinessRuleException('Tagihan kunjungan ini telah dibatalkan. Tidak dapat membentuk tagihan ulang pada status Dibatalkan.');
+                    if ($reopenedFromCancelled) {
+                        $cancelLinkQuery = BillingItemLink::query()
+                            ->where('id_visit', $visit->id)
+                            ->where('excluded_from_bill', true);
+                        if ($state->id_billing !== null) {
+                            $cancelLinkQuery->where('id_billing', $state->id_billing);
+                        }
+                        if (trim((string) ($state->cancellation_reason ?? '')) !== '') {
+                            $cancelLinkQuery->where('charge_reason', trim((string) $state->cancellation_reason));
+                        }
+                        $cancelLinkQuery->delete();
+                        $visit->unsetRelation('billingItemLinks');
+                        $visit->load('billingItemLinks');
                     }
 
                     if ($billing instanceof Billing && strtolower((string) $billing->status_lunas) === 'sudah bayar') {
@@ -74,18 +88,8 @@ final class GenerateBilling
                     $candidatesResult = $this->support->collectUnbilledOrderCandidates($visit, $activeDetails);
                     $unbilled = $candidatesResult['unbilled_items'];
 
-                    $pricedCandidates = array_values(array_filter(
-                        $unbilled,
-                        static fn (array $item): bool => (bool) ($item['is_verified_price'] ?? false),
-                    ));
-                    $unpricedCandidatesCount = count($unbilled) - count($pricedCandidates);
-
-                    if (! $billing instanceof Billing && $pricedCandidates === []) {
-                        $msg = $unpricedCandidatesCount > 0
-                            ? "Belum ada item bertarif yang dapat dibentuk menjadi tagihan ({$unpricedCandidatesCount} item belum memiliki tarif)."
-                            : 'Belum ada layanan atau order klinis yang dapat dibentuk menjadi tagihan kunjungan.';
-
-                        throw new BusinessRuleException($msg);
+                    if (! $billing instanceof Billing && $unbilled === []) {
+                        throw new BusinessRuleException('Belum ada layanan atau order klinis yang dapat dibentuk menjadi tagihan kunjungan.');
                     }
 
                     $createdHeader = false;
@@ -115,12 +119,17 @@ final class GenerateBilling
                     }
 
                     $insertedIds = [];
-                    foreach ($pricedCandidates as $cand) {
+                    $unpricedInsertedCount = 0;
+                    foreach ($unbilled as $cand) {
                         $qty = max(1, (int) ($cand['qty'] ?? 1));
-                        $price = max(0, (int) ($cand['price'] ?? 0));
-                        $discount = max(0, (int) ($cand['discount'] ?? 0));
-                        $gross = $qty * $price;
-                        $subTotal = max(0, $gross - $discount);
+                        $isPriced = (bool) ($cand['is_verified_price'] ?? false);
+                        $price = $isPriced ? max(0, (int) ($cand['price'] ?? 0)) : null;
+                        $discount = $isPriced ? max(0, (int) ($cand['discount'] ?? 0)) : 0;
+                        $gross = $price !== null ? ($qty * $price) : null;
+                        $subTotal = $gross !== null ? max(0, $gross - $discount) : 0;
+                        if (! $isPriced) {
+                            $unpricedInsertedCount++;
+                        }
 
                         $detail = BillingDetail::create([
                             'id_billing' => $billing->id,
@@ -159,7 +168,16 @@ final class GenerateBilling
                     }
 
                     $state = $this->support->findOrCreateVisitState($visit, $billing, $now);
-                    if ($insertedIds !== [] && $state->bill_status === BillingVisitState::STATUS_CONFIRMED) {
+                    if ($reopenedFromCancelled) {
+                        $state->bill_status = BillingVisitState::STATUS_OPEN;
+                        $state->id_billing = $billing->id;
+                        $state->confirmed_at = null;
+                        $state->confirmed_by = null;
+                        $state->cancelled_at = null;
+                        $state->cancelled_by = null;
+                        $state->cancellation_reason = null;
+                        $state->save();
+                    } elseif ($insertedIds !== [] && $state->bill_status === BillingVisitState::STATUS_CONFIRMED) {
                         $state->bill_status = BillingVisitState::STATUS_OPEN;
                         $state->confirmed_at = null;
                         $state->confirmed_by = null;
@@ -174,11 +192,13 @@ final class GenerateBilling
                         entityType: 'bill',
                         entityId: $billing->id,
                         action: 'generate',
-                        reason: $createdHeader ? 'Pembentukan tagihan rawat jalan dari komponen order kunjungan.' : 'Sinkronisasi item order ke tagihan kunjungan.',
+                        reason: $reopenedFromCancelled
+                            ? 'Pembentukan ulang tagihan setelah pembatalan sebelumnya.'
+                            : ($createdHeader ? 'Pembentukan tagihan rawat jalan dari komponen order kunjungan.' : 'Sinkronisasi item order ke tagihan kunjungan.'),
                         after: [
                             'no_invoice' => $billing->no_invoice,
                             'inserted_detail_count' => count($insertedIds),
-                            'skipped_unpriced_count' => $unpricedCandidatesCount,
+                            'unpriced_inserted_count' => $unpricedInsertedCount,
                         ],
                     );
 
@@ -186,7 +206,7 @@ final class GenerateBilling
                         'visit_id' => $visit->id,
                         'billing_id' => $billing->id,
                         'inserted_count' => count($insertedIds),
-                        'skipped_unpriced_count' => $unpricedCandidatesCount,
+                        'skipped_unpriced_count' => $unpricedInsertedCount,
                     ];
                 },
             );
