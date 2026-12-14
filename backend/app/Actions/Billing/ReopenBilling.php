@@ -42,15 +42,11 @@ final class ReopenBilling
                 );
             }
 
+            $lockedBillings = $this->support->lockActiveBillings($headerResolution['billings']);
             /** @var Billing|null $billing */
-            $billing = $headerResolution['billings']->first();
+            $billing = $lockedBillings->first();
             if (! $billing instanceof Billing) {
                 throw new BusinessRuleException('Tidak ada tagihan aktif untuk dibuka ulang pada kunjungan ini.');
-            }
-
-            $billing = Billing::query()->whereKey($billing->id)->where('status', '1')->lockForUpdate()->first();
-            if (! $billing instanceof Billing) {
-                throw new BusinessRuleException('Header tagihan kunjungan tidak aktif.');
             }
 
             $state = BillingVisitState::query()
@@ -62,7 +58,7 @@ final class ReopenBilling
                 throw new BusinessRuleException('Hanya tagihan berstatus Komponen Terkonfirmasi yang dapat dibuka ulang.');
             }
 
-            if ($this->support->hasRecordedPayment($billing)) {
+            if ($this->support->hasAnyRecordedPayment($lockedBillings)) {
                 throw new BusinessRuleException('Tagihan yang sudah memiliki pembayaran tidak dapat dibuka ulang. Balikkan pembayaran terlebih dahulu.');
             }
 
@@ -76,7 +72,7 @@ final class ReopenBilling
 
             BillingItemLink::query()
                 ->where('id_visit', $visit->id)
-                ->where('id_billing', $billing->id)
+                ->whereIn('id_billing', $lockedBillings->pluck('id')->all())
                 ->update(['confirmed_at' => null, 'updated_at' => $now]);
 
             // Hitung ulang status pelunasan/cek_billing (kembali 'belum bayar' & 'Tidak' bila sebelumnya Rp 0 lunas otomatis)

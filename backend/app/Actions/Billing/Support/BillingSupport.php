@@ -12,6 +12,7 @@ use App\Models\Billing\Billing;
 use App\Models\Billing\BillingAuditLog;
 use App\Models\Billing\BillingDetail;
 use App\Models\Billing\BillingIdempotency;
+use App\Models\Billing\BillingItemLink;
 use App\Models\Billing\BillingPayment;
 use App\Models\Billing\BillingVisitState;
 use App\Models\Examination\LabOrder;
@@ -1026,21 +1027,116 @@ final class BillingSupport
         ];
     }
 
+    /**
+     * Mengunci dan mengambil ulang seluruh header `trx_billing` aktif agar validasi pembayaran
+     * dan pembatalan selalu seragam lintas semua header kunjungan.
+     *
+     * @param  Collection<int, Billing>  $billings
+     * @return Collection<int, Billing>
+     */
+    public function lockActiveBillings(Collection $billings): Collection
+    {
+        $ids = $billings
+            ->pluck('id')
+            ->map(static fn (mixed $id): int => (int) $id)
+            ->filter(static fn (int $id): bool => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($ids === []) {
+            return collect();
+        }
+
+        return Billing::query()
+            ->whereIn('id', $ids)
+            ->where('status', '1')
+            ->orderByDesc('id')
+            ->lockForUpdate()
+            ->get();
+    }
+
     public function hasRecordedPayment(Billing $billing): bool
     {
-        $payments = BillingPayment::query()
-            ->where('id_billing', $billing->id)
+        return $this->hasAnyRecordedPayment(collect([$billing]));
+    }
+
+    /** @param Collection<int, Billing> $billings */
+    public function hasAnyRecordedPayment(Collection $billings): bool
+    {
+        $ids = $billings
+            ->pluck('id')
+            ->map(static fn (mixed $id): int => (int) $id)
+            ->filter(static fn (int $id): bool => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($ids === []) {
+            return false;
+        }
+
+        $paymentsByBilling = BillingPayment::query()
+            ->whereIn('id_billing', $ids)
             ->lockForUpdate()
-            ->get(['id', 'status']);
+            ->get(['id', 'id_billing', 'status'])
+            ->groupBy(static fn (BillingPayment $payment): int => (int) $payment->id_billing);
 
-        if ($payments->where('status', BillingPayment::STATUS_POSTED)->isNotEmpty()) {
-            return true;
+        foreach ($billings as $billing) {
+            $headerPayments = $paymentsByBilling->get((int) $billing->id, collect());
+
+            if ($headerPayments->where('status', BillingPayment::STATUS_POSTED)->isNotEmpty()) {
+                return true;
+            }
+
+            if ($headerPayments->isEmpty() && self::resolveLegacyHeaderAmounts($billing)['paid'] > 0) {
+                return true;
+            }
+
+            if ((int) ($billing->bayar ?? 0) > 0) {
+                return true;
+            }
         }
 
-        if ($payments->isEmpty() && self::resolveLegacyHeaderAmounts($billing)['paid'] > 0) {
-            return true;
+        return false;
+    }
+
+    public function clearCancellationExclusions(Visit $visit, BillingVisitState $state): void
+    {
+        $cancelLinkQuery = BillingItemLink::query()
+            ->where('id_visit', $visit->id)
+            ->where('excluded_from_bill', true);
+
+        if ($state->id_billing !== null) {
+            $cancelLinkQuery->where('id_billing', $state->id_billing);
         }
 
-        return (int) ($billing->bayar ?? 0) > 0;
+        $trimmedReason = trim((string) ($state->cancellation_reason ?? ''));
+        if ($trimmedReason !== '') {
+            $cancelLinkQuery->where('charge_reason', $trimmedReason);
+        }
+
+        $cancelLinkQuery->delete();
+        $visit->unsetRelation('billingItemLinks');
+        $visit->load('billingItemLinks');
+    }
+
+    public function reopenVisitStateFromCancelled(
+        BillingVisitState $state,
+        Billing $billing,
+        CarbonInterface $now,
+    ): BillingVisitState {
+        $state->bill_status = BillingVisitState::STATUS_OPEN;
+        $state->id_billing = $billing->id;
+        $state->confirmed_at = null;
+        $state->confirmed_by = null;
+        $state->cancelled_at = null;
+        $state->cancelled_by = null;
+        $state->cancellation_reason = null;
+        $state->version = $state->version + 1;
+        $state->updated_at = $now;
+        $state->save();
+
+        return $state;
     }
 }

@@ -43,8 +43,9 @@ final class UpdateBillingDiscount
                 );
             }
 
+            $lockedBillings = $this->support->lockActiveBillings($headerResolution['billings']);
             /** @var Billing|null $billing */
-            $billing = $headerResolution['billings']->first();
+            $billing = $lockedBillings->first();
             if (! $billing instanceof Billing) {
                 throw new BusinessRuleException('Bentuk tagihan terlebih dahulu sebelum memberikan diskon tagihan.');
             }
@@ -60,7 +61,10 @@ final class UpdateBillingDiscount
             if ($state instanceof BillingVisitState && $state->bill_status === BillingVisitState::STATUS_CONFIRMED) {
                 throw new BusinessRuleException('Diskon tagihan tidak dapat diubah setelah komponen tagihan dikonfirmasi.');
             }
-            if ($this->support->hasRecordedPayment($billing) || strtolower((string) $billing->status_lunas) === 'sudah bayar') {
+            if (
+                $this->support->hasAnyRecordedPayment($lockedBillings)
+                || $lockedBillings->contains(static fn (Billing $header): bool => strtolower((string) $header->status_lunas) === 'sudah bayar')
+            ) {
                 throw new BusinessRuleException('Tagihan yang sudah memiliki pembayaran tidak boleh diubah diskonnya secara langsung.');
             }
 

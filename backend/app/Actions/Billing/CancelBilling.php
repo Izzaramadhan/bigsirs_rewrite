@@ -43,18 +43,17 @@ final class CancelBilling
                 );
             }
 
+            $lockedBillings = $this->support->lockActiveBillings($headerResolution['billings']);
             /** @var Billing|null $billing */
-            $billing = $headerResolution['billings']->first();
+            $billing = $lockedBillings->first();
             if (! $billing instanceof Billing) {
                 throw new BusinessRuleException('Tidak ada tagihan aktif untuk dibatalkan pada kunjungan ini.');
             }
 
-            $billing = Billing::query()->whereKey($billing->id)->where('status', '1')->lockForUpdate()->first();
-            if (! $billing instanceof Billing) {
-                throw new BusinessRuleException('Tagihan kunjungan sudah tidak aktif.');
-            }
-
-            if ($this->support->hasRecordedPayment($billing) || strtolower((string) $billing->status_lunas) === 'sudah bayar') {
+            if (
+                $this->support->hasAnyRecordedPayment($lockedBillings)
+                || $lockedBillings->contains(static fn (Billing $header): bool => strtolower((string) $header->status_lunas) === 'sudah bayar')
+            ) {
                 throw new BusinessRuleException('Tagihan yang sudah dibayar tidak dapat dibatalkan langsung. Lakukan pembalikan pembayaran terlebih dahulu.');
             }
 
@@ -63,9 +62,10 @@ final class CancelBilling
                 throw new BusinessRuleException('Tagihan kunjungan ini sudah dibatalkan.');
             }
 
+            $billingIds = $lockedBillings->pluck('id')->map(static fn ($id): int => (int) $id)->all();
             $activeDetails = BillingDetail::query()
                 ->with('itemLink')
-                ->where('id_billing', $billing->id)
+                ->whereIn('id_billing', $billingIds)
                 ->where('status', 1)
                 ->lockForUpdate()
                 ->get();
@@ -83,9 +83,11 @@ final class CancelBilling
                 }
             }
 
-            $billing->status = '0';
-            $billing->deleted_at = $now;
-            $billing->save();
+            foreach ($lockedBillings as $activeBilling) {
+                $activeBilling->status = '0';
+                $activeBilling->deleted_at = $now;
+                $activeBilling->save();
+            }
 
             $state->id_billing = $billing->id;
             $state->bill_status = BillingVisitState::STATUS_CANCELLED;

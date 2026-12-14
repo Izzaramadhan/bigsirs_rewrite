@@ -59,36 +59,26 @@ final class GenerateBilling
                         ->lockForUpdate()
                         ->first();
 
+                    $lockedBillings = $this->support->lockActiveBillings($headerResolution['billings']);
                     /** @var Billing|null $billing */
-                    $billing = $headerResolution['billings']->first();
+                    $billing = $lockedBillings->first();
                     $reopenedFromCancelled = $state instanceof BillingVisitState
                         && $state->bill_status === BillingVisitState::STATUS_CANCELLED
                         && ! $billing instanceof Billing;
 
                     if ($reopenedFromCancelled) {
-                        $cancelLinkQuery = BillingItemLink::query()
-                            ->where('id_visit', $visit->id)
-                            ->where('excluded_from_bill', true);
-                        if ($state->id_billing !== null) {
-                            $cancelLinkQuery->where('id_billing', $state->id_billing);
-                        }
-                        if (trim((string) ($state->cancellation_reason ?? '')) !== '') {
-                            $cancelLinkQuery->where('charge_reason', trim((string) $state->cancellation_reason));
-                        }
-                        $cancelLinkQuery->delete();
-                        $visit->unsetRelation('billingItemLinks');
-                        $visit->load('billingItemLinks');
+                        $this->support->clearCancellationExclusions($visit, $state);
                     }
 
-                    if ($billing instanceof Billing && strtolower((string) $billing->status_lunas) === 'sudah bayar') {
+                    if ($lockedBillings->contains(static fn (Billing $header): bool => strtolower((string) $header->status_lunas) === 'sudah bayar')) {
                         throw new BusinessRuleException('Tagihan yang sudah lunas tidak dapat disinkronkan ulang.');
                     }
 
-                    $activeDetails = $this->support->collectActiveVisitDetails($visit, $headerResolution['billings'], false);
+                    $activeDetails = $this->support->collectActiveVisitDetails($visit, $lockedBillings, false);
                     $candidatesResult = $this->support->collectUnbilledOrderCandidates($visit, $activeDetails);
                     $unbilled = $candidatesResult['unbilled_items'];
 
-                    if (! $billing instanceof Billing && $unbilled === []) {
+                    if (! $billing instanceof Billing && $unbilled === [] && ! $reopenedFromCancelled) {
                         throw new BusinessRuleException('Belum ada layanan atau order klinis yang dapat dibentuk menjadi tagihan kunjungan.');
                     }
 
@@ -169,14 +159,7 @@ final class GenerateBilling
 
                     $state = $this->support->findOrCreateVisitState($visit, $billing, $now);
                     if ($reopenedFromCancelled) {
-                        $state->bill_status = BillingVisitState::STATUS_OPEN;
-                        $state->id_billing = $billing->id;
-                        $state->confirmed_at = null;
-                        $state->confirmed_by = null;
-                        $state->cancelled_at = null;
-                        $state->cancelled_by = null;
-                        $state->cancellation_reason = null;
-                        $state->save();
+                        $this->support->reopenVisitStateFromCancelled($state, $billing, $now);
                     } elseif ($insertedIds !== [] && $state->bill_status === BillingVisitState::STATUS_CONFIRMED) {
                         $state->bill_status = BillingVisitState::STATUS_OPEN;
                         $state->confirmed_at = null;

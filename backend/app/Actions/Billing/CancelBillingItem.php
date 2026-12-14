@@ -45,8 +45,9 @@ final class CancelBillingItem
                 );
             }
 
+            $lockedBillings = $this->support->lockActiveBillings($headerResolution['billings']);
             /** @var Billing|null $billing */
-            $billing = $headerResolution['billings']->first();
+            $billing = $lockedBillings->first();
             $detail = BillingDetail::query()
                 ->with(['billing', 'itemLink'])
                 ->whereKey($detailId)
@@ -57,16 +58,24 @@ final class CancelBillingItem
             $belongsToVisit = $detail instanceof BillingDetail
                 && (
                     (int) $detail->id_visit === (int) $visit->id
-                    || ($detail->id_visit === null && $billing instanceof Billing && (int) $detail->id_billing === (int) $billing->id)
+                    || ($detail->id_visit === null && $lockedBillings->contains(static fn (Billing $header): bool => (int) $header->id === (int) $detail->id_billing))
                 );
 
             if (! $detail instanceof BillingDetail || ! $belongsToVisit) {
                 throw (new ModelNotFoundException)->setModel(BillingDetail::class, [$detailId]);
             }
 
-            if (! $billing instanceof Billing && $detail->billing instanceof Billing && $detail->billing->isActive()) {
-                $billing = Billing::query()->whereKey($detail->billing->id)->lockForUpdate()->first();
+            $billingsToCheck = $lockedBillings;
+            if ($detail->billing instanceof Billing && $detail->billing->isActive() && ! $lockedBillings->contains('id', $detail->billing->id)) {
+                $lockedDetailBilling = Billing::query()->whereKey($detail->billing->id)->where('status', '1')->lockForUpdate()->first();
+                if ($lockedDetailBilling instanceof Billing) {
+                    $billingsToCheck = $lockedBillings->push($lockedDetailBilling);
+                }
             }
+            if (! $billing instanceof Billing) {
+                $billing = $billingsToCheck->first();
+            }
+            $targetBilling = $billingsToCheck->firstWhere('id', (int) $detail->id_billing) ?? $billing;
 
             $state = BillingVisitState::query()
                 ->where('id_visit', $visit->id)
@@ -79,7 +88,11 @@ final class CancelBillingItem
             if ($state instanceof BillingVisitState && $state->bill_status === BillingVisitState::STATUS_CONFIRMED) {
                 throw new BusinessRuleException('Item pada tagihan yang sudah dikonfirmasi tidak dapat dihapus sebelum status dibuka kembali.');
             }
-            if (($billing instanceof Billing && (int) ($billing->bayar ?? 0) > 0) || strtolower((string) ($detail->status_lunas ?? '')) === 'sudah bayar') {
+            if (
+                $this->support->hasAnyRecordedPayment($billingsToCheck)
+                || $billingsToCheck->contains(static fn (Billing $header): bool => strtolower((string) $header->status_lunas) === 'sudah bayar')
+                || in_array(strtolower((string) ($detail->status_lunas ?? '')), ['sudah bayar', 'kurang bayar'], true)
+            ) {
                 throw new BusinessRuleException('Item tagihan yang sudah dibayar tidak boleh dihapus langsung.');
             }
 
@@ -120,13 +133,13 @@ final class CancelBillingItem
                 ]);
             }
 
-            if ($billing instanceof Billing) {
-                $this->support->recalculateAndSyncBalances($billing, $visit, $now);
+            if ($targetBilling instanceof Billing) {
+                $this->support->recalculateAndSyncBalances($targetBilling, $visit, $now);
             }
 
             $this->support->audit(
                 visitId: $visit->id,
-                billingId: $billing instanceof Billing ? $billing->id : $detail->id_billing,
+                billingId: $targetBilling instanceof Billing ? $targetBilling->id : $detail->id_billing,
                 entityType: 'detail',
                 entityId: $detail->id,
                 action: 'cancel_item',

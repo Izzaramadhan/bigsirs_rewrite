@@ -60,18 +60,21 @@ final class AddBillingCharge
                         ->lockForUpdate()
                         ->first();
 
+                    $lockedBillings = $this->support->lockActiveBillings($headerResolution['billings']);
                     /** @var Billing|null $billing */
-                    $billing = $headerResolution['billings']->first();
-
-                    if ($state instanceof BillingVisitState && $state->bill_status === BillingVisitState::STATUS_CANCELLED && $billing === null) {
-                        throw new BusinessRuleException('Tagihan telah dibatalkan sehingga tidak dapat ditambah komponen biaya.');
-                    }
+                    $billing = $lockedBillings->first();
+                    $reopenedFromCancelled = $state instanceof BillingVisitState
+                        && $state->bill_status === BillingVisitState::STATUS_CANCELLED
+                        && ! $billing instanceof Billing;
 
                     if ($state instanceof BillingVisitState && $state->bill_status === BillingVisitState::STATUS_CONFIRMED) {
                         throw new BusinessRuleException('Tagihan sudah dikonfirmasi. Komponen baru tidak dapat ditambahkan setelah konfirmasi kecuali tagihan dibuka ulang.');
                     }
 
-                    if ($billing instanceof Billing && ((int) ($billing->bayar ?? 0) > 0 || strtolower((string) $billing->status_lunas) === 'sudah bayar')) {
+                    if (
+                        $this->support->hasAnyRecordedPayment($lockedBillings)
+                        || $lockedBillings->contains(static fn (Billing $header): bool => strtolower((string) $header->status_lunas) === 'sudah bayar')
+                    ) {
                         throw new BusinessRuleException('Tagihan yang sudah memiliki pembayaran tidak dapat ditambah komponen baru sebelum pembalikan.');
                     }
 
@@ -107,6 +110,10 @@ final class AddBillingCharge
                     }
                     if ($discount > $gross) {
                         throw new BusinessRuleException('Diskon item tidak boleh melebihi subtotal kotor item.');
+                    }
+
+                    if ($reopenedFromCancelled) {
+                        $this->support->clearCancellationExclusions($visit, $state);
                     }
 
                     if (! $billing instanceof Billing) {
@@ -155,6 +162,10 @@ final class AddBillingCharge
                         'created_at' => $now,
                         'updated_at' => $now,
                     ]);
+
+                    if ($reopenedFromCancelled) {
+                        $this->support->reopenVisitStateFromCancelled($state, $billing, $now);
+                    }
 
                     $this->support->recalculateAndSyncBalances($billing, $visit, $now);
 

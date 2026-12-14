@@ -81,6 +81,48 @@ final class BillingReconciler
         $isConfirmedBill = $visitState?->bill_status === BillingVisitState::STATUS_CONFIRMED;
         $isCancelledBill = $this->isBillCancelled($visit, $visitState, $primaryBilling, $needsReconciliation);
 
+        $billingIds = $billings->pluck('id')->map(static fn (mixed $id): int => (int) $id)->all();
+        $allPayments = ($visit->relationLoaded('billingPayments') ? $visit->billingPayments : collect())
+            ->filter(static fn (BillingPayment $p): bool => $billingIds === [] || in_array((int) $p->id_billing, $billingIds, true))
+            ->values();
+        $postedPayments = $allPayments->where('status', BillingPayment::STATUS_POSTED)->values();
+
+        $recordedPaidAmount = 0;
+        $recordedTenderedAmount = 0;
+        $recordedChange = 0;
+        if ($billings->isEmpty()) {
+            $recordedPaidAmount = (int) $postedPayments->sum('amount');
+            $recordedTenderedAmount = (int) $postedPayments->sum('tendered_amount');
+            $recordedChange = (int) $postedPayments->sum('change_amount');
+        } else {
+            foreach ($billings as $b) {
+                $headerPayments = $allPayments->where('id_billing', (int) $b->id);
+                $headerPosted = $headerPayments->where('status', BillingPayment::STATUS_POSTED);
+                if ($headerPosted->isNotEmpty()) {
+                    $recordedPaidAmount += (int) $headerPosted->sum('amount');
+                    $recordedTenderedAmount += (int) $headerPosted->sum('tendered_amount');
+                    $recordedChange += (int) $headerPosted->sum('change_amount');
+                } elseif ($headerPayments->where('status', BillingPayment::STATUS_REVERSED)->isNotEmpty()) {
+                    // Semua pembayaran Rewrite pada header ini sudah dibalik (reversed).
+                    $recordedPaidAmount += max(0, (int) ($b->bayar ?? 0));
+                    $recordedTenderedAmount += max(0, (int) ($b->total_bayar ?? 0));
+                    $recordedChange += max(0, (int) ($b->kembali ?? 0));
+                } else {
+                    // Kompatibilitas data historis/seeder lama tanpa tabel billing_payments.
+                    $legacy = BillingSupport::resolveLegacyHeaderAmounts($b);
+                    $recordedPaidAmount += $legacy['paid'];
+                    $recordedTenderedAmount += $legacy['tendered'];
+                    $recordedChange += $legacy['change'];
+                }
+            }
+        }
+
+        $canMutateDetail = ! $readOnlyContext
+            && ! $isConfirmedBill
+            && ! $isCancelledBill
+            && ! $needsReconciliation
+            && $recordedPaidAmount === 0;
+
         $items = [];
         $grossSubtotal = 0;
         $detailDiscountTotal = 0;
@@ -138,8 +180,8 @@ final class BillingReconciler
                 'pricing_status' => $hasValidPrice ? 'verified' : 'unpriced',
                 'price_stage' => $priceStage,
                 'charge_reason' => $link?->charge_reason,
-                'editable' => ! $readOnlyContext && ! $isConfirmedBill && ! $isCancelledBill && ! $needsReconciliation,
-                'cancellable' => ! $readOnlyContext && ! $isConfirmedBill && ! $isCancelledBill && ! $needsReconciliation,
+                'editable' => $canMutateDetail,
+                'cancellable' => $canMutateDetail,
                 'status' => $this->mapDetailPaymentLabel($detail->status_lunas),
                 'raw_status_lunas' => $detail->status_lunas ?? 'belum bayar',
             ];
@@ -187,34 +229,6 @@ final class BillingReconciler
         // diskon item sudah mengurangi masing-masing subtotal item.
         $billDiscount = $headerDiscount > 0 ? $headerDiscount : $discountRecordsDiscount;
         $netTotal = max(0, $verifiedSubtotal - $billDiscount);
-
-        $allPayments = ($visit->relationLoaded('billingPayments') ? $visit->billingPayments : collect())
-            ->filter(static fn (BillingPayment $p): bool => $primaryBilling === null || (int) $p->id_billing === (int) $primaryBilling->id)
-            ->values();
-
-        $postedPayments = $allPayments->where('status', BillingPayment::STATUS_POSTED)->values();
-
-        if ($postedPayments->isNotEmpty()) {
-            $recordedPaidAmount = (int) $postedPayments->sum('amount');
-            $recordedTenderedAmount = (int) $postedPayments->sum('tendered_amount');
-            $recordedChange = (int) $postedPayments->sum('change_amount');
-        } elseif ($allPayments->where('status', BillingPayment::STATUS_REVERSED)->isNotEmpty()) {
-            // Semua pembayaran Rewrite sudah dibalik (reversed).
-            $recordedPaidAmount = (int) $billings->sum(static fn (Billing $b): int => max(0, (int) ($b->bayar ?? 0)));
-            $recordedTenderedAmount = (int) $billings->sum(static fn (Billing $b): int => max(0, (int) ($b->total_bayar ?? 0)));
-            $recordedChange = (int) $billings->sum(static fn (Billing $b): int => max(0, (int) ($b->kembali ?? 0)));
-        } else {
-            // Kompatibilitas data historis/seeder lama tanpa tabel billing_payments.
-            $recordedPaidAmount = 0;
-            $recordedTenderedAmount = 0;
-            $recordedChange = 0;
-            foreach ($billings as $b) {
-                $legacy = BillingSupport::resolveLegacyHeaderAmounts($b);
-                $recordedPaidAmount += $legacy['paid'];
-                $recordedTenderedAmount += $legacy['tendered'];
-                $recordedChange += $legacy['change'];
-            }
-        }
 
         $remainingBalance = max(0, $netTotal - $recordedPaidAmount);
 

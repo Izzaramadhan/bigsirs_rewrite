@@ -138,7 +138,7 @@ final class QueueNumberAllocator
             })
             ->where('tb.status', '1')
             ->whereNull('tb.deleted_at')
-            ->whereRaw("LOWER(COALESCE(tb.status_lunas, 'belum bayar')) IN ('belum bayar', 'belum_lunas', 'kurang bayar')")
+            ->whereRaw("LOWER(TRIM(COALESCE(tb.status_lunas, 'belum bayar'))) IN ('', 'belum bayar', 'belum_lunas', 'kurang bayar', 'menunggu bayar')")
             ->where(function (Builder $sub): void {
                 $sub->whereNull('bvs.bill_status')
                     ->orWhere('bvs.bill_status', '!=', BillingVisitState::STATUS_CANCELLED);

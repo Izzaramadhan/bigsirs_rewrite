@@ -10,6 +10,7 @@ use App\Models\Admission\Visit;
 use App\Models\Billing\Billing;
 use App\Models\Billing\BillingDetail;
 use App\Models\Billing\BillingPayment;
+use App\Models\Billing\BillingVisitState;
 use App\Models\Examination\ClinicalExamination;
 use App\Models\Examination\LabOrder;
 use App\Models\Examination\LabOrderItem;
@@ -1071,4 +1072,156 @@ it('mengizinkan penetapan tarif pada item belum bertarif sebelum konfirmasi tagi
     $this->postJson("/api/v1/billings/{$this->visitOne->id}/confirm")
         ->assertOk()
         ->assertJsonPath('data.bill_status', 'confirmed');
+});
+
+it('melindungi item & multi-header berbayar historis serta mendukung bentuk ulang dan biaya pengganti pada tagihan manual yang dibatalkan', function () {
+    $supPos = Position::create(['kode' => 'SPV-K', 'jabatan' => 'Supervisor Keuangan', 'deskripsi' => 'Keuangan', 'status' => ActiveFlag::Active]);
+    $supEmp = Employee::create([
+        'id_mpi' => MasterPersonIndex::create(['nama' => 'Supervisor Keuangan Uji', 'no_hp' => '081900001', 'status' => ActiveFlag::Active])->id,
+        'nip' => '9988001',
+        'id_jabatan' => $supPos->id,
+        'status' => ActiveFlag::Active,
+    ]);
+    $supervisor = User::factory()->create(['id_pegawai' => $supEmp->id, 'nama' => 'Supervisor Keuangan Uji']);
+
+    Auth::signIn($this->cashier, [Billing::MENU_LINK]);
+
+    // 1. Pembayaran historis header Rp40.000 (bayar null, total_bayar 50.000, kembali 10.000) juga harus menolak pembatalan item
+    $billOne = Billing::create([
+        'id_admisi' => $this->admissionOne->id,
+        'id_visit' => $this->visitOne->id,
+        'no_invoice' => 'INV-HIST-ITEM-01',
+        'status_lunas' => 'kurang bayar',
+        'status' => '1',
+        'bayar' => null,
+        'total_bayar' => 50000,
+        'kembali' => 10000,
+        'created_at' => '2026-12-11 08:25:00',
+    ]);
+    $detailOne = BillingDetail::create([
+        'id_billing' => $billOne->id,
+        'id_visit' => $this->visitOne->id,
+        'jenis' => 'ADM',
+        'kode' => 'ADM-01',
+        'nama' => 'Administrasi Poli',
+        'harga' => 100000,
+        'jumlah_item' => 1,
+        'total' => 100000,
+        'diskon' => 0,
+        'sub_total' => 100000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-11 08:25:00',
+    ]);
+
+    $this->deleteJson("/api/v1/billings/{$this->visitOne->id}/items/{$detailOne->id}", [
+        'reason' => 'Percobaan membatalkan satu-satunya item pada tagihan berbayar historis',
+    ])->assertUnprocessable();
+
+    $detailShow = $this->getJson("/api/v1/billings/{$this->visitOne->id}")->assertOk();
+    expect((int) $detailShow->json('data.net_total'))->toBe(100000)
+        ->and((int) $detailShow->json('data.paid_amount'))->toBe(40000)
+        ->and($detailShow->json('data.items.0.cancellable'))->toBeFalse();
+
+    // 2. Kunjungan dengan 2 header aktif: header lama sudah terbayar Rp40.000 dan header baru belum dibayar -> reopen & cancel tetap ditolak
+    $billTwoUnpaid = Billing::create([
+        'id_admisi' => $this->admissionOne->id,
+        'id_visit' => $this->visitOne->id,
+        'no_invoice' => 'INV-HIST-ITEM-02',
+        'status_lunas' => 'belum bayar',
+        'status' => '1',
+        'bayar' => 0,
+        'total_bayar' => 0,
+        'kembali' => 0,
+        'created_at' => '2026-12-11 08:30:00',
+    ]);
+    BillingVisitState::create([
+        'id_visit' => $this->visitOne->id,
+        'id_billing' => $billTwoUnpaid->id,
+        'bill_status' => BillingVisitState::STATUS_CONFIRMED,
+        'guarantor_claim_status' => BillingVisitState::CLAIM_NOT_REQUIRED,
+        'version' => 1,
+        'created_at' => '2026-12-11 08:30:00',
+        'updated_at' => '2026-12-11 08:30:00',
+    ]);
+
+    Auth::signIn($supervisor, [Billing::MENU_LINK]);
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/reopen", [
+        'reason' => 'Percobaan buka ulang saat header lama masih punya pembayaran',
+    ])->assertUnprocessable();
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/cancel", [
+        'reason' => 'Percobaan batalkan tagihan saat header lama masih punya pembayaran',
+    ])->assertUnprocessable();
+
+    // Jika pembayaran di header lama dibersihkan (0) lalu dibatalkan, seluruh header aktif harus nonaktif & status menjadi cancelled
+    Billing::whereKey($billOne->id)->update(['bayar' => 0, 'total_bayar' => 0, 'kembali' => 0, 'status_lunas' => 'belum bayar']);
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/cancel", [
+        'reason' => 'Pembatalan seluruh header aktif yang belum dibayar',
+    ])->assertOk()
+        ->assertJsonPath('data.bill_status', 'cancelled')
+        ->assertJsonPath('data.status', 'Dibatalkan')
+        ->assertJsonPath('data.billing_id', null);
+
+    expect((string) $billOne->fresh()->status)->toBe('0')
+        ->and((string) $billTwoUnpaid->fresh()->status)->toBe('0');
+
+    // 3. Tagihan yang hanya berisi biaya manual pada visitTwo -> dibatalkan -> bisa dibentuk ulang & ditambah biaya manual pengganti
+    Auth::signIn($this->cashier, [Billing::MENU_LINK]);
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/items", [
+        'jenis' => 'ADM',
+        'name' => 'Biaya Administrasi Awal',
+        'price' => 25000,
+        'qty' => 1,
+        'discount' => 0,
+        'reason' => 'Input biaya manual awal tanpa order klinis',
+    ])->assertCreated()
+        ->assertJsonPath('data.bill_status', 'open')
+        ->assertJsonPath('data.net_total', 25000);
+
+    Auth::signIn($supervisor, [Billing::MENU_LINK]);
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/cancel", [
+        'reason' => 'Salah input biaya manual awal',
+    ])->assertOk()
+        ->assertJsonPath('data.bill_status', 'cancelled')
+        ->assertJsonPath('data.status', 'Dibatalkan');
+
+    // Path A: Bentuk Ulang Tagihan (tanpa order klinis) berhasil membuka tagihan menjadi open sehingga Tambah Biaya dapat dijalankan
+    Auth::signIn($this->cashier, [Billing::MENU_LINK]);
+    $rebuilt = $this->postJson("/api/v1/billings/{$this->visitTwo->id}/generate")
+        ->assertOk()
+        ->assertJsonPath('data.bill_status', 'open')
+        ->assertJsonPath('data.status', 'Belum Bayar');
+    expect($rebuilt->json('data.billing_id'))->not->toBeNull();
+
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/items", [
+        'jenis' => 'ADM',
+        'name' => 'Biaya Administrasi Pengganti A',
+        'price' => 30000,
+        'qty' => 1,
+        'discount' => 0,
+        'reason' => 'Biaya pengganti setelah bentuk ulang',
+    ])->assertCreated()
+        ->assertJsonPath('data.bill_status', 'open')
+        ->assertJsonPath('data.net_total', 30000);
+
+    // Path B: Penambahan biaya manual pengganti langsung saat tagihan berstatus cancelled juga diterima & membuka kembali tagihan
+    Auth::signIn($supervisor, [Billing::MENU_LINK]);
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/cancel", [
+        'reason' => 'Batal ulang untuk uji tambah biaya langsung dari cancelled',
+    ])->assertOk()
+        ->assertJsonPath('data.bill_status', 'cancelled');
+
+    Auth::signIn($this->cashier, [Billing::MENU_LINK]);
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/items", [
+        'jenis' => 'AMB',
+        'name' => 'Biaya Ambulance Pengganti B',
+        'price' => 75000,
+        'qty' => 1,
+        'discount' => 0,
+        'reason' => 'Penambahan biaya manual pengganti langsung saat tagihan batal',
+    ])->assertCreated()
+        ->assertJsonPath('data.bill_status', 'open')
+        ->assertJsonPath('data.status', 'Belum Bayar')
+        ->assertJsonPath('data.net_total', 75000)
+        ->assertJsonPath('data.items.0.name', 'Biaya Ambulance Pengganti B');
 });

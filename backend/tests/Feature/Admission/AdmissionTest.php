@@ -921,4 +921,63 @@ it('mengecualikan tagihan dibatalkan dan klaim penjamin terverifikasi dari bloki
     ])->assertUnprocessable();
 
     $this->assertDatabaseHas('trx_admisi', ['id' => $admLegacyBillId, 'status' => '1']);
+
+    // 5. Tagihan aktif dengan klaim penjamin masih pending (status_lunas = 'menunggu bayar') tetap memblokir admisi baru
+    $visitLegacyBill = Visit::query()->where('id_admisi', $admLegacyBillId)->firstOrFail();
+    Billing::where('id_admisi', $admLegacyBillId)->update([
+        'id_visit' => $visitLegacyBill->id,
+        'status_lunas' => 'menunggu bayar',
+    ]);
+    BillingVisitState::create([
+        'id_visit' => $visitLegacyBill->id,
+        'bill_status' => BillingVisitState::STATUS_CONFIRMED,
+        'guarantor_claim_status' => BillingVisitState::CLAIM_PENDING,
+        'version' => 1,
+        'created_at' => now('Asia/Jakarta'),
+        'updated_at' => now('Asia/Jakarta'),
+    ]);
+
+    DoctorSchedule::create([
+        'id_dokter' => $this->doctorB->id,
+        'id_poliklinik' => $this->polyGigi->id,
+        'hari_praktik' => 'Rabu',
+        'index_hari' => 3,
+        'jam_mulai' => '08:00:00',
+        'jam_selesai' => '12:00:00',
+        'libur' => false,
+        'status' => ActiveFlag::Active,
+    ]);
+
+    $this->getJson(route('v1.patients.show', ['patient' => $this->patientB->id]))
+        ->assertOk()
+        ->assertJsonPath('data.has_unpaid_bills', true);
+
+    $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientB->id,
+        'polyclinic_id' => $this->polyGigi->id,
+        'doctor_id' => $this->doctorB->id,
+        'guarantor_id' => $this->bpjs->id,
+        'insurance_number' => '0009998887776',
+        'admission_date' => '2026-12-16',
+        'admission_time' => '10:00:00',
+    ]))->assertUnprocessable();
+
+    // Setelah klaim berubah ke verified barulah admisi baru diperbolehkan
+    BillingVisitState::where('id_visit', $visitLegacyBill->id)->update([
+        'guarantor_claim_status' => BillingVisitState::CLAIM_VERIFIED,
+    ]);
+
+    $this->getJson(route('v1.patients.show', ['patient' => $this->patientB->id]))
+        ->assertOk()
+        ->assertJsonPath('data.has_unpaid_bills', false);
+
+    $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientB->id,
+        'polyclinic_id' => $this->polyGigi->id,
+        'doctor_id' => $this->doctorB->id,
+        'guarantor_id' => $this->bpjs->id,
+        'insurance_number' => '0009998887776',
+        'admission_date' => '2026-12-16',
+        'admission_time' => '10:00:00',
+    ]))->assertCreated();
 });
