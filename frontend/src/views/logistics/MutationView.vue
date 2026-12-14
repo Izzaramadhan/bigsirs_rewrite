@@ -28,6 +28,14 @@ const {
   applyFilters,
   resetFilters,
   addMutation,
+  deleteMutation,
+  submitMutation,
+  approveMutation,
+  rejectMutation,
+  shipMutation,
+  receiveMutation,
+  cancelMutation,
+  reverseMutation,
   getMutationDetail,
   exportMutationsCsv
 } = useMutations();
@@ -42,6 +50,7 @@ const isDetailModalOpen = ref(false);
 const selectedMutation = ref(null);
 const selectedMutationId = ref(null);
 const formErrors = ref({});
+const detailActionError = ref('');
 
 // Toast
 const toast = ref({
@@ -68,6 +77,7 @@ const openAddModal = () => {
 const handleOpenDetail = async (mutation) => {
   selectedMutationId.value = mutation.id;
   selectedMutation.value = null;
+  detailActionError.value = '';
   isDetailModalOpen.value = true;
   try {
     const detail = await getMutationDetail(mutation.id);
@@ -81,6 +91,7 @@ const handleOpenDetail = async (mutation) => {
 
 const handleRetryDetail = async () => {
   if (!selectedMutationId.value) return;
+  detailActionError.value = '';
   try {
     const detail = await getMutationDetail(selectedMutationId.value);
     if (detail) {
@@ -90,6 +101,87 @@ const handleRetryDetail = async () => {
     // Keep error alert visible with Coba Lagi button
   }
 };
+
+const runDetailWorkflow = async (actionFn, title, message, closeOnSuccess = false) => {
+  detailActionError.value = '';
+  const res = await actionFn();
+  if (res.success) {
+    if (closeOnSuccess) {
+      isDetailModalOpen.value = false;
+      selectedMutation.value = null;
+      selectedMutationId.value = null;
+    } else if (res.data) {
+      selectedMutation.value = res.data;
+      selectedMutationId.value = res.data.id;
+    }
+    showToast({ type: 'success', title, message });
+  } else {
+    detailActionError.value = res.message || 'Gagal memperbarui status mutasi.';
+    showToast({
+      type: 'error',
+      title: 'Gagal',
+      message: detailActionError.value
+    });
+  }
+};
+
+const handleSubmitMutation = (mut) => runDetailWorkflow(
+  () => submitMutation(mut.id),
+  'Pengajuan Dikirim',
+  'Mutasi diajukan untuk persetujuan.'
+);
+
+const handleApproveMutation = (mut) => runDetailWorkflow(
+  () => approveMutation(mut.id),
+  'Mutasi Disetujui',
+  'Mutasi disetujui dan siap dikirim.'
+);
+
+const handleRejectMutation = (reason) => {
+  if (!selectedMutation.value) return;
+  runDetailWorkflow(
+    () => rejectMutation(selectedMutation.value.id, reason),
+    'Mutasi Ditolak',
+    'Pengajuan mutasi telah ditolak.'
+  );
+};
+
+const handleShipMutation = (mut) => runDetailWorkflow(
+  () => shipMutation(mut.id),
+  'Barang Dikirim',
+  'Stok gudang asal telah dikurangi dan barang sedang dikirim.'
+);
+
+const handleReceiveMutation = (mut) => runDetailWorkflow(
+  () => receiveMutation(mut.id),
+  'Penerimaan Dikonfirmasi',
+  'Stok telah ditambahkan ke gudang tujuan.'
+);
+
+const handleCancelMutation = (reason) => {
+  if (!selectedMutation.value) return;
+  runDetailWorkflow(
+    () => cancelMutation(selectedMutation.value.id, reason),
+    'Mutasi Dibatalkan',
+    'Mutasi telah dibatalkan.'
+  );
+};
+
+const handleReverseMutation = (reason) => {
+  if (!selectedMutation.value) return;
+  runDetailWorkflow(
+    () => reverseMutation(selectedMutation.value.id, reason),
+    'Transaksi Pembalik Dibuat',
+    'Stok telah dikembalikan dari gudang tujuan ke gudang asal.'
+  );
+};
+
+const handleDeleteMutation = (mut) => runDetailWorkflow(
+  () => deleteMutation(mut.id),
+  'Draf Dihapus',
+  'Draf mutasi barang telah dihapus.',
+  true
+);
 
 const handleApplyFilters = (payload) => {
   if (payload) {
@@ -106,7 +198,7 @@ const handleFormSubmit = async (payload) => {
     showToast({
       type: 'success',
       title: 'Berhasil',
-      message: 'Mutasi barang berhasil disimpan dan stok telah diperbarui.'
+      message: 'Draf mutasi barang berhasil dibuat. Buka detail mutasi untuk mengajukan persetujuan.'
     });
   } else {
     if (res.errors) {
@@ -221,9 +313,19 @@ const handleExport = async () => {
       :is-open="isDetailModalOpen"
       :mutation="selectedMutation"
       :loading="detailLoading"
+      :submitting="submitting"
       :error="detailError"
-      @close="isDetailModalOpen = false"
+      :action-error="detailActionError"
+      @close="isDetailModalOpen = false; detailActionError = ''"
       @retry="handleRetryDetail"
+      @submit="handleSubmitMutation"
+      @approve="handleApproveMutation"
+      @reject="handleRejectMutation"
+      @ship="handleShipMutation"
+      @receive="handleReceiveMutation"
+      @cancel="handleCancelMutation"
+      @reverse="handleReverseMutation"
+      @delete="handleDeleteMutation"
     />
   </div>
 </template>

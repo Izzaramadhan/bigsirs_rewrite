@@ -636,3 +636,155 @@ it('memfilter daftar, summary, ekspor CSV dengan proteksi formula injection, mem
         ]],
     ])->assertCreated()->assertJsonPath('data.total_amount', 0);
 });
+
+it('memperbarui pembayaran faktur belum lunas menjadi lunas serta mendukung koreksi dan pembatalan faktur', function (): void {
+    $supplier = Editor::actAs($this->staff->id, fn (): Supplier => Supplier::create([
+        'nama' => 'PT Pembayaran Faktur',
+        'status' => 1,
+    ]));
+    $warehouse = Editor::actAs($this->staff->id, fn (): Warehouse => Warehouse::create([
+        'kode' => 'GDG-FKT-PAY',
+        'nama' => 'Gudang Faktur Bayar',
+        'status' => ActiveFlag::Active,
+    ]));
+    $medicine = Editor::actAs($this->staff->id, fn (): Medicine => Medicine::create([
+        'kode' => 'OBT-FKT-PAY',
+        'nama' => 'Cefixime 100mg',
+        'status' => '1',
+    ]));
+
+    Auth::signIn($this->staff, menus: [Invoice::MENU_LINK]);
+
+    $created = $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => 'FKT-PAY-001',
+        'invoice_date' => '2026-12-01',
+        'due_date' => '2026-12-31',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Belum Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 10,
+            'price' => 10000,
+            'discount_type' => 'nominal',
+            'discount' => 0,
+            'margin' => 0.2,
+            'batch_number' => 'BATCH-PAY-1',
+            'expired_date' => '2028-12-31',
+        ]],
+    ])->assertCreated();
+
+    $invoiceId = $created->json('data.id');
+
+    // 1. Pembayaran sebagian (tetap Belum Lunas) & validasi jumlah melebihi total / tanggal pelunasan tidak valid
+    $this->patchJson(route('v1.logistics.invoices.payment', $invoiceId), [
+        'status' => 'Belum Lunas',
+        'paid_amount' => 150000,
+    ])->assertUnprocessable()->assertJsonValidationErrors(['paid_amount']);
+
+    $this->patchJson(route('v1.logistics.invoices.payment', $invoiceId), [
+        'status' => 'Lunas',
+        'paid_amount' => 50000,
+        'paid_at' => '2026-12-05',
+    ])->assertUnprocessable()->assertJsonValidationErrors(['paid_amount']);
+
+    $this->patchJson(route('v1.logistics.invoices.payment', $invoiceId), [
+        'status' => 'Belum Lunas',
+        'paid_amount' => 40000,
+        'due_date' => '2027-01-15',
+    ])->assertOk()
+        ->assertJsonPath('data.status', 'Belum Lunas')
+        ->assertJsonPath('data.paid_amount', 40000)
+        ->assertJsonPath('data.remaining_amount', 60000);
+
+    // 2. Lunasi faktur -> status menjadi Lunas dan summary terbarui
+    $this->patchJson(route('v1.logistics.invoices.payment', $invoiceId), [
+        'status' => 'Lunas',
+        'paid_amount' => 100000,
+        'paid_at' => '2026-12-10',
+    ])->assertOk()
+        ->assertJsonPath('data.status', 'Lunas')
+        ->assertJsonPath('data.paid_amount', 100000)
+        ->assertJsonPath('data.remaining_amount', 0)
+        ->assertJsonPath('data.paid_at', '2026-12-10')
+        ->assertJsonPath('data.due_date', null);
+
+    $this->getJson(route('v1.logistics.invoices.summary'))
+        ->assertOk()
+        ->assertJsonPath('data.paid_count', 1)
+        ->assertJsonPath('data.unpaid_count', 0);
+
+    // 3. Koreksi faktur sebelum stok bergerak (ubah qty 10 -> 15 dan tambah PPN 11%)
+    $this->putJson(route('v1.logistics.invoices.update', $invoiceId), [
+        'invoice_number' => 'FKT-PAY-001-REV',
+        'invoice_date' => '2026-12-01',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Lunas',
+        'tax_type' => 'ppn_11',
+        'notes' => 'Koreksi kuantitas dan PPN',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 15,
+            'price' => 10000,
+            'discount_type' => 'nominal',
+            'discount' => 0,
+            'margin' => 0.2,
+            'batch_number' => 'BATCH-PAY-1',
+            'expired_date' => '2028-12-31',
+        ]],
+    ])->assertOk()
+        ->assertJsonPath('data.invoice_number', 'FKT-PAY-001-REV')
+        ->assertJsonPath('data.total_amount', 166500)
+        ->assertJsonPath('data.paid_amount', 166500);
+
+    $activeStock = StockLog::query()->where('id_gudang', $warehouse->id)->where('status', 1)->sole();
+    expect($activeStock->qty)->toBe(15);
+
+    // 4. Ketika sebagian stok sudah bergerak, koreksi item/pajak ditolak (422) & hapus ditolak (409), tetapi metadata boleh diperbarui
+    $activeStock->update(['qty' => 12]);
+    $this->putJson(route('v1.logistics.invoices.update', $invoiceId), [
+        'invoice_number' => 'FKT-PAY-001-REV',
+        'invoice_date' => '2026-12-01',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 20,
+            'price' => 10000,
+            'discount_type' => 'nominal',
+            'discount' => 0,
+            'margin' => 0.2,
+            'batch_number' => 'BATCH-PAY-1',
+            'expired_date' => '2028-12-31',
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['items']);
+
+    $this->deleteJson(route('v1.logistics.invoices.destroy', $invoiceId))->assertConflict();
+
+    // 5. Faktur baru yang belum terpakai stoknya dapat dibatalkan/dihapus dan stoknya ikut terhapus
+    $unused = $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => 'FKT-DEL-001',
+        'invoice_date' => '2026-12-02',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 5,
+            'price' => 5000,
+            'discount_type' => 'nominal',
+            'discount' => 0,
+            'batch_number' => 'BATCH-DEL-1',
+            'expired_date' => '2028-12-31',
+        ]],
+    ])->assertCreated()->json('data.id');
+
+    $this->deleteJson(route('v1.logistics.invoices.destroy', $unused))->assertNoContent();
+    $this->getJson(route('v1.logistics.invoices.show', $unused))->assertNotFound();
+    expect(StockLog::query()->where('id_gudang', $warehouse->id)->where('status', 1)->count())->toBe(1);
+});

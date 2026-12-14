@@ -36,6 +36,29 @@ export const invoicesService = {
   },
 
   /**
+   * Memperbarui data / rincian faktur pada server.
+   */
+  async updateInvoice(id, payload) {
+    const response = await axios.put(`${BASE_URL}/${id}`, payload);
+    return response.data?.data ?? response.data;
+  },
+
+  /**
+   * Memperbarui status pelunasan / nominal pembayaran faktur.
+   */
+  async updateInvoicePayment(id, payload) {
+    const response = await axios.patch(`${BASE_URL}/${id}/payment`, payload);
+    return response.data?.data ?? response.data;
+  },
+
+  /**
+   * Menghapus / membatalkan faktur yang stoknya belum dipakai.
+   */
+  async deleteInvoice(id) {
+    await axios.delete(`${BASE_URL}/${id}`);
+  },
+
+  /**
    * Mengunduh ekspor CSV faktur terfilter dari server.
    */
   async exportCsv(params = {}) {

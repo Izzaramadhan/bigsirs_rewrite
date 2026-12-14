@@ -611,8 +611,9 @@ onUnmounted(() => {
                   Exp: <strong>{{ item.expiry_date }}</strong>
                 </span>
                 <span class="meta-sep">•</span>
-                <span class="meta-tag text-teal font-medium">
+                <span :class="['meta-tag font-medium', Number(item.selling_price) <= 0 ? 'text-danger' : 'text-teal']">
                   Harga: <strong>{{ formatRupiah(item.selling_price) }}</strong>
+                  <template v-if="Number(item.selling_price) <= 0"> (Belum ada harga jual)</template>
                 </span>
               </div>
             </li>

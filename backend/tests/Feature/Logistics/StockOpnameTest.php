@@ -346,3 +346,37 @@ it('menolak data atau saldo kedaluwarsa dan mengizinkan penghapusan draf tanpa m
     $this->postJson($base, [...$payload, 'system_quantity' => 14])->assertCreated();
     expect($stock->fresh()->qty)->toBe(14);
 });
+
+it('memisahkan identitas pencatat dan penerap ketika pengguna kedua menerapkan opname', function () {
+    $recorder = User::factory()->create(['nama' => 'Petugas Pencatat']);
+    $applier = User::factory()->create(['nama' => 'Kepala Gudang']);
+    $fixtures = seedOpnameFixtures($recorder);
+    $stock = $fixtures['stockSharedB'];
+    $base = '/api/v1/logistics/stock-opnames/counts';
+
+    Auth::signIn($recorder, menus: [StockLog::OPNAME_MENU_LINK]);
+    $id = $this->postJson($base, [
+        'stock_id' => $stock->id,
+        'system_quantity' => 15,
+        'counted_quantity' => 11,
+        'notes' => 'Hitung fisik shift pagi',
+    ])->assertCreated()
+        ->assertJsonPath('data.recorder_id', $recorder->id)
+        ->assertJsonPath('data.recorder_name', 'Petugas Pencatat')
+        ->assertJsonPath('data.applied_by_id', null)
+        ->json('data.id');
+
+    Auth::signIn($applier, menus: [StockLog::OPNAME_MENU_LINK]);
+    $this->postJson($base.'/'.$id.'/apply', ['version' => 1])
+        ->assertOk()
+        ->assertJsonPath('data.status', 'applied')
+        ->assertJsonPath('data.recorder_id', $recorder->id)
+        ->assertJsonPath('data.recorder_name', 'Petugas Pencatat')
+        ->assertJsonPath('data.applied_by_id', $applier->id)
+        ->assertJsonPath('data.applied_by_name', 'Kepala Gudang');
+
+    $this->getJson($base.'/'.$id)
+        ->assertOk()
+        ->assertJsonPath('data.recorder_id', $recorder->id)
+        ->assertJsonPath('data.applied_by_id', $applier->id);
+});

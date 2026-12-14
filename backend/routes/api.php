@@ -842,6 +842,9 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::get('invoices', [InvoiceController::class, 'index'])->name('invoices.index');
                 Route::post('invoices', [InvoiceController::class, 'store'])->name('invoices.store');
                 Route::get('invoices/{invoice}', [InvoiceController::class, 'show'])->name('invoices.show');
+                Route::put('invoices/{invoice}', [InvoiceController::class, 'update'])->name('invoices.update');
+                Route::patch('invoices/{invoice}/payment', [InvoiceController::class, 'updatePayment'])->name('invoices.payment');
+                Route::delete('invoices/{invoice}', [InvoiceController::class, 'destroy'])->name('invoices.destroy');
             });
         });
 
@@ -856,6 +859,15 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::get('mutations', [StockMutationController::class, 'index'])->name('mutations.index');
                 Route::post('mutations', [StockMutationController::class, 'store'])->name('mutations.store');
                 Route::get('mutations/{mutation}', [StockMutationController::class, 'show'])->name('mutations.show');
+                Route::put('mutations/{mutation}', [StockMutationController::class, 'update'])->name('mutations.update');
+                Route::delete('mutations/{mutation}', [StockMutationController::class, 'destroy'])->name('mutations.destroy');
+                Route::post('mutations/{mutation}/submit', [StockMutationController::class, 'submit'])->name('mutations.submit');
+                Route::post('mutations/{mutation}/approve', [StockMutationController::class, 'approve'])->name('mutations.approve');
+                Route::post('mutations/{mutation}/reject', [StockMutationController::class, 'reject'])->name('mutations.reject');
+                Route::post('mutations/{mutation}/ship', [StockMutationController::class, 'ship'])->name('mutations.ship');
+                Route::post('mutations/{mutation}/receive', [StockMutationController::class, 'receive'])->name('mutations.receive');
+                Route::post('mutations/{mutation}/cancel', [StockMutationController::class, 'cancel'])->name('mutations.cancel');
+                Route::post('mutations/{mutation}/reverse', [StockMutationController::class, 'reverse'])->name('mutations.reverse');
             });
         });
 

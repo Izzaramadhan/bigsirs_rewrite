@@ -142,6 +142,14 @@ function seedMutationFixtures(int $userId): array
     });
 }
 
+function completeMutationWorkflow(mixed $test, int $mutationId): void
+{
+    $test->postJson(route('v1.logistics.mutations.submit', $mutationId))->assertOk();
+    $test->postJson(route('v1.logistics.mutations.approve', $mutationId))->assertOk();
+    $test->postJson(route('v1.logistics.mutations.ship', $mutationId))->assertOk();
+    $test->postJson(route('v1.logistics.mutations.receive', $mutationId))->assertOk();
+}
+
 it('mengatur izin Mutasi, lookup stok gudang, dan lookup gudang sesuai izin menu', function (): void {
     $this->getJson(route('v1.logistics.mutations.index'))->assertUnauthorized();
     $this->getJson(route('v1.logistics.mutations.summary'))->assertUnauthorized();
@@ -237,6 +245,7 @@ it('memindahkan lot spesifik dan multi-lot FEFO dengan jumlah keluar sama dengan
         ],
     ])
         ->assertCreated()
+        ->assertJsonPath('data.workflow_status', 'draft')
         ->assertJsonPath('data.total_quantity', 9)
         ->assertJsonPath('data.item_count', 2)
         ->assertJsonCount(2, 'data.items');
@@ -253,10 +262,34 @@ it('memindahkan lot spesifik dan multi-lot FEFO dengan jumlah keluar sama dengan
         'status' => 1,
     ]);
 
-    expect($fixtures['lotA1']->fresh()->qty)->toBe(0)
-        ->and($fixtures['lotA2']->fresh()->qty)->toBe(5);
+    // Tahap draf -> ajukan -> setujui belum memindahkan stok
+    expect($fixtures['lotA1']->fresh()->qty)->toBe(4)
+        ->and($fixtures['lotA2']->fresh()->qty)->toBe(10);
 
-    // Lot tujuan tercipta dengan jumlah masuk sama dengan keluar (4 dan 5)
+    $this->postJson(route('v1.logistics.mutations.submit', $firstId))
+        ->assertOk()
+        ->assertJsonPath('data.workflow_status', 'pending_approval');
+    $this->postJson(route('v1.logistics.mutations.approve', $firstId))
+        ->assertOk()
+        ->assertJsonPath('data.workflow_status', 'approved');
+
+    expect($fixtures['lotA1']->fresh()->qty)->toBe(4)
+        ->and($fixtures['lotA2']->fresh()->qty)->toBe(10);
+
+    // Kirim barang memotong saldo gudang asal secara atomik tanpa langsung masuk ke tujuan
+    $this->postJson(route('v1.logistics.mutations.ship', $firstId))
+        ->assertOk()
+        ->assertJsonPath('data.workflow_status', 'shipped');
+
+    expect($fixtures['lotA1']->fresh()->qty)->toBe(0)
+        ->and($fixtures['lotA2']->fresh()->qty)->toBe(5)
+        ->and(StockLog::query()->where('id_gudang', $fixtures['targetWarehouse']->id)->count())->toBe(0);
+
+    // Konfirmasi penerimaan menambah lot tujuan dengan jumlah masuk sama dengan keluar (4 dan 5)
+    $this->postJson(route('v1.logistics.mutations.receive', $firstId))
+        ->assertOk()
+        ->assertJsonPath('data.workflow_status', 'received');
+
     $this->assertDatabaseHas('lgs_log_stok', [
         'id_lgs_faktur_detail' => $fixtures['lotA1']->id_lgs_faktur_detail,
         'id_gudang' => $fixtures['targetWarehouse']->id,
@@ -271,7 +304,7 @@ it('memindahkan lot spesifik dan multi-lot FEFO dengan jumlah keluar sama dengan
     ]);
 
     // 2. Mutasi lot spesifik lotA2 lagi sebesar 2 -> menambah lotA2 di targetWarehouse dari 5 menjadi 7 (tidak menduplikasi baris stok)
-    $this->postJson(route('v1.logistics.mutations.store'), [
+    $second = $this->postJson(route('v1.logistics.mutations.store'), [
         'mutation_date' => '2026-12-09',
         'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
         'target_warehouse_id' => $fixtures['targetWarehouse']->id,
@@ -283,6 +316,8 @@ it('memindahkan lot spesifik dan multi-lot FEFO dengan jumlah keluar sama dengan
             ],
         ],
     ])->assertCreated();
+
+    completeMutationWorkflow($this, $second->json('data.id'));
 
     expect($fixtures['lotA2']->fresh()->qty)->toBe(3);
 
@@ -377,7 +412,7 @@ it('menolak validasi 422, klik ganda melebihi stok, lot gudang lain, kuantitas p
         ->and($fixtures['lotB1']->fresh()->qty)->toBe(8)
         ->and($fixtures['lotA1']->fresh()->qty)->toBe(4);
 
-    // Simulasi klik ganda: request 1 ambil 6 dari lotB1 (sisa 2), request 2 dengan qty 6 ditolak 422
+    // Simulasi dua mutasi bersaing pada lot sama: mutasi 1 kirim 6 dari lotB1 (sisa 2), mutasi 2 kirim 6 ditolak 422
     $payloadDoubleClick = [
         'mutation_date' => '2026-12-09',
         'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
@@ -389,10 +424,18 @@ it('menolak validasi 422, klik ganda melebihi stok, lot gudang lain, kuantitas p
         ]],
     ];
 
-    $this->postJson(route('v1.logistics.mutations.store'), $payloadDoubleClick)->assertCreated();
-    $this->postJson(route('v1.logistics.mutations.store'), $payloadDoubleClick)
+    $firstDouble = $this->postJson(route('v1.logistics.mutations.store'), $payloadDoubleClick)->assertCreated();
+    $secondDouble = $this->postJson(route('v1.logistics.mutations.store'), $payloadDoubleClick)->assertCreated();
+
+    $this->postJson(route('v1.logistics.mutations.submit', $firstDouble->json('data.id')))->assertOk();
+    $this->postJson(route('v1.logistics.mutations.approve', $firstDouble->json('data.id')))->assertOk();
+    $this->postJson(route('v1.logistics.mutations.submit', $secondDouble->json('data.id')))->assertOk();
+    $this->postJson(route('v1.logistics.mutations.approve', $secondDouble->json('data.id')))->assertOk();
+
+    $this->postJson(route('v1.logistics.mutations.ship', $firstDouble->json('data.id')))->assertOk();
+    $this->postJson(route('v1.logistics.mutations.ship', $secondDouble->json('data.id')))
         ->assertUnprocessable()
-        ->assertJsonValidationErrors(['items.0.quantity']);
+        ->assertJsonValidationErrors(['items']);
 
     expect($fixtures['lotB1']->fresh()->qty)->toBe(2);
 });
@@ -413,7 +456,7 @@ it('memfilter daftar, detail, summary konsisten, ekspor CSV bebas formula inject
         ]],
     ])->assertCreated();
 
-    $this->postJson(route('v1.logistics.mutations.store'), [
+    $second = $this->postJson(route('v1.logistics.mutations.store'), [
         'mutation_date' => '2026-12-05',
         'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
         'target_warehouse_id' => $fixtures['thirdWarehouse']->id,
@@ -424,6 +467,9 @@ it('memfilter daftar, detail, summary konsisten, ekspor CSV bebas formula inject
             'quantity' => 2,
         ]],
     ])->assertCreated();
+
+    completeMutationWorkflow($this, $first->json('data.id'));
+    completeMutationWorkflow($this, $second->json('data.id'));
 
     // Detail endpoint
     $this->getJson(route('v1.logistics.mutations.show', $first->json('data.id')))
@@ -524,12 +570,33 @@ it('mencegah pemindahan stok ganda saat retry dengan kunci idempotensi meski sal
 
     expect($secondRes->json('data.id'))->toBe($firstRes->json('data.id'))
         ->and(StockMutation::query()->count())->toBe(1)
-        ->and($fixtures['lotB1']->fresh()->qty)->toBe(6);
+        ->and($fixtures['lotB1']->fresh()->qty)->toBe(8);
 
     $this->assertDatabaseHas('lgs_mutasi_idempotency', [
         'id_user' => $this->staff->id,
         'id_mutasi' => $firstRes->json('data.id'),
     ]);
+
+    $mutId = $firstRes->json('data.id');
+    $this->postJson(route('v1.logistics.mutations.submit', $mutId))->assertOk();
+    $this->postJson(route('v1.logistics.mutations.approve', $mutId))->assertOk();
+    $this->postJson(route('v1.logistics.mutations.ship', $mutId))
+        ->assertOk()
+        ->assertJsonPath('data.workflow_status', 'shipped');
+    // Retry ship harus idempoten (tidak memotong stok 2 kali)
+    $this->postJson(route('v1.logistics.mutations.ship', $mutId))
+        ->assertOk()
+        ->assertJsonPath('data.workflow_status', 'shipped');
+
+    expect($fixtures['lotB1']->fresh()->qty)->toBe(6);
+
+    $this->postJson(route('v1.logistics.mutations.receive', $mutId))
+        ->assertOk()
+        ->assertJsonPath('data.workflow_status', 'received');
+    // Retry receive harus idempoten (tidak menambah stok tujuan 2 kali)
+    $this->postJson(route('v1.logistics.mutations.receive', $mutId))
+        ->assertOk()
+        ->assertJsonPath('data.workflow_status', 'received');
 
     $targetStock = StockLog::query()
         ->where('id_gudang', $fixtures['targetWarehouse']->id)
@@ -665,6 +732,8 @@ it('mencegah pemindahan stok ganda saat retry dengan kunci idempotensi meski sal
                 'quantity' => 2,
             ]],
         ])->assertCreated();
+
+    completeMutationWorkflow($this, $splitRes->json('data.id'));
 
     $splitShow = $this->getJson(route('v1.logistics.mutations.show', $splitRes->json('data.id')))->assertOk();
     $splitSummary = $this->getJson(route('v1.logistics.mutations.summary', ['search' => 'Pilih lot mahal 9000']))->assertOk();
@@ -896,4 +965,178 @@ it('tetap menghitung harga lot tersimpan jika rincian faktur sudah hilang', func
     $this->getJson(route('v1.logistics.mutations.summary'))
         ->assertOk()
         ->assertJsonPath('data.estimated_value', 18000);
+});
+
+it('mendukung edit dan hapus draf, penolakan, pembatalan dari status dikirim, transaksi pembalik, dan log riwayat status', function (): void {
+    $fixtures = seedMutationFixtures($this->staff->id);
+    Auth::signIn($this->staff, menus: [StockMutation::MENU_LINK]);
+
+    // 1. Draf dapat diperbarui dan dihapus tanpa mengubah stok
+    $draft = $this->postJson(route('v1.logistics.mutations.store'), [
+        'mutation_date' => '2026-12-09',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['targetWarehouse']->id,
+        'notes' => 'Draf awal',
+        'items' => [[
+            'warehouse_stock_id' => $fixtures['lotA1']->id,
+            'medicine_id' => $fixtures['medicineA']->id,
+            'quantity' => 2,
+        ]],
+    ])->assertCreated();
+
+    $draftId = $draft->json('data.id');
+
+    $this->putJson(route('v1.logistics.mutations.update', $draftId), [
+        'mutation_date' => '2026-12-10',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['targetWarehouse']->id,
+        'notes' => 'Draf direvisi',
+        'items' => [[
+            'warehouse_stock_id' => $fixtures['lotA1']->id,
+            'medicine_id' => $fixtures['medicineA']->id,
+            'quantity' => 3,
+        ]],
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.notes', 'Draf direvisi')
+        ->assertJsonPath('data.total_quantity', 3);
+
+    $this->deleteJson(route('v1.logistics.mutations.destroy', $draftId))->assertNoContent();
+    $this->assertDatabaseHas('lgs_mutasi', ['id' => $draftId, 'status' => 0]);
+
+    // 2. Pengajuan dapat ditolak dengan alasan
+    $rejectMut = $this->postJson(route('v1.logistics.mutations.store'), [
+        'mutation_date' => '2026-12-10',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['targetWarehouse']->id,
+        'items' => [[
+            'warehouse_stock_id' => $fixtures['lotA1']->id,
+            'medicine_id' => $fixtures['medicineA']->id,
+            'quantity' => 2,
+        ]],
+    ])->assertCreated();
+    $rejectId = $rejectMut->json('data.id');
+
+    $this->postJson(route('v1.logistics.mutations.submit', $rejectId))->assertOk();
+    $this->postJson(route('v1.logistics.mutations.reject', $rejectId), [
+        'reason' => 'Jumlah melebihi kebutuhan mingguan',
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.workflow_status', 'rejected')
+        ->assertJsonPath('data.reject_reason', 'Jumlah melebihi kebutuhan mingguan');
+
+    // 3. Pembatalan setelah dikirim mengembalikan stok gudang asal
+    $cancelMut = $this->postJson(route('v1.logistics.mutations.store'), [
+        'mutation_date' => '2026-12-10',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['targetWarehouse']->id,
+        'items' => [[
+            'warehouse_stock_id' => $fixtures['lotB1']->id,
+            'medicine_id' => $fixtures['medicineB']->id,
+            'quantity' => 5,
+        ]],
+    ])->assertCreated();
+    $cancelId = $cancelMut->json('data.id');
+
+    $this->postJson(route('v1.logistics.mutations.submit', $cancelId))->assertOk();
+    $this->postJson(route('v1.logistics.mutations.approve', $cancelId))->assertOk();
+    $this->postJson(route('v1.logistics.mutations.ship', $cancelId))->assertOk();
+    expect($fixtures['lotB1']->fresh()->qty)->toBe(3);
+
+    $this->postJson(route('v1.logistics.mutations.cancel', $cancelId), [
+        'reason' => 'Pengiriman dibatalkan karena kesalahan alamat',
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.workflow_status', 'cancelled')
+        ->assertJsonPath('data.cancel_reason', 'Pengiriman dibatalkan karena kesalahan alamat');
+
+    expect($fixtures['lotB1']->fresh()->qty)->toBe(8);
+
+    // 4. Transaksi pembalik setelah diterima mengembalikan stok dari tujuan ke asal + log status lengkap
+    $revOrigin = $this->postJson(route('v1.logistics.mutations.store'), [
+        'mutation_date' => '2026-12-10',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['targetWarehouse']->id,
+        'notes' => 'Mutasi yang akan dibalik',
+        'items' => [[
+            'warehouse_stock_id' => $fixtures['lotB1']->id,
+            'medicine_id' => $fixtures['medicineB']->id,
+            'quantity' => 4,
+        ]],
+    ])->assertCreated();
+    $originId = $revOrigin->json('data.id');
+
+    completeMutationWorkflow($this, $originId);
+
+    $targetLotB = StockLog::query()
+        ->where('id_gudang', $fixtures['targetWarehouse']->id)
+        ->where('id_lgs_faktur_detail', $fixtures['lotB1']->id_lgs_faktur_detail)
+        ->firstOrFail();
+
+    expect($fixtures['lotB1']->fresh()->qty)->toBe(4)
+        ->and($targetLotB->qty)->toBe(4);
+
+    $reversalRes = $this->postJson(route('v1.logistics.mutations.reverse', $originId), [
+        'reason' => 'Retur kelebihan distribusi',
+    ])
+        ->assertCreated()
+        ->assertJsonPath('data.workflow_status', 'received')
+        ->assertJsonPath('data.reversed_mutation_id', $originId)
+        ->assertJsonPath('data.reversal_reason', 'Retur kelebihan distribusi');
+
+    $reversalId = $reversalRes->json('data.id');
+
+    expect($fixtures['lotB1']->fresh()->qty)->toBe(8)
+        ->and($targetLotB->fresh()->qty)->toBe(0);
+
+    // Reversal ulang pada mutasi yang sama idempoten mengembalikan mutasi pembalik yg sama (200) tanpa stok ganda
+    $this->postJson(route('v1.logistics.mutations.reverse', $originId), [
+        'reason' => 'Retur ulang',
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.id', $reversalId);
+
+    expect($fixtures['lotB1']->fresh()->qty)->toBe(8);
+
+    // Mutasi pembalik tidak dapat dibalik kembali
+    $this->postJson(route('v1.logistics.mutations.reverse', $reversalId), [
+        'reason' => 'Coba balik mutasi pembalik',
+    ])->assertConflict();
+
+    $originShow = $this->getJson(route('v1.logistics.mutations.show', $originId))
+        ->assertOk()
+        ->assertJsonPath('data.reversal_mutation_id', $reversalId);
+    expect(count($originShow->json('data.status_logs')))->toBeGreaterThanOrEqual(5);
+
+    // Filter workflow_status & penolakan reversal bila stok tujuan tidak mencukupi
+    $insufficientMut = $this->postJson(route('v1.logistics.mutations.store'), [
+        'mutation_date' => '2026-12-10',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['targetWarehouse']->id,
+        'items' => [[
+            'warehouse_stock_id' => $fixtures['lotA1']->id,
+            'medicine_id' => $fixtures['medicineA']->id,
+            'quantity' => 3,
+        ]],
+    ])->assertCreated();
+    $insufficientId = $insufficientMut->json('data.id');
+    completeMutationWorkflow($this, $insufficientId);
+
+    $targetLotA1 = StockLog::query()
+        ->where('id_gudang', $fixtures['targetWarehouse']->id)
+        ->where('id_lgs_faktur_detail', $fixtures['lotA1']->id_lgs_faktur_detail)
+        ->firstOrFail();
+    Editor::actAs($this->staff->id, static function () use ($targetLotA1): void {
+        $targetLotA1->qty = 1;
+        $targetLotA1->save();
+    });
+
+    $this->postJson(route('v1.logistics.mutations.reverse', $insufficientId), [
+        'reason' => 'Stok tujuan sudah terpakai sebagian',
+    ])->assertUnprocessable();
+
+    $this->getJson(route('v1.logistics.mutations.index', ['workflow_status' => 'cancelled']))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $cancelId);
 });

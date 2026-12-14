@@ -51,6 +51,30 @@ export function normalizeMutation(mut) {
     totalValue: mut.total_value ?? mut.totalValue ?? null,
     createdBy: mut.created_by ?? mut.createdBy ?? null,
     status: mut.status ?? 1,
+    workflowStatus: mut.workflow_status ?? mut.workflowStatus ?? 'historical',
+    statusLabel: mut.status_label ?? mut.statusLabel ?? 'Historis',
+    submittedAt: mut.submitted_at ?? mut.submittedAt ?? null,
+    submittedByName: mut.submitted_by_name ?? mut.submittedByName ?? null,
+    approvedAt: mut.approved_at ?? mut.approvedAt ?? null,
+    approvedByName: mut.approved_by_name ?? mut.approvedByName ?? null,
+    shippedAt: mut.shipped_at ?? mut.shippedAt ?? null,
+    shippedByName: mut.shipped_by_name ?? mut.shippedByName ?? null,
+    receivedAt: mut.received_at ?? mut.receivedAt ?? null,
+    receivedByName: mut.received_by_name ?? mut.receivedByName ?? null,
+    rejectedAt: mut.rejected_at ?? mut.rejectedAt ?? null,
+    rejectedByName: mut.rejected_by_name ?? mut.rejectedByName ?? null,
+    rejectReason: mut.reject_reason ?? mut.rejectReason ?? null,
+    cancelledAt: mut.cancelled_at ?? mut.cancelledAt ?? null,
+    cancelledByName: mut.cancelled_by_name ?? mut.cancelledByName ?? null,
+    cancelReason: mut.cancel_reason ?? mut.cancelReason ?? null,
+    reversedMutationId: mut.reversed_mutation_id ?? mut.reversedMutationId ?? null,
+    reversalMutationId: mut.reversal_mutation_id ?? mut.reversalMutationId ?? null,
+    reversalReason: mut.reversal_reason ?? mut.reversalReason ?? null,
+    statusLogs: Array.isArray(mut.status_logs)
+      ? mut.status_logs
+      : Array.isArray(mut.statusLogs)
+        ? mut.statusLogs
+        : [],
     items: rawItems.map(normalizeMutationItem),
   };
 }
@@ -112,6 +136,7 @@ export function useMutations() {
     endDate: '',
     sourceWarehouseId: '',
     targetWarehouseId: '',
+    workflowStatus: '',
     keyword: '',
   });
 
@@ -147,6 +172,7 @@ export function useMutations() {
     end_date: appliedFilters.endDate || undefined,
     source_warehouse_id: appliedFilters.sourceWarehouseId || undefined,
     target_warehouse_id: appliedFilters.targetWarehouseId || undefined,
+    workflow_status: appliedFilters.workflowStatus || undefined,
   });
 
   const fetchWarehouses = async () => {
@@ -274,6 +300,61 @@ export function useMutations() {
     }
   };
 
+  const runWorkflowAction = async (actionFn, fallbackMessage) => {
+    submitting.value = true;
+    try {
+      const res = await actionFn();
+      await Promise.all([fetchMutations(), fetchSummary()]);
+      return { success: true, data: res ? normalizeMutation(res?.data ?? res) : null };
+    } catch (err) {
+      const validationErrors = err.response?.data?.errors || null;
+      const message = err.response?.data?.message || err.message || fallbackMessage;
+      return { success: false, error: err, errors: validationErrors, message };
+    } finally {
+      submitting.value = false;
+    }
+  };
+
+  const deleteMutation = (id) => runWorkflowAction(
+    () => mutationsService.deleteMutation(id),
+    'Gagal menghapus draf mutasi.'
+  );
+
+  const submitMutation = (id) => runWorkflowAction(
+    () => mutationsService.submitMutation(id),
+    'Gagal mengajukan persetujuan mutasi.'
+  );
+
+  const approveMutation = (id) => runWorkflowAction(
+    () => mutationsService.approveMutation(id),
+    'Gagal menyetujui mutasi.'
+  );
+
+  const rejectMutation = (id, reason) => runWorkflowAction(
+    () => mutationsService.rejectMutation(id, reason),
+    'Gagal menolak mutasi.'
+  );
+
+  const shipMutation = (id) => runWorkflowAction(
+    () => mutationsService.shipMutation(id),
+    'Gagal mengirim barang mutasi.'
+  );
+
+  const receiveMutation = (id) => runWorkflowAction(
+    () => mutationsService.receiveMutation(id),
+    'Gagal mengonfirmasi penerimaan mutasi.'
+  );
+
+  const cancelMutation = (id, reason) => runWorkflowAction(
+    () => mutationsService.cancelMutation(id, reason),
+    'Gagal membatalkan mutasi.'
+  );
+
+  const reverseMutation = (id, reason) => runWorkflowAction(
+    () => mutationsService.reverseMutation(id, reason),
+    'Gagal membuat transaksi pembalik mutasi.'
+  );
+
   const getMutationDetail = async (id) => {
     const reqId = ++latestDetailReq;
     detailLoading.value = true;
@@ -351,6 +432,14 @@ export function useMutations() {
     applyFilters,
     resetFilters,
     addMutation,
+    deleteMutation,
+    submitMutation,
+    approveMutation,
+    rejectMutation,
+    shipMutation,
+    receiveMutation,
+    cancelMutation,
+    reverseMutation,
     getMutationDetail,
     exportMutationsCsv,
   };

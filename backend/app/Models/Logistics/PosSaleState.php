@@ -14,13 +14,15 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int|null $customer_id
  * @property string $status
  * @property string|null $payment_method
+ * @property float|null $paid_amount
+ * @property float|null $change_amount
  * @property string|null $cancel_reason
  * @property CarbonInterface|null $completed_at
  * @property CarbonInterface|null $cancelled_at
  * @property-read Employee|null $customer
  */
 #[Table('lgs_pos_sale_states', key: 'id_lgs_pengeluaran', keyType: 'int', incrementing: false, timestamps: false)]
-#[Fillable(['id_lgs_pengeluaran', 'customer_id', 'status', 'payment_method', 'cancel_reason', 'completed_at', 'cancelled_at'])]
+#[Fillable(['id_lgs_pengeluaran', 'customer_id', 'status', 'payment_method', 'paid_amount', 'change_amount', 'cancel_reason', 'completed_at', 'cancelled_at'])]
 final class PosSaleState extends Model
 {
     public const DRAFT = 'draft';
@@ -36,6 +38,8 @@ final class PosSaleState extends Model
     {
         return [
             'customer_id' => 'integer',
+            'paid_amount' => 'float',
+            'change_amount' => 'float',
             'completed_at' => 'datetime',
             'cancelled_at' => 'datetime',
         ];

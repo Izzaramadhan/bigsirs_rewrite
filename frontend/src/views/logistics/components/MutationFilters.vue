@@ -36,6 +36,7 @@ const localFilters = reactive({
   endDate: props.filters.endDate || '',
   sourceWarehouseId: props.filters.sourceWarehouseId || props.filters.sourceWarehouse || '',
   targetWarehouseId: props.filters.targetWarehouseId || props.filters.targetWarehouse || '',
+  workflowStatus: props.filters.workflowStatus || '',
   keyword: props.filters.keyword || ''
 });
 
@@ -47,6 +48,7 @@ watch(
       endDate: newVal.endDate || '',
       sourceWarehouseId: newVal.sourceWarehouseId || newVal.sourceWarehouse || '',
       targetWarehouseId: newVal.targetWarehouseId || newVal.targetWarehouse || '',
+      workflowStatus: newVal.workflowStatus || '',
       keyword: newVal.keyword || ''
     });
   },
@@ -62,6 +64,7 @@ const handleReset = () => {
   localFilters.endDate = '';
   localFilters.sourceWarehouseId = '';
   localFilters.targetWarehouseId = '';
+  localFilters.workflowStatus = '';
   localFilters.keyword = '';
   emit('reset');
 };
@@ -162,6 +165,28 @@ const handleReset = () => {
               class="form-input with-icon"
               placeholder="Cari nomor mutasi atau catatan keperluan"
             />
+          </div>
+        </div>
+
+        <!-- Field 5: Status Alur -->
+        <div class="form-group">
+          <label class="form-label" for="filter-status">Status Alur</label>
+          <div class="select-wrapper">
+            <select
+              id="filter-status"
+              v-model="localFilters.workflowStatus"
+              class="form-select"
+            >
+              <option value="">Semua Status</option>
+              <option value="draft">Draf</option>
+              <option value="pending_approval">Menunggu Persetujuan</option>
+              <option value="approved">Disetujui</option>
+              <option value="shipped">Dikirim</option>
+              <option value="received">Diterima</option>
+              <option value="rejected">Ditolak</option>
+              <option value="cancelled">Dibatalkan</option>
+              <option value="historical">Historis</option>
+            </select>
           </div>
         </div>
       </div>

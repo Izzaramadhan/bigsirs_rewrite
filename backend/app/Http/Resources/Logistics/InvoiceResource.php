@@ -45,6 +45,7 @@ final class InvoiceResource extends JsonResource
             'tax_amount' => (float) ($invoice->ppn ?? 0),
             'total_amount' => (float) $invoice->total,
             'paid_amount' => $paidAmount,
+            'remaining_amount' => $isPaid ? 0.0 : max(0.0, round((float) $invoice->total - $paidAmount, 2)),
             'paid_at' => $isPaid ? $invoice->formattedPaidAt() : null,
             'notes' => ($invoice->keterangan === null || $invoice->keterangan === '') ? null : $invoice->keterangan,
             'items' => InvoiceDetailResource::collection($this->whenLoaded('items')),

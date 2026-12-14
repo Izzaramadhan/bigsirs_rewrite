@@ -13,6 +13,9 @@ vi.mock('@/services/logistics/invoices.service', () => ({
     getSummary: vi.fn(),
     getInvoice: vi.fn(),
     createInvoice: vi.fn(),
+    updateInvoice: vi.fn(),
+    updateInvoicePayment: vi.fn(),
+    deleteInvoice: vi.fn(),
     exportCsv: vi.fn(),
     getSuppliersLookup: vi.fn(),
     getMedicinesLookup: vi.fn(),
@@ -440,6 +443,118 @@ describe('Logistics Faktur (Invoice) Module', () => {
       expect(wrapper.text()).toContain('Gagal memuat detail faktur.');
       await wrapper.find('button.btn-outline').trigger('click');
       expect(wrapper.emitted('retry')).toBeTruthy();
+    });
+
+    it('supports updating unpaid invoice to Lunas, opening correction edit, and deleting invoice', async () => {
+      const sampleInvoice = {
+        id: 10,
+        invoiceNumber: 'FKT-2026-010',
+        invoiceDate: '2026-12-01',
+        dueDate: '2026-12-31',
+        supplierId: 1,
+        supplierName: 'PT Kimia Farma',
+        warehouseId: 1,
+        warehouseName: 'Gudang Utama',
+        status: 'Belum Lunas',
+        taxType: 'non_tax',
+        subtotalAmount: 100000,
+        discountAmount: 0,
+        taxAmount: 0,
+        totalAmount: 100000,
+        paidAmount: 0,
+        remainingAmount: 100000,
+        items: [],
+      };
+
+      const wrapper = mount(InvoiceDetailModal, {
+        props: {
+          isOpen: true,
+          invoice: sampleInvoice,
+          formatRupiah: (v) => `Rp ${v}`,
+          formatDateIndo: (d) => d,
+          isOverdue: () => false,
+          getDueStatusText: () => '',
+        },
+        global: { stubs: { teleport: true } },
+      });
+
+      await wrapper.findAll('button').find((b) => b.text() === 'Perbarui Pembayaran').trigger('click');
+      await wrapper.find('button.btn-quick-settle').trigger('click');
+      await wrapper.find('#invoice-payment-form').trigger('submit');
+
+      expect(wrapper.emitted('update-payment')).toBeTruthy();
+      expect(wrapper.emitted('update-payment')[0][0]).toMatchObject({
+        status: 'Lunas',
+        paidAmount: 100000,
+      });
+
+      await wrapper.findAll('button').find((b) => b.text() === 'Koreksi Faktur').trigger('click');
+      expect(wrapper.emitted('edit')).toBeTruthy();
+
+      await wrapper.findAll('button').find((b) => b.text() === 'Batalkan Faktur').trigger('click');
+      await wrapper.find('button.btn-danger-action').trigger('click');
+      expect(wrapper.emitted('delete')).toBeTruthy();
+    });
+  });
+
+  describe('InvoiceView Workflow Actions', () => {
+    it('wires payment update, invoice correction, and deletion through invoicesService', async () => {
+      invoicesService.getInvoice.mockResolvedValueOnce({
+        id: 10,
+        invoice_number: 'FKT-2026-010',
+        invoice_date: '2026-12-01',
+        due_date: '2026-12-31',
+        supplier_id: 1,
+        supplier_name: 'PT Kimia Farma',
+        warehouse_id: 1,
+        warehouse_name: 'Gudang Utama',
+        status: 'Belum Lunas',
+        tax_type: 'non_tax',
+        total_amount: 100000,
+        paid_amount: 0,
+        remaining_amount: 100000,
+        items: [
+          {
+            id: 1,
+            medicine_id: 5,
+            medicine_name: 'Paracetamol',
+            quantity: 10,
+            price: 10000,
+            discount_type: 'percentage',
+            discount: 0,
+            margin: 0.28,
+            batch_number: 'B1',
+            expired_date: '2028-01-01',
+            subtotal: 100000,
+          },
+        ],
+      });
+      invoicesService.updateInvoicePayment.mockResolvedValueOnce({
+        id: 10,
+        invoice_number: 'FKT-2026-010',
+        status: 'Lunas',
+        total_amount: 100000,
+        paid_amount: 100000,
+        remaining_amount: 0,
+        paid_at: '2026-12-14',
+        items: [],
+      });
+
+      const wrapper = mount(InvoiceView, { global: { stubs: { teleport: true } } });
+      await flushPromises();
+
+      wrapper.findComponent(InvoiceTable).vm.$emit('view', { id: 10 });
+      await flushPromises();
+
+      const detail = wrapper.findComponent(InvoiceDetailModal);
+      detail.vm.$emit('update-payment', { status: 'Lunas', paidAmount: 100000, paidAt: '2026-12-14' });
+      await flushPromises();
+
+      expect(invoicesService.updateInvoicePayment).toHaveBeenCalledWith(10, expect.objectContaining({
+        status: 'Lunas',
+        paid_amount: 100000,
+        paid_at: '2026-12-14',
+      }));
     });
   });
 });

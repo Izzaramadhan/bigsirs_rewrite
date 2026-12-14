@@ -234,8 +234,8 @@ export function usePosSales() {
     () => posSalesService.deleteItem(id, itemId),
     'Gagal menghapus sediaan dari transaksi.'
   );
-  const finalizeSale = (id, paymentMethod) => writeSale(
-    () => posSalesService.finalizePosSale(id, paymentMethod),
+  const finalizeSale = (id, paymentInput) => writeSale(
+    () => posSalesService.finalizePosSale(id, paymentInput),
     'Gagal menyelesaikan penjualan.'
   );
   const voidSale = (id, reason) => writeSale(

@@ -369,7 +369,7 @@ it('mencari pembeli pegawai aktif dan menyimpan identitas dari referensi tanpa m
     $this->getJson(route('v1.logistics.pos-sales.show', $legacy->id))
         ->assertOk()->assertJsonPath('data.customer_id', null)->assertJsonPath('data.buyer_name', $legacy->pembeli);
     $legacy->posSaleState()->create(['status' => 'draft']);
-    $this->postJson(route('v1.logistics.pos-sales.finalize', $legacy->id), ['payment_method' => 'tunai'])
+    $this->postJson(route('v1.logistics.pos-sales.finalize', $legacy->id), ['payment_method' => 'tunai', 'paid_amount' => 10000])
         ->assertUnprocessable()->assertJsonValidationErrors('customer_id');
     expect($fixtures['validStock']->fresh()->qty)->toBe(50);
 });
@@ -388,7 +388,7 @@ it('mengubah draf, mencatat harga penjualan, dan membatalkan tanpa mengembalikan
         'customer_id' => $fixtures['employee']->id,
     ])->assertOk()->assertJsonPath('data.buyer_name', 'Apt. Kasir POS')->assertJsonPath('data.sale_date', '2026-12-10');
 
-    $payment = ['payment_method' => 'tunai'];
+    $payment = ['payment_method' => 'tunai', 'paid_amount' => 5000];
     $finalize = route('v1.logistics.pos-sales.finalize', $draft);
     $this->postJson($finalize, $payment)->assertUnprocessable()->assertJsonValidationErrors('items');
     $this->postJson(route('v1.logistics.pos-sales.items.store', $draft), [
@@ -413,10 +413,19 @@ it('mengubah draf, mencatat harga penjualan, dan membatalkan tanpa mengembalikan
     $this->getJson($summary)->assertOk()->assertJsonPath('data.total_transactions', 0);
     expect($fixtures['validStock']->fresh()->qty)->toBe(50);
 
+    // Validasi nominal bayar wajib dan tidak kurang dari total (4500)
+    $this->postJson($finalize, ['payment_method' => 'tunai'])
+        ->assertUnprocessable()->assertJsonValidationErrors('paid_amount');
+    $this->postJson($finalize, ['payment_method' => 'tunai', 'paid_amount' => 4000])
+        ->assertUnprocessable()->assertJsonValidationErrors('paid_amount');
+    expect($fixtures['validStock']->fresh()->qty)->toBe(50);
+
     $this->postJson($finalize, $payment)->assertOk()
         ->assertJsonPath('data.status', 'completed')
         ->assertJsonPath('data.payment_method', 'tunai')
         ->assertJsonPath('data.total_amount', 4500)
+        ->assertJsonPath('data.paid_amount', 5000)
+        ->assertJsonPath('data.change_amount', 500)
         ->assertJsonPath('data.price_is_estimated', false);
     $this->postJson($finalize, $payment)->assertOk()->assertJsonPath('data.id', $draft);
     expect($fixtures['validStock']->fresh()->qty)->toBe(47);
@@ -582,4 +591,71 @@ it('menyamakan perhitungan total daftar, detail, ringkasan, dan CSV ketika harga
         ->and((float) $orphanSummary->json('data.total_items_sold'))->toBe(8.5)
         ->and((float) $orphanDetail->json('data.total_amount'))->toBe(1500.0)
         ->and((float) $orphanSummary->json('data.total_sales'))->toBe(1500.0);
+});
+
+it('menolak penambahan dan finalisasi item Penjualan Bebas ketika harga lot dan master sama-sama Rp0', function () {
+    $user = User::factory()->create();
+    $fixtures = seedPosSaleFixtures($user);
+    Auth::signIn($user, menus: [GoodsIssue::POS_SALE_MENU_LINK]);
+
+    $zeroStock = Editor::actAs($user->id, static function () use ($fixtures): StockLog {
+        $med = new Medicine([
+            'kode' => 'OBT-ZERO-POS',
+            'nama' => 'Obat Tanpa Harga',
+            'status' => '1',
+        ]);
+        $med->harga_jual = 0;
+        $med->save();
+        $invoice = Invoice::query()->firstOrFail();
+        $detail = InvoiceDetail::create([
+            'id_lgs_faktur' => $invoice->id,
+            'id_obat' => $med->id,
+            'qty' => 10,
+            'harga_beli' => 0,
+            'ed' => '2029-12-31',
+            'batch' => 'BATCH-ZERO-PRICE',
+            'status' => 1,
+        ]);
+
+        return StockLog::create([
+            'id_lgs_faktur_detail' => $detail->id,
+            'id_gudang' => $fixtures['mainWarehouse']->id,
+            'qty' => 10,
+            'tanggal_transaksi' => '2026-12-01 09:00:00',
+            'harga_jual' => 0,
+            'status' => 1,
+        ]);
+    });
+
+    $draft = $this->postJson(route('v1.logistics.pos-sales.store'), [
+        'transaction_date' => '2026-12-09',
+        'customer_id' => $fixtures['employee']->id,
+    ])->assertCreated()->json('data.id');
+
+    $this->postJson(route('v1.logistics.pos-sales.items.store', $draft), [
+        'warehouse_stock_id' => $zeroStock->id,
+        'quantity' => 2,
+    ])->assertUnprocessable()->assertJsonValidationErrors('warehouse_stock_id');
+
+    // Simulasikan lot yang awalnya berharga 1500 lalu diturunkan menjadi 0 sebelum finalisasi
+    $lineId = $this->postJson(route('v1.logistics.pos-sales.items.store', $draft), [
+        'warehouse_stock_id' => $fixtures['validStock']->id,
+        'quantity' => 2,
+    ])->assertCreated()->json('data.id');
+
+    Editor::actAs($user->id, static function () use ($fixtures): void {
+        $med = $fixtures['validStock']->fakturDetail->medicine;
+        $med->harga_jual = 0;
+        $med->save();
+        $fixtures['validStock']->update(['harga_jual' => 0]);
+    });
+
+    $this->postJson(route('v1.logistics.pos-sales.finalize', $draft), [
+        'payment_method' => 'tunai',
+        'paid_amount' => 1000,
+    ])->assertUnprocessable()->assertJsonValidationErrors('warehouse_stock_id');
+
+    expect($zeroStock->fresh()->qty)->toBe(10)
+        ->and($fixtures['validStock']->fresh()->qty)->toBe(50)
+        ->and(GoodsIssueDetail::findOrFail($lineId)->id_lgs_pengeluaran)->toBe($draft);
 });

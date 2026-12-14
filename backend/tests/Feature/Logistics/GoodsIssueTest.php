@@ -495,3 +495,50 @@ it('menyamakan perhitungan nilai daftar, detail, ringkasan, dan CSV ketika harga
         ->and((float) $orphanDetail->json('data.total_value'))->toBe(1500.0)
         ->and((float) $orphanSummary->json('data.estimated_value'))->toBe(1500.0);
 });
+
+it('mencatat penerima terpisah dari petugas dan mengunci harga pengeluaran saat finalisasi agar bukti cetak aktif', function () {
+    $user = User::factory()->create();
+    $fixtures = seedGoodsIssueFixtures($user);
+    Auth::signIn($user, menus: [GoodsIssue::MENU_LINK]);
+
+    $id = $this->postJson(route('v1.logistics.goods-issues.store'), [
+        'issue_date' => '2026-12-09',
+        'officer_id' => $fixtures['employee']->id,
+        'recipient_name' => 'Unit IGD / Ns. Sinta',
+        'purpose' => 'Buffer Ruangan IGD',
+    ])->assertCreated()
+        ->assertJsonPath('data.recipient_name', 'Unit IGD / Ns. Sinta')
+        ->assertJsonPath('data.officer_id', $fixtures['employee']->id)
+        ->json('data.id');
+
+    $issue = GoodsIssue::findOrFail($id);
+    expect($issue->pembeli)->toBeNull()
+        ->and($issue->isPengeluaran())->toBeTrue();
+
+    $this->postJson(route('v1.logistics.goods-issues.items.store', $id), [
+        'warehouse_stock_id' => $fixtures['validStock']->id,
+        'quantity' => 3,
+    ])->assertCreated()->assertJsonPath('data.price_is_estimated', false);
+
+    $finalized = $this->postJson(route('v1.logistics.goods-issues.finalize', $id))
+        ->assertOk()
+        ->assertJsonPath('data.status', 'completed')
+        ->assertJsonPath('data.price_is_estimated', false)
+        ->assertJsonPath('data.price_source', 'recorded')
+        ->assertJsonPath('data.recipient_name', 'Unit IGD / Ns. Sinta')
+        ->assertJsonPath('data.total_value', 3600);
+
+    // Ubah harga jual stok setelah finalisasi: nilai pengeluaran yang tercatat tidak ikut berubah
+    Editor::actAs($user->id, static fn () => $fixtures['validStock']->update(['harga_jual' => 9900]));
+    $this->getJson(route('v1.logistics.goods-issues.show', $id))
+        ->assertOk()
+        ->assertJsonPath('data.price_is_estimated', false)
+        ->assertJsonPath('data.total_value', 3600);
+
+    $csv = $this->get(route('v1.logistics.goods-issues.export', [
+        'purpose' => 'Buffer Ruangan IGD',
+    ]))->assertOk()->streamedContent();
+    expect($csv)->toContain('Penerima')
+        ->and($csv)->toContain('Unit IGD / Ns. Sinta')
+        ->and($csv)->toContain(',3,3600,');
+});

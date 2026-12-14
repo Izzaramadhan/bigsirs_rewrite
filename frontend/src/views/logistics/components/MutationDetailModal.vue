@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 const props = defineProps({
   isOpen: {
@@ -14,16 +14,129 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  submitting: {
+    type: Boolean,
+    default: false
+  },
   error: {
     type: String,
     default: null
+  },
+  actionError: {
+    type: String,
+    default: ''
   }
 });
 
-defineEmits(['close', 'retry']);
+const emit = defineEmits([
+  'close',
+  'retry',
+  'submit',
+  'approve',
+  'reject',
+  'ship',
+  'receive',
+  'cancel',
+  'reverse',
+  'delete'
+]);
+
+const reasonMode = ref(''); // 'reject' | 'cancel' | 'reverse' | ''
+const reasonText = ref('');
+const localError = ref('');
+const isDeleteConfirmOpen = ref(false);
+
+const reasonMeta = computed(() => ({
+  reject: {
+    title: 'Tolak Pengajuan Mutasi',
+    label: 'Alasan Penolakan',
+    placeholder: 'Tuliskan alasan penolakan pengajuan mutasi...',
+    submitLabel: 'Konfirmasi Tolak',
+    tone: 'danger'
+  },
+  cancel: {
+    title: 'Batalkan Mutasi Barang',
+    label: 'Alasan Pembatalan',
+    placeholder: 'Tuliskan alasan pembatalan mutasi...',
+    submitLabel: 'Konfirmasi Batalkan',
+    tone: 'danger'
+  },
+  reverse: {
+    title: 'Buat Transaksi Pembalik Mutasi',
+    label: 'Alasan Pembalikan Mutasi',
+    placeholder: 'Tuliskan alasan pengembalian stok ke gudang asal...',
+    submitLabel: 'Buat Transaksi Pembalik',
+    tone: 'warning'
+  }
+}[reasonMode.value] || null));
+
+watch(
+  () => [props.isOpen, props.mutation?.id, props.mutation?.workflowStatus],
+  () => {
+    reasonMode.value = '';
+    reasonText.value = '';
+    localError.value = '';
+    isDeleteConfirmOpen.value = false;
+  }
+);
+
+const workflowStatus = computed(() => props.mutation?.workflowStatus || 'historical');
+
+const workflowBadgeClass = computed(() => {
+  switch (workflowStatus.value) {
+    case 'draft':
+      return 'status-pill status-draft';
+    case 'pending_approval':
+      return 'status-pill status-pending';
+    case 'approved':
+      return 'status-pill status-approved';
+    case 'shipped':
+      return 'status-pill status-shipped';
+    case 'received':
+      return 'status-pill status-received';
+    case 'rejected':
+    case 'cancelled':
+      return 'status-pill status-danger';
+    default:
+      return 'wh-badge target-badge';
+  }
+});
+
+const openReasonPanel = (mode) => {
+  isDeleteConfirmOpen.value = false;
+  localError.value = '';
+  reasonText.value = '';
+  reasonMode.value = mode;
+};
+
+const submitReasonAction = () => {
+  const trimmed = reasonText.value.trim();
+  if (!trimmed) {
+    localError.value = 'Alasan wajib diisi.';
+    return;
+  }
+  localError.value = '';
+  const mode = reasonMode.value;
+  if (mode === 'reject') emit('reject', trimmed);
+  else if (mode === 'cancel') emit('cancel', trimmed);
+  else if (mode === 'reverse') emit('reverse', trimmed);
+};
 
 const printMutation = () => {
   window.print();
+};
+
+const formatDateTime = (isoStr) => {
+  if (!isoStr) return '-';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return String(isoStr);
+  return d.toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
 };
 
 const formatRupiah = (val) => {
@@ -53,7 +166,7 @@ const totalValue = computed(() => {
           <div class="header-left">
             <div class="title-row">
               <h3 class="modal-title">{{ mutation?.mutationNumber || 'Detail Mutasi' }}</h3>
-              <span v-if="mutation" class="wh-badge target-badge">Tervalidasi</span>
+              <span v-if="mutation" :class="workflowBadgeClass">{{ mutation.statusLabel || 'Tervalidasi' }}</span>
             </div>
             <p class="modal-subtitle">Rincian data dan sediaan mutasi barang antarunit farmasi</p>
           </div>
@@ -75,6 +188,20 @@ const totalValue = computed(() => {
             <button type="button" class="btn-outline" @click="$emit('retry')">Coba Lagi</button>
           </div>
           <template v-else-if="mutation">
+          <div v-if="mutation.rejectReason" class="workflow-banner workflow-banner-danger" role="status">
+            <strong>Ditolak:</strong> {{ mutation.rejectReason }}
+          </div>
+          <div v-else-if="mutation.cancelReason" class="workflow-banner workflow-banner-danger" role="status">
+            <strong>Dibatalkan:</strong> {{ mutation.cancelReason }}
+          </div>
+          <div v-if="mutation.reversedMutationId" class="workflow-banner workflow-banner-info" role="status">
+            <strong>Transaksi Pembalik</strong> untuk Mutasi #{{ mutation.reversedMutationId }}
+            <span v-if="mutation.reversalReason"> — {{ mutation.reversalReason }}</span>
+          </div>
+          <div v-else-if="mutation.reversalMutationId" class="workflow-banner workflow-banner-warning" role="status">
+            Mutasi ini telah dibalik melalui <strong>Mutasi #{{ mutation.reversalMutationId }}</strong>.
+          </div>
+
           <!-- 1. Bagian DATA MUTASI -->
           <div class="detail-section-card card">
             <div class="section-card-header">
@@ -201,22 +328,127 @@ const totalValue = computed(() => {
               </div>
             </div>
           </div>
+
+          <!-- 3. Riwayat Status Mutasi -->
+          <div v-if="mutation.statusLogs && mutation.statusLogs.length > 0" class="detail-section-card card">
+            <div class="section-card-header">
+              <div class="section-title-wrap">
+                <h4 class="section-title">Riwayat Status Mutasi</h4>
+              </div>
+            </div>
+            <div class="section-card-body">
+              <ul class="status-timeline">
+                <li v-for="log in mutation.statusLogs" :key="log.id" class="timeline-item">
+                  <div class="timeline-head">
+                    <span class="font-semibold text-navy">{{ log.to_status_label || log.to_status }}</span>
+                    <span class="text-muted text-xs">{{ formatDateTime(log.created_at) }}</span>
+                  </div>
+                  <div class="timeline-meta">
+                    <span v-if="log.actor_name">Oleh: {{ log.actor_name }}</span>
+                    <span v-if="log.note"> • {{ log.note }}</span>
+                  </div>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Form Input Alasan Tolak / Batal / Pembalik -->
+          <form v-if="reasonMode && reasonMeta" class="workflow-action-panel" @submit.prevent="submitReasonAction">
+            <h4 class="section-title" style="margin: 0 0 0.5rem;">{{ reasonMeta.title }}</h4>
+            <label for="mutation-workflow-reason" class="field-label">{{ reasonMeta.label }}</label>
+            <textarea
+              id="mutation-workflow-reason"
+              v-model="reasonText"
+              class="workflow-reason-input"
+              rows="2"
+              maxlength="255"
+              :placeholder="reasonMeta.placeholder"
+              required
+            ></textarea>
+            <p v-if="localError || actionError" class="workflow-error" role="alert">{{ localError || actionError }}</p>
+            <div class="workflow-panel-actions">
+              <button type="button" class="btn-outline" :disabled="submitting" @click="reasonMode = ''; localError = ''">Batal</button>
+              <button type="submit" class="btn-workflow-danger" :disabled="submitting">
+                {{ submitting ? 'Memproses...' : reasonMeta.submitLabel }}
+              </button>
+            </div>
+          </form>
+
+          <!-- Konfirmasi Hapus Draf -->
+          <div v-else-if="isDeleteConfirmOpen" class="workflow-action-panel workflow-panel-danger" role="alertdialog">
+            <p style="margin: 0;">Yakin ingin menghapus draf mutasi <strong>{{ mutation.mutationNumber }}</strong>?</p>
+            <p v-if="actionError" class="workflow-error" role="alert">{{ actionError }}</p>
+            <div class="workflow-panel-actions">
+              <button type="button" class="btn-outline" :disabled="submitting" @click="isDeleteConfirmOpen = false">Batal</button>
+              <button type="button" class="btn-workflow-danger" :disabled="submitting" @click="emit('delete', mutation)">
+                {{ submitting ? 'Menghapus...' : 'Konfirmasi Hapus Draf' }}
+              </button>
+            </div>
+          </div>
+          <p v-else-if="actionError" class="workflow-error" role="alert">{{ actionError }}</p>
           </template>
         </div>
 
         <!-- Footer -->
-        <div class="modal-footer">
-          <button type="button" class="btn-outline" @click="printMutation">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-              <polyline points="6 9 6 2 18 2 18 9"></polyline>
-              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-              <rect x="6" y="14" width="12" height="8"></rect>
-            </svg>
-            <span>Cetak Bukti Mutasi</span>
-          </button>
-          <button type="button" class="btn-secondary" @click="$emit('close')">
-            Tutup
-          </button>
+        <div class="modal-footer modal-footer-split">
+          <div v-if="mutation && !loading" class="workflow-footer-buttons">
+            <template v-if="workflowStatus === 'draft'">
+              <button type="button" class="btn-workflow-primary" :disabled="submitting" @click="emit('submit', mutation)">
+                Ajukan Persetujuan
+              </button>
+              <button type="button" class="btn-outline" :disabled="submitting" @click="openReasonPanel('cancel')">
+                Batalkan
+              </button>
+              <button type="button" class="btn-workflow-danger-outline" :disabled="submitting" @click="reasonMode = ''; isDeleteConfirmOpen = true">
+                Hapus Draf
+              </button>
+            </template>
+            <template v-else-if="workflowStatus === 'pending_approval'">
+              <button type="button" class="btn-workflow-primary" :disabled="submitting" @click="emit('approve', mutation)">
+                Setujui
+              </button>
+              <button type="button" class="btn-workflow-danger-outline" :disabled="submitting" @click="openReasonPanel('reject')">
+                Tolak
+              </button>
+              <button type="button" class="btn-outline" :disabled="submitting" @click="openReasonPanel('cancel')">
+                Batalkan
+              </button>
+            </template>
+            <template v-else-if="workflowStatus === 'approved'">
+              <button type="button" class="btn-workflow-primary" :disabled="submitting" @click="emit('ship', mutation)">
+                Kirim Barang
+              </button>
+              <button type="button" class="btn-outline" :disabled="submitting" @click="openReasonPanel('cancel')">
+                Batalkan
+              </button>
+            </template>
+            <template v-else-if="workflowStatus === 'shipped'">
+              <button type="button" class="btn-workflow-primary" :disabled="submitting" @click="emit('receive', mutation)">
+                Konfirmasi Penerimaan
+              </button>
+              <button type="button" class="btn-workflow-danger-outline" :disabled="submitting" @click="openReasonPanel('cancel')">
+                Batalkan
+              </button>
+            </template>
+            <template v-else-if="workflowStatus === 'received' && !mutation.reversalMutationId && !mutation.reversedMutationId">
+              <button type="button" class="btn-workflow-warning" :disabled="submitting" @click="openReasonPanel('reverse')">
+                Transaksi Pembalik
+              </button>
+            </template>
+          </div>
+          <div class="footer-right-buttons">
+            <button type="button" class="btn-outline" @click="printMutation">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                <polyline points="6 9 6 2 18 2 18 9"></polyline>
+                <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+                <rect x="6" y="14" width="12" height="8"></rect>
+              </svg>
+              <span>Cetak Bukti Mutasi</span>
+            </button>
+            <button type="button" class="btn-secondary" @click="$emit('close')">
+              Tutup
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -467,5 +699,153 @@ const totalValue = computed(() => {
   .detail-grid-2col {
     grid-template-columns: 1fr;
   }
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.status-draft { background: #f1f5f9; color: #334155; }
+.status-pending { background: #fef3c7; color: #92400e; }
+.status-approved { background: #dbeafe; color: #1e40af; }
+.status-shipped { background: #e0e7ff; color: #3730a3; }
+.status-received { background: #ecfdf5; color: #065f46; }
+.status-danger { background: #fee2e2; color: #991b1b; }
+
+.workflow-banner {
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  font-size: 0.84rem;
+  margin-bottom: 1rem;
+}
+
+.workflow-banner-danger { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+.workflow-banner-warning { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
+.workflow-banner-info { background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; }
+
+.status-timeline {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.timeline-item {
+  border-left: 2px solid #cbd5e1;
+  padding-left: 0.75rem;
+}
+
+.timeline-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.84rem;
+}
+
+.timeline-meta {
+  font-size: 0.78rem;
+  color: #64748b;
+}
+
+.workflow-action-panel {
+  margin-top: 1rem;
+  padding: 1rem;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+}
+
+.workflow-panel-danger {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #7f1d1d;
+}
+
+.workflow-reason-input {
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 0.85rem;
+}
+
+.workflow-error {
+  margin: 0.5rem 0 0;
+  color: #dc2626;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.workflow-panel-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.modal-footer-split {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.workflow-footer-buttons,
+.footer-right-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.btn-workflow-primary {
+  background: #087f78;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 0.5rem 0.9rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-workflow-warning {
+  background: #d97706;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 0.5rem 0.9rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-workflow-danger {
+  background: #dc2626;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 0.5rem 0.9rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-workflow-danger-outline {
+  background: #ffffff;
+  color: #dc2626;
+  border: 1px solid #fca5a5;
+  border-radius: 8px;
+  padding: 0.5rem 0.9rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
 }
 </style>

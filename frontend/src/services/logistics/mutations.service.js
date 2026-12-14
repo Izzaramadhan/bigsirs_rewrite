@@ -40,6 +40,77 @@ class MutationService {
   }
 
   /**
+   * Update draft mutation
+   */
+  async updateMutation(id, payload) {
+    const response = await axios.put(`/logistics/mutations/${id}`, payload);
+    return response.data?.data ?? response.data;
+  }
+
+  /**
+   * Archive/delete draft mutation
+   */
+  async deleteMutation(id) {
+    await axios.delete(`/logistics/mutations/${id}`);
+  }
+
+  /**
+   * Submit draft mutation for approval
+   */
+  async submitMutation(id) {
+    const response = await axios.post(`/logistics/mutations/${id}/submit`);
+    return response.data?.data ?? response.data;
+  }
+
+  /**
+   * Approve submitted mutation
+   */
+  async approveMutation(id) {
+    const response = await axios.post(`/logistics/mutations/${id}/approve`);
+    return response.data?.data ?? response.data;
+  }
+
+  /**
+   * Reject submitted mutation with reason
+   */
+  async rejectMutation(id, reason) {
+    const response = await axios.post(`/logistics/mutations/${id}/reject`, { reason });
+    return response.data?.data ?? response.data;
+  }
+
+  /**
+   * Ship approved mutation (deducts source warehouse stock)
+   */
+  async shipMutation(id) {
+    const response = await axios.post(`/logistics/mutations/${id}/ship`);
+    return response.data?.data ?? response.data;
+  }
+
+  /**
+   * Confirm receipt at target warehouse (credits target warehouse stock)
+   */
+  async receiveMutation(id) {
+    const response = await axios.post(`/logistics/mutations/${id}/receive`);
+    return response.data?.data ?? response.data;
+  }
+
+  /**
+   * Cancel active/shipped mutation with reason
+   */
+  async cancelMutation(id, reason) {
+    const response = await axios.post(`/logistics/mutations/${id}/cancel`, { reason });
+    return response.data?.data ?? response.data;
+  }
+
+  /**
+   * Create a reversal mutation for a received mutation
+   */
+  async reverseMutation(id, reason) {
+    const response = await axios.post(`/logistics/mutations/${id}/reverse`, { reason });
+    return response.data?.data ?? response.data;
+  }
+
+  /**
    * Fetch paginated available stock lots for a specific warehouse
    */
   async getWarehouseStocks(params = {}) {

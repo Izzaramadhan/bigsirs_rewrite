@@ -33,7 +33,7 @@ final class LogisticsSummary
      * @param  EloquentBuilder<GoodsIssue>  $documentIds
      * @return array{quantity: float, value: float}
      */
-    public static function outgoingTotals(EloquentBuilder $documentIds, bool $usePosSalePrices = false): array
+    public static function outgoingTotals(EloquentBuilder $documentIds, bool $usePosSalePrices = false, bool $useGoodsIssuePrices = false): array
     {
         $rows = DB::table('lgs_pengeluaran_detail as d')
             ->leftJoin('lgs_log_stok as s', 'd.id_lgs_log_stok', '=', 's.id')
@@ -47,6 +47,9 @@ final class LogisticsSummary
         if ($usePosSalePrices) {
             $rows->leftJoin('lgs_pos_sale_item_prices as psp', 'psp.id_lgs_pengeluaran_detail', '=', 'd.id');
             $price = 'COALESCE(psp.unit_price, '.$price.')';
+        } elseif ($useGoodsIssuePrices) {
+            $rows->leftJoin('lgs_goods_issue_item_prices as gip', 'gip.id_lgs_pengeluaran_detail', '=', 'd.id');
+            $price = 'COALESCE(gip.unit_price, '.$price.')';
         }
 
         return self::totals($rows->selectRaw('d.jumlah as qty, '.$price.' as unit_price'));

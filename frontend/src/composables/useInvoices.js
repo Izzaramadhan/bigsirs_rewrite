@@ -68,6 +68,11 @@ export function normalizeInvoice(inv) {
     taxAmount: Number(inv.tax_amount ?? inv.taxAmount ?? 0),
     totalAmount: Number(inv.total_amount ?? inv.totalAmount ?? 0),
     paidAmount: Number(inv.paid_amount ?? inv.paidAmount ?? 0),
+    remainingAmount: Number(
+      inv.remaining_amount ??
+        inv.remainingAmount ??
+        Math.max(0, Number(inv.total_amount ?? inv.totalAmount ?? 0) - Number(inv.paid_amount ?? inv.paidAmount ?? 0))
+    ),
     paidAt: inv.paid_at ?? inv.paidAt ?? null,
     notes: inv.notes ?? null,
     items: rawItems.map(normalizeInvoiceItem),
@@ -416,6 +421,70 @@ export function useInvoices(options = {}) {
     }
   };
 
+  const updateInvoice = async (id, payload) => {
+    submitting.value = true;
+
+    try {
+      const apiPayload = mapInvoiceCreatePayload(payload);
+      const data = await invoicesService.updateInvoice(id, apiPayload);
+      await fetchAll();
+      return { success: true, data: normalizeInvoice(data) };
+    } catch (err) {
+      const responseData = err?.response?.data || {};
+      return {
+        success: false,
+        errors: responseData.errors || {},
+        message: responseData.message || 'Gagal memperbarui faktur.',
+      };
+    } finally {
+      submitting.value = false;
+    }
+  };
+
+  const updateInvoicePayment = async (id, paymentPayload) => {
+    submitting.value = true;
+
+    try {
+      const data = await invoicesService.updateInvoicePayment(id, {
+        status: paymentPayload.status,
+        paid_amount: Number(paymentPayload.paidAmount ?? paymentPayload.paid_amount ?? 0),
+        paid_at: paymentPayload.status === 'Lunas' ? (paymentPayload.paidAt ?? paymentPayload.paid_at) : null,
+        due_date: paymentPayload.status === 'Belum Lunas' ? (paymentPayload.dueDate ?? paymentPayload.due_date ?? null) : null,
+        notes: paymentPayload.notes ?? null,
+      });
+      await fetchAll();
+      return { success: true, data: normalizeInvoice(data) };
+    } catch (err) {
+      const responseData = err?.response?.data || {};
+      return {
+        success: false,
+        errors: responseData.errors || {},
+        message: responseData.message || 'Gagal memperbarui status pembayaran faktur.',
+      };
+    } finally {
+      submitting.value = false;
+    }
+  };
+
+  const deleteInvoice = async (id) => {
+    submitting.value = true;
+
+    try {
+      await invoicesService.deleteInvoice(id);
+      await fetchAll();
+      return { success: true };
+    } catch (err) {
+      const responseData = err?.response?.data || {};
+      return {
+        success: false,
+        errors: responseData.errors || {},
+        message: responseData.message || 'Gagal menghapus faktur.',
+      };
+    } finally {
+      submitting.value = false;
+    }
+  };
+
   const exportInvoicesCsv = async () => {
     exporting.value = true;
     exportError.value = '';
@@ -518,6 +587,9 @@ export function useInvoices(options = {}) {
     setPage,
     setPerPage,
     addInvoice,
+    updateInvoice,
+    updateInvoicePayment,
+    deleteInvoice,
     exportInvoicesCsv,
     formatRupiah,
     formatDateIndo,

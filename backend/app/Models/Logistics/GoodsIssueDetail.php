@@ -28,6 +28,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property-read StockLog|null $stockLog
  * @property-read User|null $editor
  * @property-read PosSaleItemPrice|null $posSalePrice
+ * @property-read GoodsIssueItemPrice|null $goodsIssuePrice
  */
 #[Table('lgs_pengeluaran_detail', timestamps: false)]
 #[Fillable([
@@ -86,6 +87,17 @@ final class GoodsIssueDetail extends Model implements MarksDeletedRows
     public function recordedPosSalePrice(): ?float
     {
         return $this->relationLoaded('posSalePrice') ? $this->posSalePrice?->unit_price : null;
+    }
+
+    /** @return HasOne<GoodsIssueItemPrice, $this> */
+    public function goodsIssuePrice(): HasOne
+    {
+        return $this->hasOne(GoodsIssueItemPrice::class, 'id_lgs_pengeluaran_detail');
+    }
+
+    public function recordedGoodsIssuePrice(): ?float
+    {
+        return $this->relationLoaded('goodsIssuePrice') ? $this->goodsIssuePrice?->unit_price : null;
     }
 
     /**

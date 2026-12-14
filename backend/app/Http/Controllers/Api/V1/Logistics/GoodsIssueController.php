@@ -38,7 +38,7 @@ final class GoodsIssueController
     {
         abort_if(! $goodsIssue->isPengeluaran() || $goodsIssue->status !== 1, 404);
 
-        $goodsIssue->load([...QueryGoodsIssues::relations(), 'goodsIssueState']);
+        $goodsIssue->load([...QueryGoodsIssues::relations(), 'items.goodsIssuePrice', 'goodsIssueState.recipientEmployee.person']);
 
         return GoodsIssueResource::make($goodsIssue);
     }
@@ -50,12 +50,12 @@ final class GoodsIssueController
 
     public function store(SaveGoodsIssueRequest $request, SaveGoodsIssue $save): JsonResponse
     {
-        return $this->show($save->create($request->toColumns()))->response()->setStatusCode(201);
+        return $this->show($save->create($request->toColumns(), $request->recipientInputs()))->response()->setStatusCode(201);
     }
 
     public function update(SaveGoodsIssueRequest $request, GoodsIssue $goodsIssue, SaveGoodsIssue $save): GoodsIssueResource
     {
-        return $this->show($save->update($goodsIssue->id, $request->toColumns()));
+        return $this->show($save->update($goodsIssue->id, $request->toColumns(), $request->recipientInputs()));
     }
 
     public function destroy(GoodsIssue $goodsIssue, SaveGoodsIssue $save): Response
@@ -84,14 +84,14 @@ final class GoodsIssueController
             $request->has('warehouse_id') ? (int) $request->validated('warehouse_id') : null,
         );
 
-        return GoodsIssueDetailResource::make($item->load(QueryGoodsIssues::ITEM_RELATIONS))->response()->setStatusCode(201);
+        return GoodsIssueDetailResource::make($item->load(['goodsIssuePrice', ...QueryGoodsIssues::ITEM_RELATIONS]))->response()->setStatusCode(201);
     }
 
     public function updateItem(SaveGoodsIssueItemRequest $request, GoodsIssue $goodsIssue, int $item, SaveGoodsIssue $save): GoodsIssueDetailResource
     {
         $detail = $save->updateItem($goodsIssue->id, $item, (int) $request->validated('quantity'));
 
-        return GoodsIssueDetailResource::make($detail->load(QueryGoodsIssues::ITEM_RELATIONS));
+        return GoodsIssueDetailResource::make($detail->load(['goodsIssuePrice', ...QueryGoodsIssues::ITEM_RELATIONS]));
     }
 
     public function deleteItem(GoodsIssue $goodsIssue, int $item, SaveGoodsIssue $save): Response

@@ -21,14 +21,18 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string $notes
  * @property int $version
  * @property int $id_user
+ * @property int|null $created_by
+ * @property int|null $applied_by
  * @property CarbonInterface|null $applied_at
  * @property CarbonInterface|null $created_at
  * @property CarbonInterface|null $updated_at
  * @property-read StockLog|null $stock
  * @property-read User|null $editor
+ * @property-read User|null $creator
+ * @property-read User|null $applier
  */
 #[Table('lgs_stock_opname_counts')]
-#[Fillable(['id_lgs_log_stok', 'system_quantity', 'counted_quantity', 'notes', 'version', 'applied_at'])]
+#[Fillable(['id_lgs_log_stok', 'system_quantity', 'counted_quantity', 'notes', 'version', 'created_by', 'applied_by', 'applied_at'])]
 final class StockOpnameCount extends Model implements MarksDeletedRows
 {
     use HasDeletedMarker, TracksEditor;
@@ -49,6 +53,8 @@ final class StockOpnameCount extends Model implements MarksDeletedRows
             'counted_quantity' => 'integer',
             'version' => 'integer',
             'id_user' => 'integer',
+            'created_by' => 'integer',
+            'applied_by' => 'integer',
             'applied_at' => 'datetime',
         ];
     }
@@ -63,5 +69,17 @@ final class StockOpnameCount extends Model implements MarksDeletedRows
     public function editor(): BelongsTo
     {
         return $this->belongsTo(User::class, 'id_user')->withDeleted();
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by')->withDeleted();
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function applier(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'applied_by')->withDeleted();
     }
 }

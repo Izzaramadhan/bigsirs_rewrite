@@ -39,6 +39,7 @@ const headerError = ref('');
 const saleAction = ref('');
 const actionError = ref('');
 const paymentMethod = ref('');
+const paidAmount = ref('');
 const cancelReason = ref('');
 const actions = {
   finalize: {
@@ -82,18 +83,47 @@ const saveHeader = async (payload) => {
 const openSaleAction = (action) => {
   actionError.value = '';
   paymentMethod.value = '';
+  paidAmount.value = '';
   cancelReason.value = '';
   saleAction.value = action;
+};
+
+const parsedPaidAmount = computed(() => {
+  if (paidAmount.value === '' || paidAmount.value === null || paidAmount.value === undefined) return null;
+  const num = Number(paidAmount.value);
+  return Number.isFinite(num) ? num : null;
+});
+
+const cashChangeAmount = computed(() => {
+  if (parsedPaidAmount.value === null) return 0;
+  return Math.max(0, Math.round((parsedPaidAmount.value - Number(calculatedTotal.value || 0)) * 100) / 100);
+});
+
+const isCashPaymentInvalid = computed(() => {
+  if (paymentMethod.value !== 'tunai') return false;
+  if (parsedPaidAmount.value === null) return true;
+  return parsedPaidAmount.value < Number(calculatedTotal.value || 0);
+});
+
+const setExactCashAmount = () => {
+  paidAmount.value = String(Number(calculatedTotal.value || 0));
 };
 
 const confirmSaleAction = async () => {
   if (submitting.value || !sale.value || !saleAction.value) return;
   const action = saleAction.value;
+  if (action === 'finalize' && isCashPaymentInvalid.value) {
+    actionError.value = 'Nominal pembayaran tunai minimal sebesar total penjualan.';
+    return;
+  }
   actionError.value = '';
   submitting.value = true;
   const id = sale.value.id;
   const result = action === 'finalize'
-    ? await finalizeSale(id, paymentMethod.value)
+    ? await finalizeSale(id, {
+        payment_method: paymentMethod.value,
+        paid_amount: paymentMethod.value === 'tunai' ? parsedPaidAmount.value : undefined
+      })
     : action === 'cancel'
       ? await voidSale(id, cancelReason.value.trim())
       : await deleteSale(id);
@@ -237,16 +267,26 @@ const isQuantityExceeded = computed(() => {
   return Number(formDetail.quantity) > maxAvailableStock.value;
 });
 
-// Preview Subtotal in form
-const previewSubtotal = computed(() => {
+// Selling price & zero-price guard
+const selectedSellingPrice = computed(() => {
   if (!selectedMedicine.value) return 0;
-  const price = Number(
+  return Number(
     selectedMedicine.value.selling_price ??
     selectedMedicine.value.price ??
     selectedMedicine.value.unitPrice ??
     0
   );
-  return price * (Number(formDetail.quantity) || 0);
+});
+
+const isZeroPriceSelected = computed(() => {
+  if (!selectedMedicine.value) return false;
+  return selectedSellingPrice.value <= 0;
+});
+
+// Preview Subtotal in form
+const previewSubtotal = computed(() => {
+  if (!selectedMedicine.value) return 0;
+  return selectedSellingPrice.value * (Number(formDetail.quantity) || 0);
 });
 
 // Is Form Valid
@@ -256,7 +296,8 @@ const isFormValid = computed(() => {
     formDetail.stockId &&
     Number.isInteger(formDetail.quantity) &&
     formDetail.quantity > 0 &&
-    !isQuantityExceeded.value
+    !isQuantityExceeded.value &&
+    !isZeroPriceSelected.value
   );
 });
 
@@ -518,7 +559,7 @@ const handlePrintNota = () => {
       </div>
 
       <!-- 1. Card INFO (Header Data) -->
-      <div class="card info-card">
+      <div class="card info-card no-print">
         <div class="card-header">
           <h3 class="card-title">
             <span class="header-icon">
@@ -550,6 +591,16 @@ const handlePrintNota = () => {
               <span class="info-label">Pembayaran</span>
               <span class="info-separator">:</span>
               <span class="info-value">{{ sale.payment_method === 'tunai' ? 'Tunai' : 'Non Tunai' }}</span>
+            </div>
+            <div v-if="sale.paid_amount != null" class="info-item">
+              <span class="info-label">Nominal Bayar</span>
+              <span class="info-separator">:</span>
+              <span class="info-value font-semibold text-navy">{{ sale.formatted_paid_amount || formatRupiah(sale.paid_amount) }}</span>
+            </div>
+            <div v-if="sale.change_amount != null" class="info-item">
+              <span class="info-label">Kembalian</span>
+              <span class="info-separator">:</span>
+              <span class="info-value font-semibold text-navy">{{ sale.formatted_change_amount || formatRupiah(sale.change_amount) }}</span>
             </div>
             <div v-if="sale.cancel_reason" class="info-item">
               <span class="info-label">Alasan Batal</span>
@@ -613,11 +664,14 @@ const handlePrintNota = () => {
                   :warehouse-id="formDetail.warehouseId"
                   :warehouse-name="formDetail.warehouseName"
                   :sale-date="sale?.sale_date || sale?.date || sale?.transaction_date"
-                  :error="formErrors.medicineId"
+                  :error="formErrors.medicineId || (isZeroPriceSelected ? 'Harga jual sediaan Rp 0.' : '')"
                   @select="handleStockSelected"
                   @clear="handleStockCleared"
                 />
-                <span v-if="formErrors.medicineId" class="error-msg">{{ formErrors.medicineId }}</span>
+                <span v-if="isZeroPriceSelected" class="error-msg">
+                  Harga jual sediaan Rp 0. Penjualan bebas wajib menggunakan sediaan dengan harga jual di atas Rp 0.
+                </span>
+                <span v-else-if="formErrors.medicineId" class="error-msg">{{ formErrors.medicineId }}</span>
               </div>
 
               <!-- Gudang -->
@@ -728,7 +782,7 @@ const handlePrintNota = () => {
       </div>
 
       <!-- 3. Card DETAIL LIST DATA -->
-      <div class="card table-card">
+      <div class="card table-card no-print">
         <div class="card-header">
           <h3 class="card-title">
             <span class="header-icon">
@@ -944,6 +998,46 @@ const handlePrintNota = () => {
           </button>
         </div>
       </div>
+
+      <!-- Print Nota (selalu merender seluruh item transaksi tanpa filter/paginasi) -->
+      <section v-if="sale" class="print-only-nota" aria-label="Nota Penjualan Bebas">
+        <div class="print-nota-header">
+          <h2>NOTA PENJUALAN BEBAS</h2>
+          <p v-if="sale.transaction_number">No. Transaksi: {{ sale.transaction_number }}</p>
+        </div>
+        <div class="print-nota-meta">
+          <div><strong>Tanggal:</strong> {{ sale.formatted_date || sale.formattedDate || formatDateIndo(sale.sale_date || sale.date || sale.transaction_date) }}</div>
+          <div><strong>Pembeli:</strong> {{ sale.buyer_name || sale.pembeli || sale.customerName || sale.customer_name || '-' }}</div>
+          <div v-if="sale.payment_method"><strong>Pembayaran:</strong> {{ sale.payment_method === 'tunai' ? 'Tunai' : 'Non Tunai' }}</div>
+        </div>
+        <table class="print-nota-table">
+          <thead>
+            <tr>
+              <th>No</th>
+              <th>Nama Sediaan</th>
+              <th class="text-right">Harga Jual</th>
+              <th class="text-center">Jumlah</th>
+              <th class="text-right">Sub Total</th>
+              <th>Gudang</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(item, idx) in (sale.items || [])" :key="item.id || idx">
+              <td>{{ idx + 1 }}</td>
+              <td>{{ item.medicineName || item.medicine_name || item.name }} ({{ item.unit || 'Unit' }})</td>
+              <td class="text-right">{{ formatRupiah(item.unit_price ?? item.unitPrice ?? item.price) }}</td>
+              <td class="text-center">{{ Number(item.quantity) }}</td>
+              <td class="text-right">{{ formatRupiah(item.subtotal) }}</td>
+              <td>{{ item.warehouse_name || item.warehouseName || '-' }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="print-nota-totals">
+          <div><strong>Total Pembelian:</strong> {{ formatRupiah(calculatedTotal) }}</div>
+          <div v-if="sale.paid_amount != null"><strong>Nominal Bayar:</strong> {{ sale.formatted_paid_amount || formatRupiah(sale.paid_amount) }}</div>
+          <div v-if="sale.change_amount != null"><strong>Kembalian:</strong> {{ sale.formatted_change_amount || formatRupiah(sale.change_amount) }}</div>
+        </div>
+      </section>
     </div>
 
     <PosSaleFormModal
@@ -964,13 +1058,38 @@ const handlePrintNota = () => {
       @close="saleAction = ''"
     >
       <form id="pos-sale-action-form" @submit.prevent="confirmSaleAction">
-        <div v-if="saleAction === 'finalize'" class="form-group">
-          <label for="pos-payment-method" class="field-label">Metode pembayaran</label>
-          <select id="pos-payment-method" v-model="paymentMethod" class="field-input" required>
-            <option value="" disabled>Pilih metode pembayaran</option>
-            <option value="tunai">Tunai</option>
-            <option value="non_tunai">Non Tunai</option>
-          </select>
+        <div v-if="saleAction === 'finalize'" class="finalize-fields">
+          <div class="form-group">
+            <label for="pos-payment-method" class="field-label">Metode pembayaran</label>
+            <select id="pos-payment-method" v-model="paymentMethod" class="field-input" required>
+              <option value="" disabled>Pilih metode pembayaran</option>
+              <option value="tunai">Tunai</option>
+              <option value="non_tunai">Non Tunai</option>
+            </select>
+          </div>
+          <div v-if="paymentMethod === 'tunai'" class="form-group cash-payment-group">
+            <div class="cash-label-row">
+              <label for="pos-paid-amount" class="field-label">Nominal tunai diterima</label>
+              <button type="button" class="btn-exact-cash" @click="setExactCashAmount">Uang Pas ({{ formatRupiah(calculatedTotal) }})</button>
+            </div>
+            <input
+              id="pos-paid-amount"
+              v-model="paidAmount"
+              type="number"
+              min="0"
+              step="any"
+              class="field-input"
+              placeholder="Masukkan nominal uang diterima"
+              required
+            />
+            <div class="cash-summary-row">
+              <span>Total Tagihan: <strong>{{ formatRupiah(calculatedTotal) }}</strong></span>
+              <span>Kembalian: <strong>{{ formatRupiah(cashChangeAmount) }}</strong></span>
+            </div>
+            <p v-if="parsedPaidAmount !== null && isCashPaymentInvalid" class="error-msg">
+              Nominal bayar kurang dari total tagihan.
+            </p>
+          </div>
         </div>
         <div v-else-if="saleAction === 'cancel'" class="form-group">
           <label for="pos-cancel-reason" class="field-label">Alasan pembatalan</label>
@@ -984,7 +1103,7 @@ const handlePrintNota = () => {
           type="submit"
           form="pos-sale-action-form"
           :class="saleAction === 'finalize' ? 'btn-primary' : 'btn-danger-confirm'"
-          :disabled="submitting || (saleAction === 'finalize' && !paymentMethod) || (saleAction === 'cancel' && !cancelReason)"
+          :disabled="submitting || (saleAction === 'finalize' && (!paymentMethod || isCashPaymentInvalid)) || (saleAction === 'cancel' && !cancelReason)"
         >
           {{ submitting ? 'Memproses…' : actionInfo?.title }}
         </button>
@@ -1975,9 +2094,85 @@ const handlePrintNota = () => {
 }
 
 /* Print styling */
+.print-only-nota {
+  display: none;
+}
+
+.finalize-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.cash-label-row,
+.cash-summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.cash-summary-row {
+  margin-top: 0.35rem;
+  font-size: 0.85rem;
+  color: #334155;
+}
+
+.btn-exact-cash {
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.2rem 0.5rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
 @media print {
   .no-print {
     display: none !important;
+  }
+
+  .print-only-nota {
+    display: block !important;
+    color: #000;
+    font-size: 12px;
+  }
+
+  .print-nota-header {
+    text-align: center;
+    margin-bottom: 12px;
+    border-bottom: 2px solid #000;
+    padding-bottom: 8px;
+  }
+
+  .print-nota-meta {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .print-nota-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 12px;
+  }
+
+  .print-nota-table th,
+  .print-nota-table td {
+    border: 1px solid #000;
+    padding: 4px 6px;
+  }
+
+  .print-nota-totals {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+    border-top: 2px solid #000;
+    padding-top: 8px;
   }
 
   .page-container {

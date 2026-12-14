@@ -49,10 +49,15 @@ class PosSalesService {
     return response.data;
   }
 
-  async finalizePosSale(id, paymentMethod) {
-    const response = await axios.post(`/logistics/pos-sales/${id}/finalize`, {
-      payment_method: paymentMethod
-    });
+  async finalizePosSale(id, paymentInput) {
+    const isString = typeof paymentInput === 'string';
+    const paymentMethod = isString ? paymentInput : (paymentInput?.payment_method ?? paymentInput?.paymentMethod ?? '');
+    const paidAmount = isString ? undefined : (paymentInput?.paid_amount ?? paymentInput?.paidAmount);
+    const body = { payment_method: paymentMethod };
+    if (paidAmount !== undefined && paidAmount !== null && paidAmount !== '') {
+      body.paid_amount = Number(paidAmount);
+    }
+    const response = await axios.post(`/logistics/pos-sales/${id}/finalize`, body);
     return response.data;
   }
 

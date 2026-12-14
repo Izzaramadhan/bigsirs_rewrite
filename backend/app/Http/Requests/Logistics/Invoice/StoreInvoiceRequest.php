@@ -10,9 +10,10 @@ use App\Rules\SimrsRule;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Unique;
 use Illuminate\Validation\Validator;
 
-final class StoreInvoiceRequest extends FormRequest
+class StoreInvoiceRequest extends FormRequest
 {
     protected function prepareForValidation(): void
     {
@@ -65,6 +66,11 @@ final class StoreInvoiceRequest extends FormRequest
         }
     }
 
+    protected function invoiceNumberUniqueRule(): Unique
+    {
+        return Rule::unique('lgs_faktur', 'nomor');
+    }
+
     /** @return array<string, array<int, mixed>> */
     public function rules(): array
     {
@@ -75,7 +81,7 @@ final class StoreInvoiceRequest extends FormRequest
         }
 
         return [
-            'invoice_number' => ['bail', 'required', 'string', 'max:50', $this->utf8Bmp(), Rule::unique('lgs_faktur', 'nomor')],
+            'invoice_number' => ['bail', 'required', 'string', 'max:50', $this->utf8Bmp(), $this->invoiceNumberUniqueRule()],
             'invoice_date' => ['bail', 'required', 'date_format:Y-m-d'],
             'status' => ['bail', 'required', 'string', Rule::in(['Lunas', 'Belum Lunas'])],
             'due_date' => $dueDateRules,

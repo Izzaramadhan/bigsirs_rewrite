@@ -397,7 +397,7 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
   });
 
   describe('GoodsIssueFormModal Component', () => {
-    it('renders FORM INPUT modal with only Tanggal, Petugas, and Keperluan fields', async () => {
+    it('renders FORM INPUT modal with Tanggal, Petugas, Penerima, and Keperluan fields', async () => {
       const wrapper = mount(GoodsIssueFormModal, {
         props: {
           isOpen: true,
@@ -417,12 +417,14 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
 
       expect(wrapper.text()).toContain('Tanggal');
       expect(wrapper.text()).toContain('Petugas');
+      expect(wrapper.text()).toContain('Penerima / Unit');
       expect(wrapper.text()).toContain('Keperluan');
 
       // Check fields
       expect(wrapper.find('input[type="date"]').exists()).toBe(true);
       expect(wrapper.find('input#form-input-officer').exists()).toBe(true);
       expect(wrapper.find('input#form-input-officer').attributes('placeholder')).toBe('Ketik atau pilih nama petugas...');
+      expect(wrapper.find('input#form-input-recipient').exists()).toBe(true);
       expect(wrapper.find('textarea.form-textarea').exists()).toBe(true);
       expect(wrapper.find('textarea.form-textarea').attributes('placeholder')).toBe('Masukkan keperluan atau catatan pengeluaran...');
 
@@ -437,11 +439,13 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       // Submit form
       await wrapper.find('input#form-input-officer').trigger('focus');
       await wrapper.get('button.dropdown-item').trigger('click');
+      await wrapper.find('input#form-input-recipient').setValue('Unit IGD');
       await wrapper.find('textarea.form-textarea').setValue('Baksos');
       await wrapper.find('form').trigger('submit.prevent');
       expect(wrapper.emitted('submit')).toBeTruthy();
       expect(wrapper.emitted('submit')[0][0].purpose).toBe('Baksos');
       expect(wrapper.emitted('submit')[0][0].officer_id).toBe(1);
+      expect(wrapper.emitted('submit')[0][0].recipient_name).toBe('Unit IGD');
     });
   });
 
@@ -486,11 +490,16 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       await modal.get('#form-input-date').setValue('2026-12-09');
       await modal.get('#form-input-officer').trigger('focus');
       await modal.get('button.dropdown-item').trigger('click');
+      await modal.get('#form-input-recipient').setValue('Poli Umum');
       await modal.get('#form-input-notes').setValue('Distribusi Internal');
       await modal.get('form').trigger('submit');
       await flushPromises();
       expect(goodsIssuesService.createGoodsIssue).toHaveBeenCalledWith({
-        issue_date: '2026-12-09', officer_id: 1, purpose: 'Distribusi Internal'
+        issue_date: '2026-12-09',
+        officer_id: 1,
+        recipient_name: 'Poli Umum',
+        recipient_employee_id: null,
+        purpose: 'Distribusi Internal'
       });
       expect(mockPush).toHaveBeenCalledWith({ name: 'logistics.goods-issues.detail', params: { id: 19 } });
     });
@@ -827,9 +836,10 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
     it('edits a draft, adds a stock batch, finalizes and cancels through detail actions', async () => {
       const draft = {
         id: 1, status: 'draft', status_label: 'Draf', issue_date: '2026-12-09',
-        officer_id: 1, officer_name: 'Person 45655962', purpose: 'Internal', items: []
+        officer_id: 1, officer_name: 'Person 45655962', recipient_name: 'Instalasi Rawat Inap',
+        purpose: 'Internal', items: []
       };
-      const withItem = { ...draft, items: [{ id: 50, medicine_name: 'Vitamin C', quantity: 2, unit_price: 500 }] };
+      const withItem = { ...draft, items: [{ id: 50, medicine_name: 'Vitamin C', quantity: 2, unit_price: 500, subtotal: 1000 }] };
       goodsIssuesService.getGoodsIssue.mockResolvedValue({ data: draft });
       const wrapper = mount(GoodsIssueDetailView, { global: { stubs: { teleport: true, RouterLink: true } } });
       const button = (label) => wrapper.findAll('button').find((entry) => entry.text() === label);
@@ -841,7 +851,10 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       goodsIssuesService.updateGoodsIssue.mockResolvedValue({ data: { ...draft, purpose: 'Distribusi Internal' } });
       await modal.get('form').trigger('submit');
       await flushPromises();
-      expect(goodsIssuesService.updateGoodsIssue).toHaveBeenCalledWith(1, expect.objectContaining({ purpose: 'Distribusi Internal' }));
+      expect(goodsIssuesService.updateGoodsIssue).toHaveBeenCalledWith(1, expect.objectContaining({
+        purpose: 'Distribusi Internal',
+        recipient_name: 'Instalasi Rawat Inap'
+      }));
 
       wrapper.getComponent(GoodsIssueStockSelect).vm.$emit('select', { stock_id: 81, available_stock: 10 });
       await wrapper.vm.$nextTick();
@@ -852,13 +865,30 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       await flushPromises();
       expect(goodsIssuesService.addItem).toHaveBeenCalledWith(1, { warehouse_id: 1, warehouse_stock_id: 81, quantity: 2 });
 
-      const completed = { ...withItem, status: 'completed', status_label: 'Selesai' };
+      const completed = {
+        ...withItem,
+        status: 'completed',
+        status_label: 'Selesai',
+        price_is_estimated: false,
+        items: [
+          ...withItem.items,
+          { id: 51, medicine_name: 'Paracetamol Syrup', quantity: 1, unit_price: 1500, subtotal: 1500 }
+        ]
+      };
       goodsIssuesService.finalizeGoodsIssue.mockResolvedValue({ data: completed });
       await button('Finalisasi').trigger('click');
       await button('Finalisasi Pengeluaran').trigger('click');
       await flushPromises();
       expect(goodsIssuesService.finalizeGoodsIssue).toHaveBeenCalledWith(1);
       expect(wrapper.find('.form-card').exists()).toBe(false);
+      expect(wrapper.get('.btn-print-nota').element.disabled).toBe(false);
+      expect(wrapper.text()).toContain('Instalasi Rawat Inap');
+
+      // Filtering on-screen detail table does not drop rows from print bukti DOM
+      await wrapper.get('#detail-search-input').setValue('Vitamin');
+      await wrapper.vm.$nextTick();
+      expect(wrapper.findAll('.table-card tbody tr.detail-row')).toHaveLength(1);
+      expect(wrapper.findAll('.print-only-bukti tbody tr')).toHaveLength(2);
 
       await button('Batalkan Pengeluaran').trigger('click');
       await wrapper.get('#goods-issue-cancel-reason').setValue('Pengeluaran ganda');

@@ -22,10 +22,18 @@ final class GoodsIssueResource extends JsonResource
         $editor = $issue->relationLoaded('editor') ? $issue->editor : null;
         $state = $issue->relationLoaded('goodsIssueState') ? $issue->goodsIssueState : null;
         $status = $state->status ?? GoodsIssueState::HISTORICAL;
+        $estimated = $state === null || $status === GoodsIssueState::HISTORICAL;
 
         $officerName = $person !== null && trim((string) $person->nama) !== ''
             ? $person->nama
             : ($issue->id_pegawai > 0 ? 'Pegawai #'.$issue->id_pegawai : '-');
+
+        $recipientEmployee = $state !== null && $state->relationLoaded('recipientEmployee') ? $state->recipientEmployee : null;
+        $recipientPerson = $recipientEmployee !== null && $recipientEmployee->relationLoaded('person') ? $recipientEmployee->person : null;
+        $recipientName = $state?->recipient_name;
+        if (($recipientName === null || trim($recipientName) === '') && $recipientPerson !== null && trim((string) $recipientPerson->nama) !== '') {
+            $recipientName = $recipientPerson->nama;
+        }
 
         $totalQty = 0.0;
         $totalValue = 0.0;
@@ -38,7 +46,9 @@ final class GoodsIssueResource extends JsonResource
                 /** @var GoodsIssueDetail $detail */
                 $qty = (float) ($detail->jumlah ?? 0);
                 $stockLog = $detail->relationLoaded('stockLog') ? $detail->stockLog : null;
-                $unitPrice = $detail->resolveUnitPrice();
+                $recordedPrice = $detail->recordedGoodsIssuePrice();
+                $unitPrice = $recordedPrice ?? $detail->resolveUnitPrice();
+                $estimated = $estimated || $recordedPrice === null;
                 $totalQty += $qty;
                 $totalValue += round($qty * $unitPrice, 2);
 
@@ -64,6 +74,8 @@ final class GoodsIssueResource extends JsonResource
             'officer_id' => $issue->id_pegawai,
             'officer_name' => $officerName,
             'officer_role' => $position !== null ? $position->jabatan : null,
+            'recipient_name' => $recipientName !== null && trim($recipientName) !== '' ? $recipientName : null,
+            'recipient_employee_id' => $state?->recipient_employee_id,
             'purpose' => $issue->keperluan !== null && trim($issue->keperluan) !== '' ? $issue->keperluan : '-',
             'notes' => $issue->keperluan ?? '',
             'flag' => $issue->flag,
@@ -73,8 +85,8 @@ final class GoodsIssueResource extends JsonResource
             'total_quantity' => round($totalQty, 2),
             'total_value' => round($totalValue, 2),
             'formatted_total_value' => 'Rp'.number_format($totalValue, 0, ',', '.'),
-            'price_is_estimated' => true,
-            'price_source' => 'current_stock_or_master',
+            'price_is_estimated' => $estimated,
+            'price_source' => $estimated ? 'current_stock_or_master' : 'recorded',
             'editor_name' => $editor !== null ? $editor->nama : null,
             'created_at' => $issue->created_at?->toIso8601String(),
             'updated_at' => $issue->updated_at?->toIso8601String(),

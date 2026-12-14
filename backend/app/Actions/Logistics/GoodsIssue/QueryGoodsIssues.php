@@ -47,6 +47,14 @@ final class QueryGoodsIssues
         return GoodsIssue::query()
             ->pengeluaran()
             ->where('status', 1)
-            ->with([...self::relations(), 'goodsIssueState']);
+            ->with([
+                ...self::RELATIONS,
+                'items' => static function (HasMany $items): void {
+                    $items->where('status', 1)
+                        ->orderBy('id')
+                        ->with(['goodsIssuePrice', ...self::ITEM_RELATIONS]);
+                },
+                'goodsIssueState.recipientEmployee.person',
+            ]);
     }
 }

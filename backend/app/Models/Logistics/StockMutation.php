@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * @property int $id
@@ -32,6 +33,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property-read Warehouse|null $targetWarehouse
  * @property-read User|null $editor
  * @property-read Collection<int, StockMutationDetail> $items
+ * @property-read StockMutationState|null $state
+ * @property-read Collection<int, StockMutationStatusLog> $statusLogs
  */
 #[Table('lgs_mutasi', timestamps: false)]
 #[Fillable([
@@ -112,6 +115,18 @@ final class StockMutation extends Model implements MarksDeletedRows
     public function items(): HasMany
     {
         return $this->hasMany(StockMutationDetail::class, 'id_mutasi')->orderBy('id');
+    }
+
+    /** @return HasOne<StockMutationState, $this> */
+    public function state(): HasOne
+    {
+        return $this->hasOne(StockMutationState::class, 'id_mutasi');
+    }
+
+    /** @return HasMany<StockMutationStatusLog, $this> */
+    public function statusLogs(): HasMany
+    {
+        return $this->hasMany(StockMutationStatusLog::class, 'id_mutasi')->orderBy('id');
     }
 
     public function mutationNumber(): string

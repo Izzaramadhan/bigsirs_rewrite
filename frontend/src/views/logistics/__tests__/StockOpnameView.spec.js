@@ -331,6 +331,31 @@ describe('Stock Opname Direct Logistics Tests', () => {
     expect(modal.emitted('save')).toBeFalsy();
   });
 
+  it('renders separate recorder and applier identities on count detail modal', () => {
+    const modal = mount(StockOpnameCountModal, {
+      props: {
+        mode: 'detail',
+        record: {
+          system_quantity: 500,
+          counted_quantity: 495,
+          unit_name: 'Tablet',
+          status: 'applied',
+          recorder_name: 'Petugas Pencatat 1',
+          applied_by_name: 'Petugas Penerap 2',
+          editor_name: 'Petugas Penerap 2',
+          applied_at: '2026-12-14T10:00:00Z',
+          notes: 'Audit dua petugas'
+        }
+      },
+      global: { stubs: { Teleport: true } }
+    });
+
+    expect(modal.text()).toContain('Pencatat');
+    expect(modal.text()).toContain('Petugas Pencatat 1');
+    expect(modal.text()).toContain('Diterapkan oleh');
+    expect(modal.text()).toContain('Petugas Penerap 2');
+  });
+
   it('renders error retry banner in table', async () => {
     const table = mount(StockOpnameTable, {
       props: {

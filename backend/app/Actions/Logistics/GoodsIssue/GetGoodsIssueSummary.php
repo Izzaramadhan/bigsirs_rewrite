@@ -27,7 +27,9 @@ final class GetGoodsIssueSummary
             $totalDocuments = (clone $filteredQuery)->reorder()->count();
             $todayCount = (clone $filteredQuery)->reorder()->whereDate('tanggal', now()->toDateString())->count();
 
-            ['quantity' => $totalQuantity, 'value' => $estimatedValue] = LogisticsSummary::outgoingTotals($filteredIds);
+            ['quantity' => $totalQuantity, 'value' => $estimatedValue] = LogisticsSummary::outgoingTotals($filteredIds, useGoodsIssuePrices: true);
+            $estimated = (clone $filteredQuery)->doesntHave('goodsIssueState')->exists()
+                || (clone $filteredQuery)->whereHas('items', static fn ($query) => $query->where('status', 1)->doesntHave('goodsIssuePrice'))->exists();
 
             $damagedCount = (clone $filteredQuery)->reorder()->where('keperluan', 'like', '%rusak%')->count();
             $expiredCount = (clone $filteredQuery)->reorder()->where(static function ($q): void {
@@ -43,8 +45,8 @@ final class GetGoodsIssueSummary
                 'formatted_estimated_value' => 'Rp'.number_format($estimatedValue, 0, ',', '.'),
                 'damaged_goods_count' => $damagedCount,
                 'expired_goods_count' => $expiredCount,
-                'price_is_estimated' => true,
-                'price_source' => 'current_stock_or_master',
+                'price_is_estimated' => $estimated,
+                'price_source' => $estimated ? 'current_stock_or_master' : 'recorded',
             ];
         });
     }

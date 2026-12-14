@@ -77,7 +77,15 @@ final class PosSaleController
 
     public function finalize(FinalizePosSaleRequest $request, GoodsIssue $posSale, SavePosSale $save): PosSaleResource
     {
-        return $this->show($save->finalize($posSale->id, (string) $request->validated('payment_method')));
+        $paidAmount = $request->has('paid_amount') && $request->input('paid_amount') !== null
+            ? round((float) $request->validated('paid_amount'), 2)
+            : null;
+
+        return $this->show($save->finalize(
+            $posSale->id,
+            (string) $request->validated('payment_method'),
+            $paidAmount,
+        ));
     }
 
     public function cancel(CancelPosSaleRequest $request, GoodsIssue $posSale, SavePosSale $save): PosSaleResource

@@ -18,6 +18,15 @@ vi.mock('@/services/logistics/mutations.service', () => ({
     getSummary: vi.fn(),
     getMutation: vi.fn(),
     createMutation: vi.fn(),
+    updateMutation: vi.fn(),
+    deleteMutation: vi.fn(),
+    submitMutation: vi.fn(),
+    approveMutation: vi.fn(),
+    rejectMutation: vi.fn(),
+    shipMutation: vi.fn(),
+    receiveMutation: vi.fn(),
+    cancelMutation: vi.fn(),
+    reverseMutation: vi.fn(),
     getWarehouseStocks: vi.fn(),
     getWarehousesLookup: vi.fn(),
     exportCsv: vi.fn()
@@ -1090,6 +1099,75 @@ describe('Mutation Module Integration & Component Tests', () => {
       expect(wrapper.vm.toast.show).toBe(true);
       expect(wrapper.vm.toast.type).toBe('error');
       expect(wrapper.vm.toast.message).toContain('Stok tidak mencukupi');
+    });
+
+    it('renders workflow status timeline and triggers approval/ship/receive/reverse transitions', async () => {
+      const draftMut = {
+        id: 55,
+        mutation_number: 'MUT-202612-0055',
+        mutation_date: '2026-12-14',
+        source_warehouse: 'Gudang Utama',
+        target_warehouse: 'Gudang IGD',
+        notes: 'Alur PRD',
+        workflow_status: 'draft',
+        status_label: 'Draf',
+        status_logs: [
+          { id: 1, to_status: 'draft', to_status_label: 'Draf', actor_name: 'Staff A', note: 'Draf dibuat', created_at: '2026-12-14T08:00:00Z' }
+        ],
+        items: [{ id: 1, medicine_name: 'Paracetamol', unit: 'Tablet', quantity: 5, unit_price: 1000, subtotal: 5000 }]
+      };
+
+      mutationsService.getMutations.mockResolvedValue({ data: [], meta: { total: 0, current_page: 1, last_page: 1 } });
+      mutationsService.getSummary.mockResolvedValue({});
+      mutationsService.getWarehousesLookup.mockResolvedValue({ data: mockWarehouseList });
+      mutationsService.getMutation.mockResolvedValueOnce(draftMut);
+      mutationsService.submitMutation.mockResolvedValueOnce({ ...draftMut, workflow_status: 'pending_approval', status_label: 'Menunggu Persetujuan' });
+      mutationsService.approveMutation.mockResolvedValueOnce({ ...draftMut, workflow_status: 'approved', status_label: 'Disetujui' });
+      mutationsService.shipMutation.mockResolvedValueOnce({ ...draftMut, workflow_status: 'shipped', status_label: 'Dikirim' });
+      mutationsService.receiveMutation.mockResolvedValueOnce({ ...draftMut, workflow_status: 'received', status_label: 'Diterima' });
+      mutationsService.reverseMutation.mockResolvedValueOnce({
+        ...draftMut,
+        id: 56,
+        mutation_number: 'MUT-202612-0056',
+        workflow_status: 'received',
+        status_label: 'Diterima',
+        reversed_mutation_id: 55,
+        reversal_reason: 'Retur mutasi'
+      });
+
+      const wrapper = mount(MutationView, { global: { stubs: { teleport: true } } });
+      await flushPromises();
+
+      // Open detail modal on draft
+      await wrapper.vm.handleOpenDetail({ id: 55 });
+      await flushPromises();
+
+      const modal = wrapper.getComponent(MutationDetailModal);
+      expect(modal.text()).toContain('Riwayat Status Mutasi');
+      expect(modal.text()).toContain('Draf dibuat');
+
+      await modal.findAll('button').find((b) => b.text() === 'Ajukan Persetujuan').trigger('click');
+      await flushPromises();
+      expect(mutationsService.submitMutation).toHaveBeenCalledWith(55);
+
+      await modal.findAll('button').find((b) => b.text() === 'Setujui').trigger('click');
+      await flushPromises();
+      expect(mutationsService.approveMutation).toHaveBeenCalledWith(55);
+
+      await modal.findAll('button').find((b) => b.text() === 'Kirim Barang').trigger('click');
+      await flushPromises();
+      expect(mutationsService.shipMutation).toHaveBeenCalledWith(55);
+
+      await modal.findAll('button').find((b) => b.text() === 'Konfirmasi Penerimaan').trigger('click');
+      await flushPromises();
+      expect(mutationsService.receiveMutation).toHaveBeenCalledWith(55);
+
+      await modal.findAll('button').find((b) => b.text() === 'Transaksi Pembalik').trigger('click');
+      await modal.get('#mutation-workflow-reason').setValue('Retur mutasi');
+      await modal.get('form.workflow-action-panel').trigger('submit');
+      await flushPromises();
+      expect(mutationsService.reverseMutation).toHaveBeenCalledWith(55, 'Retur mutasi');
+      expect(modal.text()).toContain('Transaksi Pembalik');
     });
   });
 });

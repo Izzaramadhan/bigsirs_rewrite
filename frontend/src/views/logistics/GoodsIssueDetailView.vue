@@ -418,6 +418,7 @@ async function confirmDocument() {
 }
 
 const isPriceEstimated = computed(() => issue.value?.price_is_estimated !== false);
+const canPrint = computed(() => issue.value?.status === 'completed' && !isPriceEstimated.value);
 
 // Total calculation
 const calculatedTotal = computed(() => {
@@ -430,11 +431,13 @@ const goBack = () => {
 };
 
 const handlePrintBukti = () => {
-  if (isPriceEstimated.value) {
+  if (!canPrint.value) {
     showToast({
       type: 'error',
       title: 'Cetak Bukti Dinonaktifkan',
-      message: 'Cetak bukti resmi tidak tersedia karena nominal masih bersifat estimasi dari harga stok/master terkini.'
+      message: issue.value?.status !== 'completed'
+        ? 'Bukti resmi hanya dapat dicetak setelah pengeluaran difinalisasi.'
+        : 'Cetak bukti resmi tidak tersedia karena nominal masih bersifat estimasi dari harga stok/master terkini.'
     });
     return;
   }
@@ -527,7 +530,7 @@ const handlePrintBukti = () => {
       </BaseAlert>
 
       <!-- 1. Card INFO (Header Data) -->
-      <div class="card info-card">
+      <div class="card info-card no-print">
         <div class="card-header">
           <h3 class="card-title">
             <span class="header-icon">
@@ -555,6 +558,13 @@ const handlePrintBukti = () => {
               <span class="info-separator">:</span>
               <span class="info-value font-semibold text-navy">
                 {{ issue.officer_name || issue.officerName || '-' }}
+              </span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">Penerima</span>
+              <span class="info-separator">:</span>
+              <span class="info-value font-semibold text-navy">
+                {{ issue.recipient_name || issue.recipientName || '-' }}
               </span>
             </div>
             <div class="info-item">
@@ -735,7 +745,7 @@ const handlePrintBukti = () => {
       </div>
 
       <!-- 3. Card DETAIL LIST DATA -->
-      <div class="card table-card">
+      <div class="card table-card no-print">
         <div class="card-header">
           <h3 class="card-title">
             <span class="header-icon">
@@ -938,8 +948,8 @@ const handlePrintBukti = () => {
           <button
             type="button"
             class="btn-print-nota"
-            :disabled="isPriceEstimated"
-            :title="isPriceEstimated ? 'Cetak bukti resmi dinonaktifkan karena nominal masih bersifat estimasi.' : 'Print Bukti Pengeluaran'"
+            :disabled="!canPrint"
+            :title="canPrint ? 'Print Bukti Pengeluaran' : 'Print bukti tersedia setelah pengeluaran selesai dengan harga tercatat.'"
             @click="handlePrintBukti"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -951,6 +961,57 @@ const handlePrintBukti = () => {
           </button>
         </div>
       </div>
+
+      <!-- Print Bukti (selalu merender seluruh item transaksi tanpa filter/paginasi) -->
+      <section v-if="issue" class="print-only-bukti" aria-label="Bukti Pengeluaran Barang">
+        <div class="print-bukti-header">
+          <h2>BUKTI PENGELUARAN BARANG</h2>
+          <p v-if="issue.issue_number">No. Dokumen: {{ issue.issue_number }}</p>
+        </div>
+        <div class="print-bukti-meta">
+          <div><strong>Tanggal:</strong> {{ issue.formattedDate || formatDateIndo(issue.tanggal || issue.issue_date || issue.date) }}</div>
+          <div><strong>Petugas:</strong> {{ issue.officer_name || issue.officerName || '-' }}</div>
+          <div><strong>Penerima:</strong> {{ issue.recipient_name || issue.recipientName || '-' }}</div>
+          <div><strong>Keperluan:</strong> {{ issue.keperluan || issue.notes || (issue.purpose !== 'Kebutuhan Internal' ? issue.purpose : '-') || '-' }}</div>
+        </div>
+        <table class="print-bukti-table">
+          <thead>
+            <tr>
+              <th>No.</th>
+              <th>Nama Sediaan</th>
+              <th class="text-right">Harga Jual</th>
+              <th class="text-center">Jumlah</th>
+              <th class="text-right">Sub Total</th>
+              <th>Gudang</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(item, idx) in (issue.items || [])" :key="item.id || idx">
+              <td>{{ idx + 1 }}</td>
+              <td>{{ item.medicineName || item.medicine_name || item.name }} ({{ item.unit || 'Unit' }})</td>
+              <td class="text-right">{{ formatRupiah(item.unit_price ?? item.unitPrice ?? item.price) }}</td>
+              <td class="text-center">{{ Number(item.quantity) }}</td>
+              <td class="text-right">{{ formatRupiah(item.subtotal) }}</td>
+              <td>{{ item.warehouse_name || item.warehouseName || '-' }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="print-bukti-total">
+          <strong>Total Pengeluaran:</strong> {{ formatRupiah(calculatedTotal) }}
+        </div>
+        <div class="print-bukti-signatures">
+          <div>
+            <p>Petugas Logistik</p>
+            <br /><br />
+            <p>({{ issue.officer_name || issue.officerName || '....................' }})</p>
+          </div>
+          <div>
+            <p>Penerima</p>
+            <br /><br />
+            <p>({{ issue.recipient_name || issue.recipientName || '....................' }})</p>
+          </div>
+        </div>
+      </section>
     </div>
 
     <GoodsIssueFormModal
@@ -1952,9 +2013,59 @@ const handlePrintBukti = () => {
 }
 
 /* Print styling */
+.print-only-bukti {
+  display: none;
+}
+
 @media print {
   .no-print {
     display: none !important;
+  }
+
+  .print-only-bukti {
+    display: block !important;
+    color: #000;
+    font-size: 12px;
+  }
+
+  .print-bukti-header {
+    text-align: center;
+    margin-bottom: 12px;
+    border-bottom: 2px solid #000;
+    padding-bottom: 8px;
+  }
+
+  .print-bukti-meta {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px 12px;
+    margin-bottom: 12px;
+  }
+
+  .print-bukti-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 12px;
+  }
+
+  .print-bukti-table th,
+  .print-bukti-table td {
+    border: 1px solid #000;
+    padding: 4px 6px;
+  }
+
+  .print-bukti-total {
+    text-align: right;
+    border-top: 2px solid #000;
+    padding-top: 8px;
+    margin-bottom: 24px;
+  }
+
+  .print-bukti-signatures {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    text-align: center;
+    gap: 2rem;
   }
 
   .page-container {

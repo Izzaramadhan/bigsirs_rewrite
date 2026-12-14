@@ -684,9 +684,14 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(wrapper.find('.form-card').exists()).toBe(true);
       await wrapper.findAll('button').find(button => button.text() === 'Selesaikan Penjualan').trigger('click');
       await wrapper.get('#pos-payment-method').setValue('tunai');
+      await wrapper.get('#pos-paid-amount').setValue('1500');
+      expect(wrapper.text()).toContain('Kembalian:');
       await wrapper.get('#pos-sale-action-form').trigger('submit');
       await flushPromises();
-      expect(posSalesService.finalizePosSale).toHaveBeenCalledWith(1, 'tunai');
+      expect(posSalesService.finalizePosSale).toHaveBeenCalledWith(1, {
+        payment_method: 'tunai',
+        paid_amount: 1500
+      });
       expect(wrapper.find('.form-card').exists()).toBe(false);
       expect(wrapper.get('.btn-print-nota').element.disabled).toBe(false);
 
@@ -697,6 +702,50 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       expect(posSalesService.cancelPosSale).toHaveBeenCalledWith(1, 'Barang dikembalikan');
       expect(wrapper.text()).toContain('Barang dikembalikan');
       expect(wrapper.get('.btn-print-nota').element.disabled).toBe(true);
+    });
+
+    it('rejects zero-price lot items, validates cash tender minimum, and renders all items in print nota even when table is filtered', async () => {
+      const multiItemSale = {
+        id: 2,
+        transaction_number: 'POS-202612-0002',
+        buyer_name: 'Pembeli Nota',
+        sale_date: '2026-12-09',
+        status: 'draft',
+        customer_id: 70,
+        price_is_estimated: false,
+        total_amount: 3500,
+        items: [
+          { id: 1, medicine_name: 'Paracetamol Uji', unit: 'Tablet', quantity: 2, unit_price: 1000, subtotal: 2000, warehouse_name: 'Gudang A' },
+          { id: 2, medicine_name: 'Amoxicillin Uji', unit: 'Kapsul', quantity: 1, unit_price: 1500, subtotal: 1500, warehouse_name: 'Gudang A' }
+        ]
+      };
+      posSalesService.getPosSale.mockResolvedValueOnce({ data: multiItemSale });
+      const wrapper = mount(PosSaleDetailView, {
+        global: { stubs: { teleport: true, RouterLink: { template: '<a><slot /></a>' } } }
+      });
+      await flushPromises();
+
+      // Zero-price lot keeps form submit disabled & displays warning
+      wrapper.getComponent(PosSaleStockSelect).vm.$emit('select', { stock_id: 99, available_stock: 10, selling_price: 0 });
+      await wrapper.vm.$nextTick();
+      expect(wrapper.text()).toContain('Harga jual sediaan Rp 0.');
+      expect(wrapper.get('button.btn-save-blue').element.disabled).toBe(true);
+
+      // Underpaying cash keeps finalize button disabled
+      await wrapper.findAll('button').find(button => button.text() === 'Selesaikan Penjualan').trigger('click');
+      await wrapper.get('#pos-payment-method').setValue('tunai');
+      await wrapper.get('#pos-paid-amount').setValue('2000');
+      expect(wrapper.text()).toContain('Nominal bayar kurang dari total tagihan.');
+      expect(wrapper.get('button[form="pos-sale-action-form"]').element.disabled).toBe(true);
+
+      // Filtering the on-screen detail table to only "Paracetamol" must STILL keep BOTH items in the print nota DOM
+      await wrapper.get('#detail-search-input').setValue('Paracetamol');
+      await wrapper.vm.$nextTick();
+      expect(wrapper.findAll('.table-card tbody tr.detail-row')).toHaveLength(1);
+      const printRows = wrapper.findAll('.print-only-nota tbody tr');
+      expect(printRows).toHaveLength(2);
+      expect(wrapper.get('.print-only-nota').text()).toContain('Amoxicillin Uji');
+      expect(wrapper.get('.print-only-nota').text()).toContain('Paracetamol Uji');
     });
 
     it('shows error banner and retries loading sale detail when Coba Lagi is clicked', async () => {

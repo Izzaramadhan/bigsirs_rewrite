@@ -53,6 +53,8 @@ const formData = reactive({
   date: getTodayDate(),
   officerId: '',
   officerName: '',
+  recipientName: '',
+  recipientEmployeeId: '',
   notes: ''
 });
 
@@ -149,6 +151,8 @@ const initForm = () => {
     formData.officerId = props.issueToEdit.officer_id || props.issueToEdit.officerId || '';
     formData.officerName = props.issueToEdit.officer_name || props.issueToEdit.officerName || '';
     officerSearch.value = formData.officerName;
+    formData.recipientName = props.issueToEdit.recipient_name || props.issueToEdit.recipientName || '';
+    formData.recipientEmployeeId = props.issueToEdit.recipient_employee_id || props.issueToEdit.recipientEmployeeId || '';
 
     formData.notes = props.issueToEdit.notes || (props.issueToEdit.purpose !== 'Kebutuhan Internal' ? props.issueToEdit.purpose : '') || '';
   } else {
@@ -156,6 +160,8 @@ const initForm = () => {
     formData.officerId = '';
     formData.officerName = '';
     officerSearch.value = '';
+    formData.recipientName = '';
+    formData.recipientEmployeeId = '';
     formData.notes = '';
   }
 };
@@ -184,6 +190,8 @@ const handleReset = () => {
     formData.officerId = '';
     formData.officerName = '';
     officerSearch.value = '';
+    formData.recipientName = '';
+    formData.recipientEmployeeId = '';
     formData.notes = '';
     errors.value = {};
     isOfficerDropdownOpen.value = false;
@@ -198,8 +206,18 @@ const validate = () => {
   if (!formData.officerId) {
     errs.officer = 'Pilih petugas dari hasil pencarian.';
   }
+  if (!formData.recipientName || !formData.recipientName.trim()) {
+    errs.recipient = 'Penerima atau unit penerima wajib diisi.';
+  }
   errors.value = errs;
   return Object.keys(errs).length === 0;
+};
+
+const handleRecipientInput = () => {
+  formData.recipientEmployeeId = '';
+  if (errors.value.recipient) {
+    delete errors.value.recipient;
+  }
 };
 
 const handleSubmit = () => {
@@ -208,6 +226,8 @@ const handleSubmit = () => {
   const payload = {
     issue_date: formData.date,
     officer_id: Number(formData.officerId),
+    recipient_name: formData.recipientName.trim(),
+    recipient_employee_id: formData.recipientEmployeeId ? Number(formData.recipientEmployeeId) : null,
     purpose: formData.notes ? formData.notes.trim() : 'Kebutuhan Internal'
   };
 
@@ -339,7 +359,28 @@ const handleClose = () => {
               </span>
             </div>
 
-            <!-- 3. Keperluan -->
+            <!-- 3. Penerima / Unit Penerima -->
+            <div class="form-group">
+              <label for="form-input-recipient" class="form-label">
+                Penerima / Unit <span class="text-danger">*</span>
+              </label>
+              <input
+                id="form-input-recipient"
+                v-model="formData.recipientName"
+                type="text"
+                maxlength="120"
+                class="form-control"
+                :class="{ 'is-invalid': errors.recipient || apiErrors.recipient_name }"
+                placeholder="Nama penerima barang atau unit layanan..."
+                required
+                @input="handleRecipientInput"
+              />
+              <span v-if="errors.recipient || apiErrors.recipient_name" class="invalid-feedback">
+                {{ errors.recipient || apiErrors.recipient_name[0] }}
+              </span>
+            </div>
+
+            <!-- 4. Keperluan -->
             <div class="form-group">
               <div class="label-with-counter">
                 <label for="form-input-notes" class="form-label">

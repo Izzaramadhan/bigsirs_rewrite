@@ -3,7 +3,9 @@
 namespace App\Http\Requests\Logistics\Mutation;
 
 use App\Http\Requests\ListRequest;
+use App\Models\Logistics\StockMutationState;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Validation\Rule;
 
 final class ListStockMutationsRequest extends ListRequest
 {
@@ -41,6 +43,15 @@ final class ListStockMutationsRequest extends ListRequest
         return [
             'source_warehouse_id' => 'id_gudang_asal',
             'target_warehouse_id' => 'id_gudang_tujuan',
+            'workflow_status' => static function (Builder $query, mixed $value): void {
+                if ($value === StockMutationState::HISTORICAL) {
+                    $query->whereDoesntHave('state');
+
+                    return;
+                }
+
+                $query->whereHas('state', static fn (Builder $state) => $state->where('status', (string) $value));
+            },
             'start_date' => static function (Builder $query, mixed $value): void {
                 $query->whereDate('tanggal', '>=', (string) $value);
             },
@@ -60,6 +71,7 @@ final class ListStockMutationsRequest extends ListRequest
         return [
             'source_warehouse_id' => ['integer', 'min:1'],
             'target_warehouse_id' => ['integer', 'min:1'],
+            'workflow_status' => ['string', Rule::in(StockMutationState::ALL_STATUSES)],
             'start_date' => ['date_format:Y-m-d'],
             'end_date' => $endDateRules,
         ];

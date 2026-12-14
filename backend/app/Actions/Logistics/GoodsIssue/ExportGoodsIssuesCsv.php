@@ -29,6 +29,7 @@ final class ExportGoodsIssuesCsv
                 'Tanggal',
                 'Petugas',
                 'Keperluan',
+                'Penerima',
                 'Jumlah Item',
                 'Total Kuantitas',
                 'Estimasi Nilai',
@@ -42,12 +43,19 @@ final class ExportGoodsIssuesCsv
                     ? $person->nama
                     : ($issue->id_pegawai > 0 ? 'Pegawai #'.$issue->id_pegawai : '-');
 
+                $state = $issue->goodsIssueState;
+                $recipientName = $state?->recipient_name;
+                if (($recipientName === null || trim($recipientName) === '') && $state?->recipientEmployee?->person !== null) {
+                    $recipientName = $state->recipientEmployee->person->nama;
+                }
+                $recipientDisplay = $recipientName !== null && trim($recipientName) !== '' ? $recipientName : '-';
+
                 $totalQty = 0.0;
                 $totalValue = 0.0;
                 foreach ($issue->items as $detail) {
                     /** @var GoodsIssueDetail $detail */
                     $qty = (float) ($detail->jumlah ?? 0);
-                    $unitPrice = $detail->resolveUnitPrice();
+                    $unitPrice = $detail->recordedGoodsIssuePrice() ?? $detail->resolveUnitPrice();
                     $totalQty += $qty;
                     $totalValue += round($qty * $unitPrice, 2);
                 }
@@ -57,10 +65,11 @@ final class ExportGoodsIssuesCsv
                     SimpleXlsxWriter::sanitizeFormula($issue->formattedDate()),
                     SimpleXlsxWriter::sanitizeFormula($officerName),
                     SimpleXlsxWriter::sanitizeFormula($issue->keperluan),
+                    SimpleXlsxWriter::sanitizeFormula($recipientDisplay),
                     (string) $issue->items->count(),
                     (string) round($totalQty, 2),
                     (string) round($totalValue, 2),
-                    GoodsIssueState::label($issue->goodsIssueState->status ?? GoodsIssueState::HISTORICAL),
+                    GoodsIssueState::label($state->status ?? GoodsIssueState::HISTORICAL),
                 ]);
             }
 

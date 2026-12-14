@@ -2,11 +2,13 @@
 
 namespace App\Actions\Logistics\GoodsIssue;
 
+use App\Enums\ActiveFlag;
 use App\Models\Logistics\GoodsIssue;
 use App\Models\Logistics\GoodsIssueDetail;
 use App\Models\Logistics\GoodsIssueState;
 use App\Models\Logistics\Invoice;
 use App\Models\Logistics\StockLog;
+use App\Models\MasterData\Employee;
 use App\Support\Editor;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
@@ -14,23 +16,39 @@ use Illuminate\Validation\ValidationException;
 
 final class SaveGoodsIssue
 {
-    /** @param array{tanggal: string, id_pegawai: int, keperluan: string} $columns */
-    public function create(array $columns): GoodsIssue
+    /**
+     * @param  array{tanggal: string, id_pegawai: int, keperluan: string}  $columns
+     * @param  array{recipient_name: string|null, recipient_employee_id: int|null}  $recipient
+     */
+    public function create(array $columns, array $recipient = ['recipient_name' => null, 'recipient_employee_id' => null]): GoodsIssue
     {
-        return DB::transaction(function () use ($columns): GoodsIssue {
+        return DB::transaction(function () use ($columns, $recipient): GoodsIssue {
+            $resolvedRecipient = $this->resolveRecipient($recipient);
             $issue = GoodsIssue::create($columns + ['flag' => GoodsIssue::FLAG_PENGELUARAN, 'status' => 1]);
-            $issue->goodsIssueState()->create(['status' => GoodsIssueState::DRAFT]);
+            $issue->goodsIssueState()->create([
+                'status' => GoodsIssueState::DRAFT,
+                'recipient_name' => $resolvedRecipient['recipient_name'],
+                'recipient_employee_id' => $resolvedRecipient['recipient_employee_id'],
+            ]);
 
             return $issue;
         }, 5);
     }
 
-    /** @param array{tanggal: string, id_pegawai: int, keperluan: string} $columns */
-    public function update(int $id, array $columns): GoodsIssue
+    /**
+     * @param  array{tanggal: string, id_pegawai: int, keperluan: string}  $columns
+     * @param  array{recipient_name: string|null, recipient_employee_id: int|null}  $recipient
+     */
+    public function update(int $id, array $columns, array $recipient = ['recipient_name' => null, 'recipient_employee_id' => null]): GoodsIssue
     {
-        return DB::transaction(function () use ($id, $columns): GoodsIssue {
+        return DB::transaction(function () use ($id, $columns, $recipient): GoodsIssue {
             $issue = $this->lockDraft($id);
+            $resolvedRecipient = $this->resolveRecipient($recipient);
             $issue->update($columns);
+            $issue->goodsIssueState()->update([
+                'recipient_name' => $resolvedRecipient['recipient_name'],
+                'recipient_employee_id' => $resolvedRecipient['recipient_employee_id'],
+            ]);
 
             return $issue;
         }, 5);
@@ -53,8 +71,9 @@ final class SaveGoodsIssue
                 throw ValidationException::withMessages(['warehouse_stock_id' => 'Batch ini sudah ada. Ubah jumlah pada daftar sediaan.']);
             }
             $stock = $this->lockStocks([$stockId])->get($stockId);
-            $this->validateOutgoingStock($stock, $issue, $quantity, $warehouseId);
+            $unitPrice = $this->validateOutgoingStock($stock, $issue, $quantity, $warehouseId);
             $item = $issue->items()->create(['id_lgs_log_stok' => $stockId, 'jumlah' => $quantity, 'status' => 1]);
+            $item->goodsIssuePrice()->create(['unit_price' => $unitPrice]);
             $issue->save();
 
             return $item;
@@ -67,8 +86,9 @@ final class SaveGoodsIssue
             $issue = $this->lockDraft($id);
             $item = $issue->items()->where('status', 1)->lockForUpdate()->findOrFail($itemId);
             $stock = $this->lockStocks([$item->id_lgs_log_stok])->get($item->id_lgs_log_stok);
-            $this->validateOutgoingStock($stock, $issue, $quantity);
+            $unitPrice = $this->validateOutgoingStock($stock, $issue, $quantity);
             $item->update(['jumlah' => $quantity]);
+            $item->goodsIssuePrice()->updateOrCreate([], ['unit_price' => $unitPrice]);
             $issue->save();
 
             return $item;
@@ -102,9 +122,10 @@ final class SaveGoodsIssue
             foreach ($items as $item) {
                 $stock = $stocks->get($item->id_lgs_log_stok);
                 $quantity = (int) $item->jumlah;
-                $this->validateOutgoingStock($stock, $issue, $quantity);
+                $unitPrice = $this->validateOutgoingStock($stock, $issue, $quantity);
                 $stock->qty -= $quantity;
                 $stock->save();
+                $item->goodsIssuePrice()->updateOrCreate([], ['unit_price' => $unitPrice]);
             }
             $state->update(['status' => GoodsIssueState::COMPLETED, 'completed_at' => now(), 'completed_by' => Editor::id()]);
             $issue->save();
@@ -170,7 +191,7 @@ final class SaveGoodsIssue
     }
 
     /** @phpstan-assert StockLog $stock */
-    private function validateOutgoingStock(?StockLog $stock, GoodsIssue $issue, int $quantity, ?int $warehouseId = null): void
+    private function validateOutgoingStock(?StockLog $stock, GoodsIssue $issue, int $quantity, ?int $warehouseId = null): float
     {
         $detail = $stock?->fakturDetail;
         $medicine = $detail?->medicine;
@@ -191,5 +212,37 @@ final class SaveGoodsIssue
         if ($quantity < 1 || $quantity > $stock->qty) {
             throw ValidationException::withMessages(['quantity' => 'Jumlah melebihi saldo yang tersedia untuk batch '.$detail->batch.'.']);
         }
+
+        return $stock->posSaleUnitPrice();
+    }
+
+    /**
+     * @param  array{recipient_name: string|null, recipient_employee_id: int|null}  $recipient
+     * @return array{recipient_name: string|null, recipient_employee_id: int|null}
+     */
+    private function resolveRecipient(array $recipient): array
+    {
+        $employeeId = $recipient['recipient_employee_id'];
+        $recipientName = $recipient['recipient_name'];
+
+        if ($employeeId === null) {
+            return ['recipient_name' => $recipientName, 'recipient_employee_id' => null];
+        }
+
+        $employee = Employee::query()
+            ->where('status', ActiveFlag::Active->value)
+            ->with('person:id,nama')
+            ->lockForUpdate()
+            ->find($employeeId);
+
+        $employeeName = trim($employee->person->nama ?? '');
+        if ($employee === null || $employeeName === '') {
+            throw ValidationException::withMessages(['recipient_employee_id' => 'Pegawai penerima tidak ditemukan atau sudah tidak aktif.']);
+        }
+
+        return [
+            'recipient_name' => $recipientName ?? $employeeName,
+            'recipient_employee_id' => $employee->id,
+        ];
     }
 }

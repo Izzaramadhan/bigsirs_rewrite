@@ -8,7 +8,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 
 final class StockOpnameCountResource extends JsonResource
 {
-    public const RELATIONS = ['stock.warehouse', 'stock.fakturDetail.medicine.unit', 'editor'];
+    public const RELATIONS = ['stock.warehouse', 'stock.fakturDetail.medicine.unit', 'editor', 'creator', 'applier'];
 
     /** @return array<string, mixed> */
     public function toArray(Request $request): array
@@ -19,6 +19,8 @@ final class StockOpnameCountResource extends JsonResource
         $detail = $stock?->fakturDetail;
         $available = $stock !== null && $stock->status === 1 && ! $stock->isDeleted()
             && $detail !== null && $detail->status === 1 && ! $detail->isDeleted();
+        $recorderId = $count->created_by ?? $count->id_user;
+        $recorderName = ($count->creator ?? $count->editor)?->nama;
 
         return [
             'id' => $count->id,
@@ -34,6 +36,10 @@ final class StockOpnameCountResource extends JsonResource
             'notes' => $count->notes,
             'status' => $count->applied_at === null ? 'draft' : 'applied',
             'version' => $count->version,
+            'recorder_id' => $recorderId,
+            'recorder_name' => $recorderName,
+            'applied_by_id' => $count->applied_by,
+            'applied_by_name' => $count->applier?->nama,
             'editor_id' => $count->id_user,
             'editor_name' => $count->editor?->nama,
             'created_at' => $count->created_at?->toIso8601String(),

@@ -98,13 +98,15 @@ final class SavePosSale
         }, 5);
     }
 
-    public function finalize(int $id, string $paymentMethod): GoodsIssue
+    public function finalize(int $id, string $paymentMethod, ?float $paidAmount = null): GoodsIssue
     {
-        return DB::transaction(function () use ($id, $paymentMethod): GoodsIssue {
+        return DB::transaction(function () use ($id, $paymentMethod, $paidAmount): GoodsIssue {
             $sale = $this->lockSale($id);
             $state = $sale->posSaleState()->lockForUpdate()->first();
             if ($state?->status === PosSaleState::COMPLETED && $state->payment_method === $paymentMethod) {
-                return $sale;
+                if ($paidAmount === null || $state->paid_amount === null || round((float) $state->paid_amount, 2) === round($paidAmount, 2)) {
+                    return $sale;
+                }
             }
             abort_unless($state?->status === PosSaleState::DRAFT, 409, 'Hanya draf yang dapat diselesaikan.');
 
@@ -118,10 +120,35 @@ final class SavePosSale
             }
 
             $stocks = $this->lockedStocks($items->pluck('id_lgs_log_stok')->all());
+            $totalAmount = 0.0;
+            $stockDeductions = [];
             foreach ($items as $item) {
                 $stock = $stocks->get($item->id_lgs_log_stok);
                 $quantity = (int) $item->jumlah;
                 $price = $this->validateStock($stock, $sale, $quantity);
+                $totalAmount += round($quantity * $price, 2);
+                $stockDeductions[] = [$item, $stock, $quantity, $price];
+            }
+            $totalAmount = round($totalAmount, 2);
+
+            if ($paymentMethod === 'tunai') {
+                if ($paidAmount === null) {
+                    throw ValidationException::withMessages(['paid_amount' => 'Nominal tunai wajib diisi untuk pembayaran tunai.']);
+                }
+                if ($paidAmount < $totalAmount) {
+                    throw ValidationException::withMessages(['paid_amount' => 'Nominal tunai tidak boleh kurang dari total penjualan.']);
+                }
+                $recordedPaid = round($paidAmount, 2);
+                $changeAmount = round($recordedPaid - $totalAmount, 2);
+            } else {
+                if ($paidAmount !== null && $paidAmount < $totalAmount) {
+                    throw ValidationException::withMessages(['paid_amount' => 'Nominal pembayaran tidak boleh kurang dari total penjualan.']);
+                }
+                $recordedPaid = $paidAmount !== null ? round($paidAmount, 2) : $totalAmount;
+                $changeAmount = round(max(0.0, $recordedPaid - $totalAmount), 2);
+            }
+
+            foreach ($stockDeductions as [$item, $stock, $quantity, $price]) {
                 $stock->qty -= $quantity;
                 $stock->save();
                 $item->posSalePrice()->updateOrCreate([], ['unit_price' => $price]);
@@ -130,6 +157,8 @@ final class SavePosSale
             $state->update([
                 'status' => PosSaleState::COMPLETED,
                 'payment_method' => $paymentMethod,
+                'paid_amount' => $recordedPaid,
+                'change_amount' => $changeAmount,
                 'completed_at' => now(),
             ]);
             $sale->save();
@@ -241,6 +270,9 @@ final class SavePosSale
         }
 
         $price = $stock->posSaleUnitPrice();
+        if ($price <= 0) {
+            throw ValidationException::withMessages(['warehouse_stock_id' => 'Harga jual sediaan atau lot ini belum ditetapkan (Rp0) sehingga tidak dapat dijual.']);
+        }
         if (! is_finite($price) || $price >= 100000000000000) {
             throw ValidationException::withMessages(['warehouse_stock_id' => 'Harga lot melebihi kapasitas penyimpanan transaksi.']);
         }

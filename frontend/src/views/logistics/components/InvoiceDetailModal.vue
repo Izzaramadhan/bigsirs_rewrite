@@ -1,7 +1,8 @@
 <script setup>
+import { reactive, ref, watch } from 'vue';
 import InvoiceStatusBadge from './InvoiceStatusBadge.vue';
 
-defineProps({
+const props = defineProps({
   isOpen: {
     type: Boolean,
     default: false
@@ -15,6 +16,14 @@ defineProps({
     default: false
   },
   error: {
+    type: String,
+    default: ''
+  },
+  submitting: {
+    type: Boolean,
+    default: false
+  },
+  actionError: {
     type: String,
     default: ''
   },
@@ -36,7 +45,85 @@ defineProps({
   }
 });
 
-const emit = defineEmits(['close', 'retry']);
+const emit = defineEmits(['close', 'retry', 'edit', 'update-payment', 'delete']);
+
+const isPaymentFormOpen = ref(false);
+const isDeleteConfirmOpen = ref(false);
+const localActionError = ref('');
+
+const paymentForm = reactive({
+  status: 'Belum Lunas',
+  paidAmount: 0,
+  paidAt: '',
+  dueDate: '',
+  notes: ''
+});
+
+const todayYmd = () => new Date().toISOString().split('T')[0];
+
+const syncPaymentFormFromInvoice = (inv) => {
+  if (!inv) return;
+  paymentForm.status = inv.status === 'Lunas' ? 'Lunas' : 'Belum Lunas';
+  paymentForm.paidAmount = Number(inv.paidAmount ?? 0);
+  paymentForm.paidAt = inv.paidAt ? String(inv.paidAt).slice(0, 10) : '';
+  paymentForm.dueDate = inv.dueDate ? String(inv.dueDate).slice(0, 10) : '';
+  paymentForm.notes = inv.notes || '';
+};
+
+watch(
+  () => [props.isOpen, props.invoice],
+  ([open, inv]) => {
+    if (open && inv) {
+      syncPaymentFormFromInvoice(inv);
+    }
+    if (!open) {
+      isPaymentFormOpen.value = false;
+      isDeleteConfirmOpen.value = false;
+      localActionError.value = '';
+    }
+  }
+);
+
+const openPaymentForm = () => {
+  if (!props.invoice) return;
+  syncPaymentFormFromInvoice(props.invoice);
+  isDeleteConfirmOpen.value = false;
+  localActionError.value = '';
+  isPaymentFormOpen.value = true;
+};
+
+const fillFullSettlement = () => {
+  if (!props.invoice) return;
+  paymentForm.status = 'Lunas';
+  paymentForm.paidAmount = Number(props.invoice.totalAmount ?? 0);
+  if (!paymentForm.paidAt) {
+    paymentForm.paidAt = todayYmd();
+  }
+};
+
+const handlePaymentSubmit = () => {
+  localActionError.value = '';
+  const total = Number(props.invoice?.totalAmount ?? 0);
+  const paid = Number(paymentForm.paidAmount);
+  if (!Number.isFinite(paid) || paid < 0) {
+    localActionError.value = 'Nominal pembayaran tidak valid.';
+    return;
+  }
+  if (paid > total + 0.009) {
+    localActionError.value = 'Nominal pembayaran tidak boleh melebihi total faktur.';
+    return;
+  }
+  if (paymentForm.status === 'Lunas' && !paymentForm.paidAt) {
+    paymentForm.paidAt = todayYmd();
+  }
+  emit('update-payment', {
+    status: paymentForm.status,
+    paidAmount: paid,
+    paidAt: paymentForm.status === 'Lunas' ? paymentForm.paidAt : null,
+    dueDate: paymentForm.status === 'Belum Lunas' ? (paymentForm.dueDate || null) : null,
+    notes: paymentForm.notes.trim() || null
+  });
+};
 </script>
 
 <template>
@@ -215,15 +302,146 @@ const emit = defineEmits(['close', 'retry']);
                     <span class="total-label">Total Nilai Faktur</span>
                     <span class="total-amount text-primary">{{ formatRupiah(invoice.totalAmount) }}</span>
                   </div>
+                  <div class="summary-line">
+                    <span>Sudah Dibayar</span>
+                    <span class="font-semibold">{{ formatRupiah(invoice.paidAmount) }}</span>
+                  </div>
+                  <div class="summary-line">
+                    <span>Sisa Tagihan</span>
+                    <span :class="(invoice.remainingAmount ?? Math.max(0, invoice.totalAmount - invoice.paidAmount)) > 0 ? 'text-danger font-semibold' : 'text-primary font-semibold'">
+                      {{ formatRupiah(invoice.remainingAmount ?? Math.max(0, invoice.totalAmount - invoice.paidAmount)) }}
+                    </span>
+                  </div>
                 </div>
+              </div>
+            </div>
+
+            <!-- Payment Update Form -->
+            <form
+              v-if="isPaymentFormOpen"
+              id="invoice-payment-form"
+              class="action-panel"
+              @submit.prevent="handlePaymentSubmit"
+            >
+              <div class="action-panel-header">
+                <h4 class="section-title" style="margin: 0;">Perbarui Pembayaran Faktur</h4>
+                <button
+                  type="button"
+                  class="btn-quick-settle"
+                  :disabled="submitting"
+                  @click="fillFullSettlement"
+                >
+                  Lunasi Penuh ({{ formatRupiah(invoice.totalAmount) }})
+                </button>
+              </div>
+              <div class="payment-form-grid">
+                <div class="form-field">
+                  <label for="payment-status-select">Status Pembayaran</label>
+                  <select id="payment-status-select" v-model="paymentForm.status" class="field-control">
+                    <option value="Belum Lunas">Belum Lunas</option>
+                    <option value="Lunas">Lunas</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="payment-paid-amount">Nominal Dibayar</label>
+                  <input
+                    id="payment-paid-amount"
+                    v-model.number="paymentForm.paidAmount"
+                    type="number"
+                    min="0"
+                    :max="invoice.totalAmount"
+                    step="0.01"
+                    class="field-control"
+                    required
+                  />
+                </div>
+                <div v-if="paymentForm.status === 'Lunas'" class="form-field">
+                  <label for="payment-paid-at">Tanggal Pelunasan</label>
+                  <input
+                    id="payment-paid-at"
+                    v-model="paymentForm.paidAt"
+                    type="date"
+                    class="field-control"
+                    required
+                  />
+                </div>
+                <div v-else class="form-field">
+                  <label for="payment-due-date">Tanggal Jatuh Tempo</label>
+                  <input
+                    id="payment-due-date"
+                    v-model="paymentForm.dueDate"
+                    type="date"
+                    class="field-control"
+                  />
+                </div>
+              </div>
+              <div class="form-field" style="margin-top: 0.75rem;">
+                <label for="payment-notes">Catatan Pembayaran / Faktur</label>
+                <input
+                  id="payment-notes"
+                  v-model="paymentForm.notes"
+                  type="text"
+                  maxlength="2000"
+                  class="field-control"
+                  placeholder="Catatan pelunasan atau referensi transfer..."
+                />
+              </div>
+              <p v-if="localActionError || actionError" class="text-danger action-error-text" role="alert">
+                {{ localActionError || actionError }}
+              </p>
+              <div class="action-panel-buttons">
+                <button type="button" class="btn-outline" :disabled="submitting" @click="isPaymentFormOpen = false">Batal</button>
+                <button type="submit" class="btn-primary-action" :disabled="submitting">
+                  {{ submitting ? 'Menyimpan...' : 'Simpan Pembayaran' }}
+                </button>
+              </div>
+            </form>
+
+            <!-- Delete Confirmation Panel -->
+            <div v-if="isDeleteConfirmOpen" class="action-panel action-panel-danger" role="alertdialog">
+              <p class="confirm-delete-text">
+                Yakin ingin membatalkan/menghapus faktur <strong>{{ invoice.invoiceNumber }}</strong>? Faktur hanya dapat dihapus jika batch stok masuknya belum terpakai.
+              </p>
+              <p v-if="actionError" class="text-danger action-error-text" role="alert">{{ actionError }}</p>
+              <div class="action-panel-buttons">
+                <button type="button" class="btn-outline" :disabled="submitting" @click="isDeleteConfirmOpen = false">Kembali</button>
+                <button type="button" class="btn-danger-action" :disabled="submitting" @click="emit('delete', invoice)">
+                  {{ submitting ? 'Menghapus...' : 'Konfirmasi Hapus Faktur' }}
+                </button>
               </div>
             </div>
           </template>
         </div>
 
         <!-- Modal Footer -->
-        <div class="modal-footer">
-          <button type="button" class="btn-outline" @click="emit('close')">Tutup</button>
+        <div class="modal-footer modal-footer-actions">
+          <div v-if="invoice && !loading" class="footer-left-actions">
+            <button
+              type="button"
+              class="btn-primary-action"
+              :disabled="submitting"
+              @click="openPaymentForm"
+            >
+              Perbarui Pembayaran
+            </button>
+            <button
+              type="button"
+              class="btn-outline"
+              :disabled="submitting"
+              @click="emit('edit', invoice)"
+            >
+              Koreksi Faktur
+            </button>
+            <button
+              type="button"
+              class="btn-danger-outline"
+              :disabled="submitting"
+              @click="isPaymentFormOpen = false; isDeleteConfirmOpen = true"
+            >
+              Batalkan Faktur
+            </button>
+          </div>
+          <button type="button" class="btn-outline" :disabled="submitting" @click="emit('close')">Tutup</button>
         </div>
       </div>
     </div>
@@ -512,8 +730,132 @@ const emit = defineEmits(['close', 'retry']);
 }
 
 @media (max-width: 640px) {
-  .info-grid {
+  .info-grid,
+  .payment-form-grid {
     grid-template-columns: 1fr;
   }
+}
+
+.action-panel {
+  margin-top: 1.25rem;
+  padding: 1rem;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+}
+
+.action-panel-danger {
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.action-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.payment-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.form-field label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.field-control {
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  background: #ffffff;
+}
+
+.btn-quick-settle {
+  border: 1px solid #087f78;
+  color: #087f78;
+  background: #ecfdf5;
+  border-radius: 6px;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.action-panel-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.85rem;
+}
+
+.action-error-text {
+  margin: 0.5rem 0 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.confirm-delete-text {
+  margin: 0;
+  font-size: 0.86rem;
+  color: #7f1d1d;
+}
+
+.modal-footer-actions {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.footer-left-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.btn-primary-action {
+  background: #087f78;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 0.5rem 0.9rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-danger-outline {
+  background: #ffffff;
+  color: #dc2626;
+  border: 1px solid #fca5a5;
+  border-radius: 8px;
+  padding: 0.5rem 0.9rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-danger-action {
+  background: #dc2626;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 0.5rem 0.9rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
 }
 </style>

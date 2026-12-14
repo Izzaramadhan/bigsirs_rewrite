@@ -7,6 +7,10 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  invoiceToEdit: {
+    type: Object,
+    default: null
+  },
   warehouses: {
     type: Array,
     default: () => []
@@ -179,11 +183,62 @@ const resetForm = () => {
   isDirty.value = false;
 };
 
+const loadInvoiceForEdit = (inv) => {
+  resetForm();
+  if (!inv) return;
+
+  formData.invoiceNumber = inv.invoiceNumber && inv.invoiceNumber !== '-' ? String(inv.invoiceNumber) : '';
+  formData.invoiceDate = inv.invoiceDate ? String(inv.invoiceDate).slice(0, 10) : '';
+  formData.dueDate = inv.dueDate ? String(inv.dueDate).slice(0, 10) : '';
+  formData.supplierId = inv.supplierId ? String(inv.supplierId) : '';
+  formData.warehouseId = inv.warehouseId ? String(inv.warehouseId) : '';
+  formData.status = inv.status === 'Lunas' ? 'Lunas' : 'Belum Lunas';
+  formData.taxType = inv.taxType === 'ppn_11' ? 'ppn_11' : 'non_tax';
+  formData.notes = inv.notes ? String(inv.notes) : '';
+
+  if (inv.supplierId) {
+    selectedSupplierMeta.value = {
+      id: inv.supplierId,
+      name: inv.supplierName || '-',
+      phone: inv.supplierPhone || '',
+      address: inv.supplierAddress || '',
+    };
+    supplierSearchQuery.value = inv.supplierName || '';
+  }
+
+  formData.items = Array.isArray(inv.items)
+    ? inv.items.map((item) => {
+        const mapped = {
+          medicineId: item.medicineId,
+          medicineCode: item.medicineCode || '',
+          medicineName: item.medicineName || '-',
+          unit: item.unit || '-',
+          quantity: Number(item.quantity) || 1,
+          price: Number(item.price) || 0,
+          discountType: item.discountType === 'nominal' ? 'nominal' : 'percentage',
+          discount: Number(item.discount) || 0,
+          isRepack: Boolean(item.isRepack),
+          margin: item.margin != null ? Number(item.margin) : 0.28,
+          batchNumber: item.batchNumber && item.batchNumber !== '-' ? String(item.batchNumber) : '',
+          expiredDate: item.expiredDate ? String(item.expiredDate).slice(0, 10) : '',
+          subtotal: Number(item.subtotal) || 0,
+        };
+        mapped.subtotal = calculateItemSubtotal(mapped);
+        return mapped;
+      })
+    : [];
+  isDirty.value = false;
+};
+
 watch(
   () => props.isOpen,
   (open) => {
     if (open) {
-      resetForm();
+      if (props.invoiceToEdit) {
+        loadInvoiceForEdit(props.invoiceToEdit);
+      } else {
+        resetForm();
+      }
     }
   }
 );
@@ -576,8 +631,14 @@ const handleConfirmDiscard = () => {
               </svg>
             </div>
             <div>
-              <h3>Tambah Faktur</h3>
-              <p class="header-subtitle">Catat penerimaan faktur supplier beserta batch stok masuk gudang</p>
+              <h3>{{ invoiceToEdit ? 'Koreksi Faktur' : 'Tambah Faktur' }}</h3>
+              <p class="header-subtitle">
+                {{
+                  invoiceToEdit
+                    ? 'Perbarui data faktur pembelian dan batch stok jika stok belum terpakai'
+                    : 'Catat penerimaan faktur supplier beserta batch stok masuk gudang'
+                }}
+              </p>
             </div>
           </div>
 
@@ -1141,7 +1202,7 @@ const handleConfirmDiscard = () => {
             class="btn-primary"
             :disabled="isSubmitting"
           >
-            {{ isSubmitting ? 'Menyimpan...' : 'Simpan Faktur' }}
+            {{ isSubmitting ? 'Menyimpan...' : (invoiceToEdit ? 'Simpan Koreksi' : 'Simpan Faktur') }}
           </button>
         </div>
       </div>

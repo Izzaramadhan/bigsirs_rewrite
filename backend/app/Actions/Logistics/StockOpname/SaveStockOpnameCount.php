@@ -4,6 +4,7 @@ namespace App\Actions\Logistics\StockOpname;
 
 use App\Models\Logistics\StockLog;
 use App\Models\Logistics\StockOpnameCount;
+use App\Support\Editor;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -22,7 +23,11 @@ final class SaveStockOpnameCount
 
             abort_if($existing !== null, 409, 'Batch ini sudah memiliki draf. Buka Riwayat Opname untuk mengubahnya.');
 
-            return StockOpnameCount::create($columns + ['id_lgs_log_stok' => $stock->id, 'version' => 1]);
+            return StockOpnameCount::create($columns + [
+                'id_lgs_log_stok' => $stock->id,
+                'version' => 1,
+                'created_by' => Editor::id(),
+            ]);
         }, 5);
     }
 
@@ -53,7 +58,11 @@ final class SaveStockOpnameCount
             $stock->qty = $count->counted_quantity;
             $stock->save();
 
-            $count->update(['applied_at' => now(), 'version' => $count->version + 1]);
+            $count->update([
+                'applied_at' => now(),
+                'applied_by' => Editor::id(),
+                'version' => $count->version + 1,
+            ]);
 
             return $count;
         }, 5);

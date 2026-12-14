@@ -7,6 +7,7 @@ use App\Http\Requests\Logistics\Mutation\ListStockMutationsRequest;
 use App\Models\Logistics\StockLog;
 use App\Models\Logistics\StockMutation;
 use App\Models\Logistics\StockMutationDetail;
+use App\Models\Logistics\StockMutationState;
 use App\Models\MasterData\Warehouse;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -33,7 +34,15 @@ final class GetStockMutationSummary
     public function handle(ListStockMutationsRequest $request): array
     {
         return LogisticsSummary::withSnapshot(function () use ($request): array {
-            $filteredQuery = $request->apply(StockMutation::query())->reorder();
+            $filteredQuery = $request->apply(StockMutation::query()->where('status', 1))
+                ->where(static function (Builder $query): void {
+                    $query->whereDoesntHave('state')
+                        ->orWhereHas('state', static fn (Builder $state) => $state->whereIn('status', [
+                            StockMutationState::SHIPPED,
+                            StockMutationState::RECEIVED,
+                        ]));
+                })
+                ->reorder();
             $filteredIdsQuery = (clone $filteredQuery)->select('lgs_mutasi.id');
 
             $totalCount = (int) (clone $filteredQuery)->count();

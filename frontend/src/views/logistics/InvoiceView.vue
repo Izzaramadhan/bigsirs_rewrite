@@ -35,6 +35,9 @@ const {
   setPage,
   setPerPage,
   addInvoice,
+  updateInvoice,
+  updateInvoicePayment,
+  deleteInvoice,
   exportInvoicesCsv,
   formatRupiah,
   formatDateIndo,
@@ -44,14 +47,26 @@ const {
 
 const isFormModalOpen = ref(false);
 const isDetailModalOpen = ref(false);
+const editingInvoice = ref(null);
 const selectedInvoice = ref(null);
 const selectedInvoiceId = ref(null);
 const submitErrors = ref({});
 const submitErrorMessage = ref('');
+const detailActionError = ref('');
 
 const handleOpenAddModal = () => {
+  editingInvoice.value = null;
   submitErrors.value = {};
   submitErrorMessage.value = '';
+  isFormModalOpen.value = true;
+};
+
+const handleEditInvoice = (invoice) => {
+  if (!invoice) return;
+  editingInvoice.value = invoice;
+  submitErrors.value = {};
+  submitErrorMessage.value = '';
+  isDetailModalOpen.value = false;
   isFormModalOpen.value = true;
 };
 
@@ -59,8 +74,10 @@ const handleFormSubmit = async ({ payload }) => {
   submitErrors.value = {};
   submitErrorMessage.value = '';
 
-  const res = await addInvoice(payload);
+  const targetId = editingInvoice.value?.id;
+  const res = targetId ? await updateInvoice(targetId, payload) : await addInvoice(payload);
   if (res.success) {
+    editingInvoice.value = null;
     isFormModalOpen.value = false;
     return;
   }
@@ -69,9 +86,34 @@ const handleFormSubmit = async ({ payload }) => {
   submitErrorMessage.value = res.message || 'Gagal menyimpan faktur.';
 };
 
+const handleUpdatePayment = async (paymentPayload) => {
+  if (!selectedInvoice.value) return;
+  detailActionError.value = '';
+  const res = await updateInvoicePayment(selectedInvoice.value.id, paymentPayload);
+  if (res.success) {
+    selectedInvoice.value = res.data;
+    return;
+  }
+  detailActionError.value = res.message || 'Gagal memperbarui status pembayaran faktur.';
+};
+
+const handleDeleteInvoice = async (invoice) => {
+  if (!invoice) return;
+  detailActionError.value = '';
+  const res = await deleteInvoice(invoice.id);
+  if (res.success) {
+    selectedInvoice.value = null;
+    selectedInvoiceId.value = null;
+    isDetailModalOpen.value = false;
+    return;
+  }
+  detailActionError.value = res.message || 'Gagal menghapus faktur.';
+};
+
 const loadDetail = async (id) => {
   selectedInvoiceId.value = id;
   selectedInvoice.value = null;
+  detailActionError.value = '';
   const fresh = await fetchInvoiceDetail(id);
   if (fresh && selectedInvoiceId.value === id) {
     selectedInvoice.value = fresh;
@@ -160,9 +202,10 @@ const handleExportCsv = async () => {
       />
     </div>
 
-    <!-- 5. Modal Tambah Faktur -->
+    <!-- 5. Modal Tambah / Koreksi Faktur -->
     <InvoiceFormModal
       :is-open="isFormModalOpen"
+      :invoice-to-edit="editingInvoice"
       :warehouses="warehouses"
       :warehouses-loading="warehousesLoading"
       :warehouses-error="warehousesError"
@@ -170,7 +213,7 @@ const handleExportCsv = async () => {
       :server-errors="submitErrors"
       :submit-error-message="submitErrorMessage"
       :format-rupiah="formatRupiah"
-      @close="isFormModalOpen = false"
+      @close="isFormModalOpen = false; editingInvoice = null"
       @retry-warehouses="fetchWarehouses"
       @submit="handleFormSubmit"
     />
@@ -181,12 +224,17 @@ const handleExportCsv = async () => {
       :invoice="selectedInvoice"
       :loading="detailLoading"
       :error="detailError"
+      :submitting="submitting"
+      :action-error="detailActionError"
       :format-rupiah="formatRupiah"
       :format-date-indo="formatDateIndo"
       :is-overdue="isOverdue"
       :get-due-status-text="getDueStatusText"
-      @close="isDetailModalOpen = false"
+      @close="isDetailModalOpen = false; detailActionError = ''"
       @retry="handleRetryDetail"
+      @edit="handleEditInvoice"
+      @update-payment="handleUpdatePayment"
+      @delete="handleDeleteInvoice"
     />
   </div>
 </template>
