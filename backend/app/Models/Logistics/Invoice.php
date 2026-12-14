@@ -96,7 +96,7 @@ final class Invoice extends Model implements MarksDeletedRows
 
     public function isPaid(): bool
     {
-        return (int) $this->lunas === 1;
+        return (int) $this->lunas === 1 || round((float) $this->total, 2) <= 0.0;
     }
 
     public function formattedInvoiceDate(): ?string

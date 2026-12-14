@@ -14,15 +14,18 @@ final class InvoiceResource extends JsonResource
         /** @var Invoice $invoice */
         $invoice = $this->resource;
         $isPaid = $invoice->isPaid();
+        $isZeroTotal = round((float) $invoice->total, 2) <= 0.0;
 
         $supplierLoaded = $invoice->relationLoaded('supplier');
         $supplier = $supplierLoaded ? $invoice->supplier : null;
         $itemsLoaded = $invoice->relationLoaded('items');
         $firstStockLog = $itemsLoaded ? $invoice->items->first()?->stockLog : null;
 
-        $paidAmount = $invoice->jumlah_bayar !== null
-            ? (float) $invoice->jumlah_bayar
-            : ($isPaid ? (float) $invoice->total : 0.0);
+        $paidAmount = $isZeroTotal
+            ? 0.0
+            : ($invoice->jumlah_bayar !== null
+                ? (float) $invoice->jumlah_bayar
+                : ($isPaid ? (float) $invoice->total : 0.0));
 
         return [
             'id' => $invoice->id,
@@ -46,7 +49,7 @@ final class InvoiceResource extends JsonResource
             'total_amount' => (float) $invoice->total,
             'paid_amount' => $paidAmount,
             'remaining_amount' => $isPaid ? 0.0 : max(0.0, round((float) $invoice->total - $paidAmount, 2)),
-            'paid_at' => $isPaid ? $invoice->formattedPaidAt() : null,
+            'paid_at' => $isPaid ? ($invoice->formattedPaidAt() ?? ($isZeroTotal ? $invoice->formattedInvoiceDate() : null)) : null,
             'notes' => ($invoice->keterangan === null || $invoice->keterangan === '') ? null : $invoice->keterangan,
             'items' => InvoiceDetailResource::collection($this->whenLoaded('items')),
             'created_at' => $invoice->created_at?->toIso8601String(),

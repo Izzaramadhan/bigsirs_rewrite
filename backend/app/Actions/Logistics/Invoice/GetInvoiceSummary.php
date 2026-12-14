@@ -26,6 +26,20 @@ final class GetInvoiceSummary
 
         $query = $request->apply(Invoice::query())->reorder();
 
+        $isPaidExpr = '(lunas = 1 OR ROUND(COALESCE(total, 0), 2) <= 0)';
+        $isUnpaidExpr = '((lunas IS NULL OR lunas != 1) AND ROUND(COALESCE(total, 0), 2) > 0)';
+        $rowPaidExpr = 'CASE '
+            .'WHEN ROUND(COALESCE(total, 0), 2) <= 0 THEN 0 '
+            .'WHEN lunas = 1 THEN CASE WHEN jumlah_bayar IS NULL THEN total WHEN jumlah_bayar < 0 THEN 0 WHEN jumlah_bayar > total THEN total ELSE jumlah_bayar END '
+            .'ELSE CASE WHEN COALESCE(jumlah_bayar, 0) <= 0 THEN 0 WHEN COALESCE(jumlah_bayar, 0) > total THEN total ELSE COALESCE(jumlah_bayar, 0) END '
+            .'END';
+        $rowRemainingExpr = 'CASE '
+            ."WHEN {$isPaidExpr} THEN 0 "
+            .'WHEN COALESCE(jumlah_bayar, 0) <= 0 THEN total '
+            .'WHEN COALESCE(jumlah_bayar, 0) >= total THEN 0 '
+            .'ELSE total - COALESCE(jumlah_bayar, 0) '
+            .'END';
+
         /** @var object{
          *     total_count: int|string|null,
          *     total_amount: float|string|null,
@@ -39,11 +53,11 @@ final class GetInvoiceSummary
         $stats = $query->selectRaw(
             'COUNT(*) as total_count, '
             .'COALESCE(SUM(total), 0) as total_amount, '
-            .'SUM(CASE WHEN lunas = 1 THEN 1 ELSE 0 END) as paid_count, '
-            .'COALESCE(SUM(CASE WHEN lunas = 1 THEN total ELSE 0 END), 0) as paid_amount, '
-            .'SUM(CASE WHEN lunas IS NULL OR lunas != 1 THEN 1 ELSE 0 END) as unpaid_count, '
-            .'COALESCE(SUM(CASE WHEN lunas IS NULL OR lunas != 1 THEN total ELSE 0 END), 0) as unpaid_amount, '
-            ."SUM(CASE WHEN (lunas IS NULL OR lunas != 1) AND jatuh_tempo IS NOT NULL AND jatuh_tempo >= '1000-01-01' AND jatuh_tempo < ? THEN 1 ELSE 0 END) as overdue_count",
+            ."SUM(CASE WHEN {$isPaidExpr} THEN 1 ELSE 0 END) as paid_count, "
+            ."COALESCE(SUM({$rowPaidExpr}), 0) as paid_amount, "
+            ."SUM(CASE WHEN {$isUnpaidExpr} THEN 1 ELSE 0 END) as unpaid_count, "
+            ."COALESCE(SUM({$rowRemainingExpr}), 0) as unpaid_amount, "
+            ."SUM(CASE WHEN {$isUnpaidExpr} AND jatuh_tempo IS NOT NULL AND jatuh_tempo >= '1000-01-01' AND jatuh_tempo < ? THEN 1 ELSE 0 END) as overdue_count",
             [$today],
         )->first();
 

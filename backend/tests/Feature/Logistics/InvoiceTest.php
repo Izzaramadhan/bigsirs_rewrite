@@ -1038,4 +1038,68 @@ it('memperbarui pembayaran faktur belum lunas menjadi lunas serta mendukung kore
         'paid_amount' => 0,
         'due_date' => '2026-12-28',
     ])->assertUnprocessable()->assertJsonValidationErrors(['status']);
+
+    // 6g. Ringkasan Faktur memperhitungkan pembayaran sebagian (Rp4.000 terbayar, Rp1.000 sisa tagihan dari Rp5.000)
+    $this->getJson(route('v1.logistics.invoices.summary', ['search' => 'FKT-DATE-03']))
+        ->assertOk()
+        ->assertJsonPath('data.total_count', 1)
+        ->assertJsonPath('data.total_amount', 5000)
+        ->assertJsonPath('data.paid_count', 0)
+        ->assertJsonPath('data.paid_amount', 4000)
+        ->assertJsonPath('data.unpaid_count', 1)
+        ->assertJsonPath('data.unpaid_amount', 1000);
+
+    // 6h. Faktur lama Rp0 (mis. dari kode e90bf10 dengan lunas = 0 & jatuh_tempo) terbaca Lunas dan dinormalisasi migrasi
+    $legacyZeroInvoice = Editor::actAs($this->staff->id, fn (): Invoice => Invoice::create([
+        'nomor' => 'FKT-LEGACY-ZERO',
+        'id_supplier' => $supplier->id,
+        'tanggal' => '2026-12-14',
+        'jumlah' => 5000,
+        'diskon' => 5000,
+        'ppn' => 0,
+        'total' => 0,
+        'lunas' => 0,
+        'jatuh_tempo' => '2026-10-01',
+        'tanggal_lunas' => null,
+        'jumlah_bayar' => 0,
+        'status' => 1,
+    ]));
+
+    $this->getJson(route('v1.logistics.invoices.show', $legacyZeroInvoice->id))
+        ->assertOk()
+        ->assertJsonPath('data.status', 'Lunas')
+        ->assertJsonPath('data.due_date', null)
+        ->assertJsonPath('data.paid_amount', 0)
+        ->assertJsonPath('data.remaining_amount', 0)
+        ->assertJsonPath('data.paid_at', '2026-12-14');
+
+    $this->getJson(route('v1.logistics.invoices.index', ['status' => 'Lunas', 'search' => 'FKT-LEGACY-ZERO']))
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.status', 'Lunas');
+
+    $this->getJson(route('v1.logistics.invoices.index', ['status' => 'Belum Lunas', 'search' => 'FKT-LEGACY-ZERO']))
+        ->assertOk()
+        ->assertJsonCount(0, 'data');
+
+    $this->getJson(route('v1.logistics.invoices.summary', ['search' => 'FKT-LEGACY-ZERO']))
+        ->assertOk()
+        ->assertJsonPath('data.total_count', 1)
+        ->assertJsonPath('data.total_amount', 0)
+        ->assertJsonPath('data.paid_count', 1)
+        ->assertJsonPath('data.paid_amount', 0)
+        ->assertJsonPath('data.unpaid_count', 0)
+        ->assertJsonPath('data.unpaid_amount', 0)
+        ->assertJsonPath('data.overdue_count', 0);
+
+    $migration0007 = require database_path('migrations/2026_12_14_000007_mark_zero_total_invoices_as_paid.php');
+    $migration0007->up();
+
+    $this->assertDatabaseHas('lgs_faktur', [
+        'id' => $legacyZeroInvoice->id,
+        'lunas' => 1,
+        'jumlah_bayar' => 0,
+        'jatuh_tempo' => null,
+        'tanggal_lunas' => '2026-12-14',
+    ]);
 });
