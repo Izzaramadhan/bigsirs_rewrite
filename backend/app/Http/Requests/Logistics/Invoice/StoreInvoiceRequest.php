@@ -193,6 +193,7 @@ class StoreInvoiceRequest extends FormRequest
      *     warehouse_id: int,
      *     tanggal: string,
      *     jatuh_tempo: string|null,
+     *     due_date_provided?: bool,
      *     lunas: int,
      *     tax_type: 'non_tax'|'ppn_11',
      *     keterangan: string|null,
@@ -212,6 +213,7 @@ class StoreInvoiceRequest extends FormRequest
             'jatuh_tempo' => $this->shouldClearDueDateOnPaidStatus() && $isPaid
                 ? null
                 : ($dueDate !== null ? (string) $dueDate : null),
+            'due_date_provided' => $this->exists('due_date'),
             'lunas' => $isPaid ? 1 : 0,
             'tax_type' => $validated['tax_type'],
             'keterangan' => $validated['notes'] ?? null,

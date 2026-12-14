@@ -240,7 +240,8 @@ watch(
         resetForm();
       }
     }
-  }
+  },
+  { immediate: true }
 );
 
 watch(
@@ -369,7 +370,7 @@ const handleMedicineInput = () => {
   }, 250);
 };
 
-const roundMoney = (val) => {
+function roundMoney(val) {
   const num = Number(val || 0);
   if (!Number.isFinite(num) || num === 0) return 0;
   const sign = num < 0 ? -1 : 1;
@@ -380,7 +381,7 @@ const roundMoney = (val) => {
   const digits = (decPart + '000').slice(0, 3);
   const cents = Number(intPart) * 100 + Number(digits.slice(0, 2));
   return (sign * (Number(digits[2]) >= 5 ? cents + 1 : cents)) / 100;
-};
+}
 
 const hasAtMostFourDecimals = (val) => {
   const num = Number(val);
@@ -390,7 +391,7 @@ const hasAtMostFourDecimals = (val) => {
   return Math.abs(num - rounded4) <= 1e-13;
 };
 
-const calculateItemSubtotal = (item) => {
+function calculateItemSubtotal(item) {
   const qty = Number(item.quantity) || 0;
   const price = roundMoney(item.price);
   const gross = roundMoney(qty * price);
@@ -399,7 +400,7 @@ const calculateItemSubtotal = (item) => {
     ? roundMoney(Math.min(gross, Math.max(0, disc)))
     : roundMoney(Math.min(gross, gross * (Math.min(100, Math.max(0, disc)) / 100)));
   return Math.max(0, roundMoney(gross - discAmt));
-};
+}
 
 const recalculateItem = (item) => {
   item.subtotal = calculateItemSubtotal(item);
@@ -512,12 +513,13 @@ const validateForm = () => {
     valid = false;
   }
 
-  if (props.invoiceToEdit) {
-    if (formData.dueDate && formData.invoiceDate && formData.dueDate < formData.invoiceDate) {
-      clientErrors.due_date = 'Tanggal jatuh tempo tidak boleh lebih awal dari tanggal faktur.';
-      valid = false;
-    }
-  } else if (formData.status === 'Belum Lunas') {
+  const finalStatus = props.invoiceToEdit ? summaryTotals.value.effectiveStatus : formData.status;
+  if (finalStatus === 'Lunas' && props.invoiceToEdit?.paidAt && formData.invoiceDate && formData.invoiceDate > String(props.invoiceToEdit.paidAt).slice(0, 10)) {
+    clientErrors.invoice_date = 'Tanggal faktur tidak boleh melebihi tanggal pelunasan yang sudah tercatat.';
+    valid = false;
+  }
+
+  if (finalStatus === 'Belum Lunas') {
     if (!formData.dueDate) {
       clientErrors.due_date = 'Tanggal jatuh tempo wajib diisi saat status Belum Lunas.';
       valid = false;

@@ -816,7 +816,22 @@ final class SaveStockMutation
         /** @var array<int, int> $remainingByLotId */
         $remainingByLotId = [];
 
-        foreach ($items as $index => $item) {
+        // Alokasikan baris lot spesifik lebih dulu daripada baris batch / FEFO otomatis agar hasil tidak bergantung pada urutan input.
+        $orderedIndices = array_keys($items);
+        usort($orderedIndices, static function (int $leftIndex, int $rightIndex) use ($items): int {
+            $left = $items[$leftIndex];
+            $right = $items[$rightIndex];
+            $leftPriority = $left['warehouse_stock_id'] !== null ? 0 : ($left['batch_number'] !== null ? 1 : 2);
+            $rightPriority = $right['warehouse_stock_id'] !== null ? 0 : ($right['batch_number'] !== null ? 1 : 2);
+
+            return [$leftPriority, $leftIndex] <=> [$rightPriority, $rightIndex];
+        });
+
+        /** @var array<int, array<int, array{source_log: StockLog, medicine: Medicine, quantity: int}>> $plannedByInputIndex */
+        $plannedByInputIndex = [];
+
+        foreach ($orderedIndices as $index) {
+            $item = $items[$index];
             $medicine = $medicines->get($item['medicine_id']);
             if ($medicine === null || ! $medicine->isActive()) {
                 throw ValidationException::withMessages([
@@ -879,6 +894,7 @@ final class SaveStockMutation
                 ]);
             }
 
+            $plannedByInputIndex[$index] = [];
             $remaining = $requestedQty;
             foreach ($availableLots as $sourceLog) {
                 if ($remaining <= 0) {
@@ -892,16 +908,28 @@ final class SaveStockMutation
 
                 $deductQty = min($lotAvailable, $remaining);
                 $remainingByLotId[$sourceLog->id] = $lotAvailable - $deductQty;
-                $fakturDetailId = $sourceLog->id_lgs_faktur_detail;
+                $plannedByInputIndex[$index][] = [
+                    'source_log' => $sourceLog,
+                    'medicine' => $medicine,
+                    'quantity' => $deductQty,
+                ];
 
+                $remaining -= $deductQty;
+            }
+        }
+
+        ksort($plannedByInputIndex);
+        foreach ($plannedByInputIndex as $allocations) {
+            foreach ($allocations as $allocation) {
+                $sourceLog = $allocation['source_log'];
                 $mutationDetail = StockMutationDetail::create([
                     'id_mutasi' => $mutation->id,
-                    'id_lgs_faktur_detail' => $fakturDetailId,
-                    'qty' => $deductQty,
+                    'id_lgs_faktur_detail' => $sourceLog->id_lgs_faktur_detail,
+                    'qty' => $allocation['quantity'],
                     'status' => 1,
                 ]);
 
-                $snapshotUnitPrice = $this->resolveLotUnitPrice($sourceLog, $medicine);
+                $snapshotUnitPrice = $this->resolveLotUnitPrice($sourceLog, $allocation['medicine']);
 
                 StockMutationDetailLot::create([
                     'id_mutasi_detail' => $mutationDetail->id,
@@ -909,8 +937,6 @@ final class SaveStockMutation
                     'harga_satuan' => $snapshotUnitPrice,
                     'created_at' => now(),
                 ]);
-
-                $remaining -= $deductQty;
             }
         }
     }

@@ -377,6 +377,27 @@ describe('Stock Opname Direct Logistics Tests', () => {
     });
     expect(legacyModal.text()).toContain('Tidak diketahui');
     expect(legacyModal.text()).toContain('Petugas Penerap 102');
+
+    // Legacy edited draft (version > 1) without created_by must also show "Tidak diketahui" instead of last editor
+    const legacyEditedDraftModal = mount(StockOpnameCountModal, {
+      props: {
+        mode: 'detail',
+        record: {
+          system_quantity: 500,
+          counted_quantity: 490,
+          unit_name: 'Tablet',
+          status: 'draft',
+          version: 2,
+          recorder_id: null,
+          recorder_name: null,
+          editor_name: 'Editor Terakhir',
+          notes: 'Draf diedit pra-migrasi'
+        }
+      },
+      global: { stubs: { Teleport: true } }
+    });
+    expect(legacyEditedDraftModal.text()).toContain('Tidak diketahui');
+    expect(legacyEditedDraftModal.text()).not.toContain('Editor Terakhir');
   });
 
   it('renders error retry banner in table', async () => {

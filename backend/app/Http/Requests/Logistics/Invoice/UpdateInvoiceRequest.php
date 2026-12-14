@@ -13,6 +13,16 @@ final class UpdateInvoiceRequest extends StoreInvoiceRequest
         return false;
     }
 
+    protected function prepareForValidation(): void
+    {
+        parent::prepareForValidation();
+
+        if ($this->exists('due_date') && is_string($this->input('due_date'))) {
+            $trimmed = trim($this->input('due_date'));
+            $this->merge(['due_date' => $trimmed === '' ? null : $trimmed]);
+        }
+    }
+
     protected function invoiceNumberUniqueRule(): Unique
     {
         $invoice = $this->route('invoice');

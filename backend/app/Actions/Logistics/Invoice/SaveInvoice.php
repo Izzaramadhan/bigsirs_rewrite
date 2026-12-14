@@ -48,6 +48,7 @@ final class SaveInvoice
      *     warehouse_id: int,
      *     tanggal: string,
      *     jatuh_tempo: string|null,
+     *     due_date_provided?: bool,
      *     lunas: int,
      *     tax_type: 'non_tax'|'ppn_11',
      *     keterangan: string|null,
@@ -105,6 +106,7 @@ final class SaveInvoice
      *     warehouse_id: int,
      *     tanggal: string,
      *     jatuh_tempo: string|null,
+     *     due_date_provided?: bool,
      *     lunas: int,
      *     tax_type: 'non_tax'|'ppn_11',
      *     keterangan: string|null,
@@ -154,7 +156,9 @@ final class SaveInvoice
                     $invoice,
                     $existingPaidAmount,
                     $invoiceTotal,
+                    $columns['tanggal'],
                     $columns['jatuh_tempo'],
+                    $columns['due_date_provided'] ?? false,
                 );
 
                 $invoice->update([
@@ -178,7 +182,9 @@ final class SaveInvoice
                 $invoice,
                 $existingPaidAmount,
                 $prepared['total_amount'],
+                $columns['tanggal'],
                 $columns['jatuh_tempo'],
+                $columns['due_date_provided'] ?? false,
             );
 
             $this->archiveDetailsAndStock($existingDetails);
@@ -202,7 +208,7 @@ final class SaveInvoice
     }
 
     /**
-     * Pertahankan pembayaran tercatat dan hitung ulang status pelunasan dari total faktur hasil koreksi.
+     * Pertahankan pembayaran tercatat dan hitung ulang status pelunasan serta konsistensi tanggal faktur.
      *
      * @return array{lunas: int, jumlah_bayar: float, tanggal_lunas: string|null, jatuh_tempo: string|null}
      */
@@ -210,15 +216,48 @@ final class SaveInvoice
         Invoice $invoice,
         float $existingPaidAmount,
         float $targetTotal,
+        string $invoiceDate,
         ?string $dueDate,
+        bool $dueDateProvided = false,
     ): array {
         $isSettled = $existingPaidAmount >= $targetTotal;
 
+        if ($isSettled) {
+            $recordedPaidAt = $invoice->formattedPaidAt();
+            if ($recordedPaidAt !== null && $recordedPaidAt < $invoiceDate) {
+                throw ValidationException::withMessages([
+                    'invoice_date' => ["Tanggal faktur tidak boleh melebihi tanggal pelunasan yang sudah tercatat ({$recordedPaidAt})."],
+                ]);
+            }
+
+            $today = Carbon::today()->toDateString();
+
+            return [
+                'lunas' => 1,
+                'jumlah_bayar' => $existingPaidAmount,
+                'tanggal_lunas' => $recordedPaidAt ?? ($today < $invoiceDate ? $invoiceDate : $today),
+                'jatuh_tempo' => null,
+            ];
+        }
+
+        $effectiveDueDate = $dueDateProvided ? $dueDate : ($dueDate ?? $invoice->formattedDueDate());
+        if ($effectiveDueDate === null || $effectiveDueDate === '') {
+            throw ValidationException::withMessages([
+                'due_date' => ['Tanggal jatuh tempo wajib diisi saat faktur berstatus Belum Lunas.'],
+            ]);
+        }
+
+        if ($effectiveDueDate < $invoiceDate) {
+            throw ValidationException::withMessages([
+                'due_date' => ['Tanggal jatuh tempo tidak boleh lebih awal dari tanggal faktur.'],
+            ]);
+        }
+
         return [
-            'lunas' => $isSettled ? 1 : 0,
+            'lunas' => 0,
             'jumlah_bayar' => $existingPaidAmount,
-            'tanggal_lunas' => $isSettled ? ($invoice->formattedPaidAt() ?? Carbon::today()->toDateString()) : null,
-            'jatuh_tempo' => $isSettled ? null : ($dueDate ?? $invoice->formattedDueDate()),
+            'tanggal_lunas' => null,
+            'jatuh_tempo' => $effectiveDueDate,
         ];
     }
 

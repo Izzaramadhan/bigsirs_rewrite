@@ -556,5 +556,72 @@ describe('Logistics Faktur (Invoice) Module', () => {
         paid_at: '2026-12-14',
       }));
     });
+
+    it('enforces due_date when corrected invoice increases above paidAmount and rejects invoiceDate after paidAt', async () => {
+      const paidInvoice = {
+        id: 20,
+        invoiceNumber: 'FKT-EDIT-DATE',
+        invoiceDate: '2026-12-10',
+        dueDate: null,
+        supplierId: 1,
+        supplierName: 'PT Kimia Farma',
+        warehouseId: 1,
+        warehouseName: 'Gudang Utama',
+        status: 'Lunas',
+        taxType: 'non_tax',
+        totalAmount: 5000,
+        paidAmount: 5000,
+        paidAt: '2026-12-12',
+        items: [
+          {
+            medicineId: 5,
+            medicineName: 'Paracetamol',
+            quantity: 5,
+            price: 1000,
+            discountType: 'nominal',
+            discount: 0,
+            margin: 0.2,
+            batchNumber: 'B1',
+            expiredDate: '2028-01-01',
+            subtotal: 5000,
+          },
+        ],
+      };
+
+      const wrapper = mount(InvoiceFormModal, {
+        props: {
+          isOpen: true,
+          invoiceToEdit: paidInvoice,
+          warehouses: [{ id: 1, name: 'Gudang Utama' }],
+          formatRupiah: (v) => `Rp ${v}`,
+        },
+        global: { stubs: { teleport: true } },
+      });
+      await wrapper.vm.$nextTick();
+
+      // 1. Settled invoice cannot move invoiceDate past recorded paidAt
+      wrapper.vm.formData.invoiceDate = '2026-12-14';
+      await wrapper.find('form').trigger('submit.prevent');
+      expect(wrapper.emitted('submit')).toBeFalsy();
+      expect(wrapper.text()).toContain('Tanggal faktur tidak boleh melebihi tanggal pelunasan yang sudah tercatat.');
+
+      // 2. Increasing total above paidAmount (5000 -> 10000) flips status to Belum Lunas and requires dueDate
+      wrapper.vm.formData.invoiceDate = '2026-12-10';
+      wrapper.vm.formData.items[0].quantity = 10;
+      await wrapper.vm.$nextTick();
+      expect(wrapper.vm.summaryTotals.effectiveStatus).toBe('Belum Lunas');
+      await wrapper.find('form').trigger('submit.prevent');
+      expect(wrapper.emitted('submit')).toBeFalsy();
+      expect(wrapper.text()).toContain('Tanggal jatuh tempo wajib diisi saat status Belum Lunas.');
+
+      // 3. Providing dueDate >= invoiceDate allows submit with Belum Lunas & preserved total/dueDate
+      wrapper.vm.formData.dueDate = '2026-12-20';
+      await wrapper.find('form').trigger('submit.prevent');
+      expect(wrapper.emitted('submit')).toBeTruthy();
+      expect(wrapper.emitted('submit')[0][0].payload).toMatchObject({
+        status: 'Belum Lunas',
+        dueDate: '2026-12-20',
+      });
+    });
   });
 });

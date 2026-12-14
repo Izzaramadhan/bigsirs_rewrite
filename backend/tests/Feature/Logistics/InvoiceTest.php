@@ -825,4 +825,110 @@ it('memperbarui pembayaran faktur belum lunas menjadi lunas serta mendukung kore
     $this->deleteJson(route('v1.logistics.invoices.destroy', $unused))->assertNoContent();
     $this->getJson(route('v1.logistics.invoices.show', $unused))->assertNotFound();
     expect(StockLog::query()->where('id_gudang', $warehouse->id)->where('status', 1)->count())->toBe(1);
+
+    // 6. Validasi konsistensi tanggal faktur, pelunasan, dan jatuh tempo pada saat koreksi
+    $lunasFaktur = $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => 'FKT-DATE-01',
+        'invoice_date' => '2026-12-10',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 5,
+            'price' => 1000,
+            'discount_type' => 'nominal',
+            'discount' => 0,
+            'margin' => 0.2,
+            'batch_number' => 'BATCH-D1',
+            'expired_date' => '2028-12-31',
+        ]],
+    ])->assertCreated()->json('data.id');
+
+    $this->patchJson(route('v1.logistics.invoices.payment', $lunasFaktur), [
+        'status' => 'Lunas',
+        'paid_amount' => 5000,
+        'paid_at' => '2026-12-12',
+    ])->assertOk();
+
+    // 6a. Faktur bertanggal 2026-12-14 tidak boleh menyimpan paid_at tercatat 2026-12-12
+    $this->putJson(route('v1.logistics.invoices.update', $lunasFaktur), [
+        'invoice_number' => 'FKT-DATE-01',
+        'invoice_date' => '2026-12-14',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 5,
+            'price' => 1000,
+            'discount_type' => 'nominal',
+            'discount' => 0,
+            'margin' => 0.2,
+            'batch_number' => 'BATCH-D1',
+            'expired_date' => '2028-12-31',
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['invoice_date']);
+
+    // 6b. Faktur Lunas yang naik totalnya menjadi Belum Lunas wajib menyertakan jatuh tempo
+    $this->putJson(route('v1.logistics.invoices.update', $lunasFaktur), [
+        'invoice_number' => 'FKT-DATE-01',
+        'invoice_date' => '2026-12-10',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Belum Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 10,
+            'price' => 1000,
+            'discount_type' => 'nominal',
+            'discount' => 0,
+            'margin' => 0.2,
+            'batch_number' => 'BATCH-D1',
+            'expired_date' => '2028-12-31',
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['due_date']);
+
+    // 6c. Faktur Belum Lunas dengan due_date lama (2026-12-12) gagal bila invoice_date dimajukan ke 2026-12-14 tanpa due_date baru
+    $unpaidFaktur = $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => 'FKT-DATE-02',
+        'invoice_date' => '2026-12-01',
+        'due_date' => '2026-12-12',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Belum Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 5,
+            'price' => 1000,
+            'discount_type' => 'nominal',
+            'discount' => 0,
+            'margin' => 0.2,
+            'batch_number' => 'BATCH-D2',
+            'expired_date' => '2028-12-31',
+        ]],
+    ])->assertCreated()->json('data.id');
+
+    $this->putJson(route('v1.logistics.invoices.update', $unpaidFaktur), [
+        'invoice_number' => 'FKT-DATE-02',
+        'invoice_date' => '2026-12-14',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Belum Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 5,
+            'price' => 1000,
+            'discount_type' => 'nominal',
+            'discount' => 0,
+            'margin' => 0.2,
+            'batch_number' => 'BATCH-D2',
+            'expired_date' => '2028-12-31',
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['due_date']);
 });

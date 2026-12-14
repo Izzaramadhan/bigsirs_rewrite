@@ -1202,3 +1202,101 @@ it('mencegah stok negatif ketika satu lot dipilih dua kali melalui ID stok dan n
     expect($fixtures['lotA2']->fresh()->qty)->toBe(10)
         ->and($brokenDraft->fresh()->state->status)->toBe('approved');
 });
+
+it('mengalokasikan baris lot spesifik sebelum baris batch agar hasil tidak bergantung pada urutan baris', function (): void {
+    $fixtures = seedMutationFixtures($this->staff->id);
+    Auth::signIn($this->staff, menus: [StockMutation::MENU_LINK]);
+
+    [$lotShared1, $lotShared2] = Editor::actAs($this->staff->id, static function () use ($fixtures): array {
+        $invoiceId = $fixtures['lotA1']->fakturDetail->id_lgs_faktur;
+        $fd1 = InvoiceDetail::create([
+            'id_lgs_faktur' => $invoiceId,
+            'id_obat' => $fixtures['medicineA']->id,
+            'qty' => 10,
+            'harga_beli' => 1000,
+            'diskon' => '0',
+            'ed' => '2028-02-01',
+            'batch' => 'BATCH-SHARED',
+            'status' => 1,
+            'qty_send' => 10,
+        ]);
+        $fd2 = InvoiceDetail::create([
+            'id_lgs_faktur' => $invoiceId,
+            'id_obat' => $fixtures['medicineA']->id,
+            'qty' => 10,
+            'harga_beli' => 1000,
+            'diskon' => '0',
+            'ed' => '2028-06-01',
+            'batch' => 'BATCH-SHARED',
+            'status' => 1,
+            'qty_send' => 10,
+        ]);
+
+        return [
+            StockLog::create([
+                'id_lgs_faktur_detail' => $fd1->id,
+                'id_gudang' => $fixtures['sourceWarehouse']->id,
+                'qty' => 10,
+                'tanggal_transaksi' => '2026-12-09 08:00:00',
+                'harga_jual' => 1500,
+                'status' => 1,
+            ]),
+            StockLog::create([
+                'id_lgs_faktur_detail' => $fd2->id,
+                'id_gudang' => $fixtures['sourceWarehouse']->id,
+                'qty' => 10,
+                'tanggal_transaksi' => '2026-12-09 08:05:00',
+                'harga_jual' => 1500,
+                'status' => 1,
+            ]),
+        ];
+    });
+
+    // Baris batch (6) diletakkan DI ATAS baris lot spesifik lotShared1 (6) -> tetap harus berhasil mengalokasikan 12 unit
+    $batchFirst = $this->postJson(route('v1.logistics.mutations.store'), [
+        'mutation_date' => '2026-12-10',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['targetWarehouse']->id,
+        'items' => [
+            [
+                'medicine_id' => $fixtures['medicineA']->id,
+                'batch_number' => 'BATCH-SHARED',
+                'quantity' => 6,
+            ],
+            [
+                'warehouse_stock_id' => $lotShared1->id,
+                'medicine_id' => $fixtures['medicineA']->id,
+                'quantity' => 6,
+            ],
+        ],
+    ])->assertCreated()
+        ->assertJsonPath('data.total_quantity', 12);
+
+    // Urutan dibalik: lot spesifik dulu, batch kedua -> hasil total harus identik (12 unit)
+    $specificFirst = $this->postJson(route('v1.logistics.mutations.store'), [
+        'mutation_date' => '2026-12-10',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['targetWarehouse']->id,
+        'items' => [
+            [
+                'warehouse_stock_id' => $lotShared1->id,
+                'medicine_id' => $fixtures['medicineA']->id,
+                'quantity' => 6,
+            ],
+            [
+                'medicine_id' => $fixtures['medicineA']->id,
+                'batch_number' => 'BATCH-SHARED',
+                'quantity' => 6,
+            ],
+        ],
+    ])->assertCreated()
+        ->assertJsonPath('data.total_quantity', 12);
+
+    // Jalankan alur lengkap pada batchFirst -> saldo lotShared1 + lotShared2 terpotong 12 unit dan target menerima 12 unit
+    $this->deleteJson(route('v1.logistics.mutations.destroy', $specificFirst->json('data.id')))->assertNoContent();
+    completeMutationWorkflow($this, $batchFirst->json('data.id'));
+
+    expect($lotShared1->fresh()->qty + $lotShared2->fresh()->qty)->toBe(8)
+        ->and($lotShared1->fresh()->qty)->toBeGreaterThanOrEqual(0)
+        ->and($lotShared2->fresh()->qty)->toBeGreaterThanOrEqual(0);
+});

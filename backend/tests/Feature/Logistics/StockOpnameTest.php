@@ -398,7 +398,7 @@ it('memisahkan identitas pencatat dan penerap ketika pengguna kedua menerapkan o
         'id_lgs_log_stok' => $stock->id,
         'system_quantity' => 11,
         'counted_quantity' => 11,
-        'notes' => 'Draf historis belum diterapkan',
+        'notes' => 'Draf historis belum diedit',
         'version' => 1,
         'id_user' => $recorder->id,
         'created_by' => null,
@@ -407,9 +407,53 @@ it('memisahkan identitas pencatat dan penerap ketika pengguna kedua menerapkan o
         'created_at' => now(),
         'updated_at' => now(),
     ]);
+    $legacyEditedDraftId = DB::table('lgs_stock_opname_counts')->insertGetId([
+        'id_lgs_log_stok' => $stock->id,
+        'system_quantity' => 11,
+        'counted_quantity' => 9,
+        'notes' => 'Draf historis pernah diedit',
+        'version' => 2,
+        'id_user' => $applier->id,
+        'created_by' => null,
+        'applied_by' => null,
+        'applied_at' => null,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
 
-    $migration = require database_path('migrations/2026_12_14_000003_add_recorder_and_applier_to_stock_opname_counts.php');
-    $migration->up();
+    // Simulasi upgrade dari database d332cdd: migrasi lama sudah sempat mengisi created_by = id_user pada data historis
+    $d332AppliedId = DB::table('lgs_stock_opname_counts')->insertGetId([
+        'id_lgs_log_stok' => $stock->id,
+        'system_quantity' => 11,
+        'counted_quantity' => 10,
+        'notes' => 'Upgrade dari d332cdd diterapkan',
+        'version' => 2,
+        'id_user' => $applier->id,
+        'created_by' => $applier->id,
+        'applied_by' => $applier->id,
+        'applied_at' => now(),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+    $d332EditedDraftId = DB::table('lgs_stock_opname_counts')->insertGetId([
+        'id_lgs_log_stok' => $stock->id,
+        'system_quantity' => 11,
+        'counted_quantity' => 8,
+        'notes' => 'Upgrade dari d332cdd draf diedit',
+        'version' => 2,
+        'id_user' => $applier->id,
+        'created_by' => $applier->id,
+        'applied_by' => null,
+        'applied_at' => null,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $migration0003 = require database_path('migrations/2026_12_14_000003_add_recorder_and_applier_to_stock_opname_counts.php');
+    $migration0003->up();
+
+    $migration0005 = require database_path('migrations/2026_12_14_000005_fix_legacy_stock_opname_recorder_attribution.php');
+    $migration0005->up();
 
     $this->getJson($base.'/'.$legacyAppliedId)
         ->assertOk()
@@ -423,4 +467,27 @@ it('memisahkan identitas pencatat dan penerap ketika pengguna kedua menerapkan o
         ->assertJsonPath('data.recorder_id', $recorder->id)
         ->assertJsonPath('data.recorder_name', 'Petugas Pencatat')
         ->assertJsonPath('data.applied_by_id', null);
+
+    $this->getJson($base.'/'.$legacyEditedDraftId)
+        ->assertOk()
+        ->assertJsonPath('data.recorder_id', null)
+        ->assertJsonPath('data.recorder_name', 'Tidak diketahui');
+
+    $this->getJson($base.'/'.$d332AppliedId)
+        ->assertOk()
+        ->assertJsonPath('data.recorder_id', null)
+        ->assertJsonPath('data.recorder_name', 'Tidak diketahui')
+        ->assertJsonPath('data.applied_by_id', $applier->id);
+
+    $this->getJson($base.'/'.$d332EditedDraftId)
+        ->assertOk()
+        ->assertJsonPath('data.recorder_id', null)
+        ->assertJsonPath('data.recorder_name', 'Tidak diketahui');
+
+    // Catatan baru dua pengguna yang sudah terpisah tetap dipertahankan pasca-migrasi lanjutan
+    $this->getJson($base.'/'.$id)
+        ->assertOk()
+        ->assertJsonPath('data.recorder_id', $recorder->id)
+        ->assertJsonPath('data.recorder_name', 'Petugas Pencatat')
+        ->assertJsonPath('data.applied_by_id', $applier->id);
 });

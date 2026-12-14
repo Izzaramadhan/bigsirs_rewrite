@@ -24,6 +24,7 @@ return new class extends Migration
 
         DB::table('lgs_stock_opname_counts')
             ->whereNull('applied_at')
+            ->where('version', 1)
             ->whereNull('created_by')
             ->update(['created_by' => DB::raw('id_user')]);
 
