@@ -13,6 +13,7 @@ use App\Models\Concerns\TracksEditor;
 use App\Models\Contracts\MarksDeletedRows;
 use App\Models\Examination\ClinicalExamination;
 use App\Models\Examination\LabOrder;
+use App\Models\Examination\MidwiferyAssessment;
 use App\Models\Examination\NursingExamination;
 use App\Models\Examination\Odontogram;
 use App\Models\Examination\PatientDiagnosis;
@@ -218,6 +219,14 @@ final class Visit extends Model implements MarksDeletedRows
     public function nursingExamination(): HasOne
     {
         return $this->hasOne(NursingExamination::class, 'id_visit')
+            ->where('status', 1)
+            ->latestOfMany('id');
+    }
+
+    /** @return HasOne<MidwiferyAssessment, $this> */
+    public function midwiferyAssessment(): HasOne
+    {
+        return $this->hasOne(MidwiferyAssessment::class, 'id_visit')
             ->where('status', 1)
             ->latestOfMany('id');
     }

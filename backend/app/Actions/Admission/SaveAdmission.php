@@ -134,10 +134,11 @@ final class SaveAdmission
 
                 $admissionDate = (string) $payload['admission_date'];
                 $admissionDatetime = (string) $payload['admission_datetime'];
+                $admissionTime = substr($admissionDatetime, 11, 8);
 
-                if (! $this->allocator->ensureScheduledDoctor($polyclinic->id, $doctor->id, $admissionDate)) {
+                if (! $this->allocator->ensureScheduledDoctor($polyclinic->id, $doctor->id, $admissionDate, $admissionTime)) {
                     throw ValidationException::withMessages([
-                        'doctor_id' => ['Dokter yang dipilih tidak memiliki jadwal praktik aktif pada poliklinik dan tanggal tersebut.'],
+                        'doctor_id' => ['Dokter yang dipilih tidak memiliki jadwal praktik aktif pada poliklinik, tanggal, dan jam tersebut.'],
                     ]);
                 }
 

@@ -352,3 +352,49 @@ it('mengizinkan dokter atau pegawai yang sudah terdaftar di MPI mendaftar sebaga
         'guarantor_id' => $this->umum->id,
     ]))->assertCreated();
 });
+
+it('memperbarui data pasien lama tanpa mengubah nomor rekam medis dan menolak duplikasi NIK pasien lain', function () {
+    Auth::signIn($this->staff, menus: [Patient::MENU_LINK]);
+
+    $first = $this->postJson(route('v1.patients.store'), patientPayload([
+        'nik' => '3471011205860021',
+        'name' => 'Pasien Pertama',
+        'guarantor_id' => $this->umum->id,
+    ]))->assertCreated();
+
+    $second = $this->postJson(route('v1.patients.store'), patientPayload([
+        'nik' => '3471011205860022',
+        'name' => 'Pasien Kedua',
+        'guarantor_id' => $this->umum->id,
+    ]))->assertCreated();
+
+    $patientId = (int) $first->json('data.id');
+    $originalRm = (string) $first->json('data.medical_record_number');
+
+    // Memperbarui data pasien dengan NIK sendiri harus berhasil dan No. RM tidak berubah (BR-06, BR-07)
+    $this->putJson(route('v1.patients.update', ['patient' => $patientId]), patientPayload([
+        'nik' => '3471011205860021',
+        'name' => 'Pasien Pertama Diperbarui',
+        'address' => 'Jl. Jenderal Sudirman No. 88',
+        'phone' => '081333444555',
+        'guarantor_id' => $this->bpjs->id,
+        'insurance_number' => '0001122334455',
+    ]))->assertOk()
+        ->assertJsonPath('data.id', $patientId)
+        ->assertJsonPath('data.medical_record_number', $originalRm)
+        ->assertJsonPath('data.name', 'Pasien Pertama Diperbarui')
+        ->assertJsonPath('data.address', 'Jl. Jenderal Sudirman No. 88');
+
+    // Menyamakan NIK dengan pasien lain harus ditolak 422
+    $this->putJson(route('v1.patients.update', ['patient' => $patientId]), patientPayload([
+        'nik' => (string) $second->json('data.nik'),
+        'name' => 'Pasien Pertama Diperbarui',
+        'guarantor_id' => $this->umum->id,
+    ]))->assertUnprocessable()->assertJsonValidationErrors(['nik']);
+
+    $this->putJson(route('v1.patients.update', ['patient' => 999999]), patientPayload([
+        'nik' => '3471011205860029',
+        'name' => 'Tidak Ada',
+        'guarantor_id' => $this->umum->id,
+    ]))->assertNotFound();
+});

@@ -326,6 +326,9 @@ export function useExaminationWorkspace() {
     if (role === 'perawat' && !canUseNurseForm.value) {
       return { ok: false, error: 'Form asesmen perawat belum aktif atau data perawat tidak tersedia.' }
     }
+    if (role === 'bidan' && !canUseBidanForm.value) {
+      return { ok: false, error: 'Form asesmen bidan belum aktif atau data bidan tidak tersedia.' }
+    }
     if (role === 'dokter' && !canUseDoctorForm.value) {
       return { ok: false, error: 'Form asesmen dokter belum aktif atau data dokter tidak tersedia.' }
     }
@@ -375,6 +378,25 @@ export function useExaminationWorkspace() {
           ...(n.general_condition ? { consciousness: n.general_condition } : {}),
           nursing_notes: n.physical_exam_note || '',
           ppa_instruction: n.advice || '',
+          vitals: vitalsPayload,
+        }
+      } else if (role === 'bidan') {
+        const b = clinicalForm.value.bidan || {}
+        const rawMidwife = b.midwife_id || b.midwife || ''
+        const matchedMidwife = midwives.value.find(
+          (mw) => String(mw?.id ?? mw) === String(rawMidwife) || String(mw?.name ?? '') === String(rawMidwife),
+        )
+        const midwifeId = matchedMidwife?.id || (Number(rawMidwife) > 0 ? Number(rawMidwife) : null)
+
+        assessmentPayload = {
+          role: 'bidan',
+          ...(midwifeId !== null ? { midwife_id: midwifeId } : {}),
+          chief_complaint: b.chief_complaint || '',
+          midwifery_data: {
+            ...b,
+            midwife_id: midwifeId !== null ? String(midwifeId) : String(b.midwife_id || ''),
+            midwife: matchedMidwife?.name || b.midwife || '',
+          },
           vitals: vitalsPayload,
         }
       } else {

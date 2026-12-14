@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue'
 import { useToast } from '@/composables/core/useToast'
 import {
@@ -16,14 +16,22 @@ import {
   createEmptyPatientForm,
   isBpjsOrInsuranceGuarantor,
   isSelfPayGuarantor,
+  mapPatientDetailToForm,
   validatePatientForm,
 } from '@/composables/registration/patient.helpers'
 import { usePatients } from '@/composables/registration/usePatients'
 import lookupService from '@/services/lookup.service'
 import PatientRegionCascadeFields from './components/PatientRegionCascadeFields.vue'
 
+const route = useRoute()
 const router = useRouter()
 const toast = useToast()
+
+const editingPatientId = computed(() => {
+  const id = route?.params?.id
+  return id ? String(id) : ''
+})
+const isEditMode = computed(() => Boolean(editingPatientId.value))
 
 const {
   saving: isSubmitting,
@@ -31,10 +39,17 @@ const {
   guarantorsLoading,
   guarantorsError,
   fetchGuarantors,
+  fetchPatientDetail,
   createPatientRecord,
+  updatePatientRecord,
 } = usePatients()
 
 const form = ref(createEmptyPatientForm())
+const originalFormSnapshot = ref(createEmptyPatientForm())
+const existingMedicalRecordNumber = ref('')
+const initialRegion = ref(null)
+const isLoadingDetail = ref(false)
+const detailLoadError = ref('')
 const errors = ref({})
 const submitError = ref('')
 const isSuccessModalOpen = ref(false)
@@ -97,10 +112,51 @@ async function loadOccupations() {
   }
 }
 
+async function loadPatientForEdit(id) {
+  if (!id) {
+    existingMedicalRecordNumber.value = ''
+    initialRegion.value = null
+    detailLoadError.value = ''
+    originalFormSnapshot.value = createEmptyPatientForm()
+    form.value = createEmptyPatientForm()
+    return
+  }
+
+  isLoadingDetail.value = true
+  detailLoadError.value = ''
+  try {
+    const detail = await fetchPatientDetail(id)
+    existingMedicalRecordNumber.value = detail.medical_record_number || ''
+    initialRegion.value = detail.region || null
+    const mapped = mapPatientDetailToForm(detail)
+    originalFormSnapshot.value = {
+      ...mapped,
+      emergency_contact: { ...mapped.emergency_contact },
+    }
+    form.value = {
+      ...mapped,
+      emergency_contact: { ...mapped.emergency_contact },
+    }
+  } catch (err) {
+    detailLoadError.value = err?.response?.data?.message || err?.message || 'Data pasien tidak ditemukan.'
+  } finally {
+    isLoadingDetail.value = false
+  }
+}
+
 onMounted(() => {
   fetchGuarantors()
   loadEducations()
   loadOccupations()
+  if (editingPatientId.value) {
+    loadPatientForEdit(editingPatientId.value)
+  }
+})
+
+watch(editingPatientId, (nextId, prevId) => {
+  if (nextId !== prevId) {
+    loadPatientForEdit(nextId)
+  }
 })
 
 function clearFieldError(field) {
@@ -123,7 +179,14 @@ function handleCheckIhsStatus() {
 }
 
 function handleReset() {
-  form.value = createEmptyPatientForm()
+  if (isEditMode.value) {
+    form.value = {
+      ...originalFormSnapshot.value,
+      emergency_contact: { ...originalFormSnapshot.value.emergency_contact },
+    }
+  } else {
+    form.value = createEmptyPatientForm()
+  }
   errors.value = {}
   submitError.value = ''
   ihsNotice.value = ''
@@ -149,7 +212,10 @@ async function handleSubmit() {
     selectedGuarantor: selectedGuarantor.value,
   })
 
-  const result = await createPatientRecord(payload)
+  const result = isEditMode.value
+    ? await updatePatientRecord(editingPatientId.value, payload)
+    : await createPatientRecord(payload)
+
   if (!result.ok) {
     if (result.inFlight) return
     const errInfo = result.error || {}
@@ -162,8 +228,10 @@ async function handleSubmit() {
   registeredPatient.value = result.data
   isSuccessModalOpen.value = true
   toast.success(
-    `Pasien ${result.data.name} terdaftar dengan No. RM ${result.data.medical_record_number}.`,
-    'Pendaftaran Berhasil',
+    isEditMode.value
+      ? `Data pasien ${result.data.name} (No. RM ${result.data.medical_record_number}) berhasil diperbarui.`
+      : `Pasien ${result.data.name} terdaftar dengan No. RM ${result.data.medical_record_number}.`,
+    isEditMode.value ? 'Perubahan Disimpan' : 'Pendaftaran Berhasil',
   )
 }
 
@@ -195,14 +263,14 @@ function goToAdmission() {
 <template>
   <div class="page-container new-patient-page">
     <MasterDataPageHeader
-      title="Pendaftaran Pasien Baru"
-      subtitle="Formulir registrasi profil pasien SIMRS — data identitas kependudukan dan pasien"
+      :title="isEditMode ? 'Edit Data Pasien' : 'Pendaftaran Pasien Baru'"
+      :subtitle="isEditMode ? 'Pembaruan profil identitas pasien lama tanpa mengubah nomor rekam medis' : 'Formulir registrasi profil pasien SIMRS — data identitas kependudukan dan pasien'"
       :breadcrumbs="[
         { label: 'Home', active: false },
         { label: 'Data Pasien', active: false },
-        { label: 'Pendaftaran Pasien Baru', active: true },
+        { label: isEditMode ? 'Edit Data Pasien' : 'Pendaftaran Pasien Baru', active: true },
       ]"
-      badge="Registrasi Pasien"
+      :badge="isEditMode ? 'Edit Pasien' : 'Registrasi Pasien'"
     >
       <template #actions>
         <button
@@ -219,15 +287,23 @@ function goToAdmission() {
       <div class="card form-card-container">
         <div class="form-card-header">
           <div>
-            <h2 class="card-title">FORM TAMBAH</h2>
+            <h2 class="card-title">{{ isEditMode ? 'FORM EDIT PASIEN' : 'FORM TAMBAH' }}</h2>
             <p class="card-subtitle">
-              Lengkapi identitas kependudukan, alamat wilayah berjenjang, data sosial, dan penjamin pasien
+              {{ isEditMode ? `No. Rekam Medis: ${existingMedicalRecordNumber || '—'} (tetap sesuai BR-07)` : 'Lengkapi identitas kependudukan, alamat wilayah berjenjang, data sosial, dan penjamin pasien' }}
             </p>
           </div>
           <span class="required-hint"><span class="required-mark">*</span> Wajib diisi</span>
         </div>
 
-        <form autocomplete="off" class="registration-form" @submit.prevent="handleSubmit">
+        <div v-if="isLoadingDetail" style="padding: 2rem; text-align: center; color: #64748b;">
+          Memuat data identitas pasien...
+        </div>
+
+        <div v-else-if="detailLoadError" class="submit-error-banner" role="alert" style="margin: 1.5rem;">
+          {{ detailLoadError }}
+        </div>
+
+        <form v-else autocomplete="off" class="registration-form" @submit.prevent="handleSubmit">
           <div v-if="submitError" class="submit-error-banner" role="alert">
             {{ submitError }}
           </div>
@@ -408,6 +484,7 @@ function goToAdmission() {
                   v-model:regency-id="form.regency_id"
                   v-model:district-id="form.district_id"
                   v-model:village-id="form.village_id"
+                  :initial-region="initialRegion"
                   :errors="errors"
                   :disabled="isSubmitting"
                   @update:province-id="clearFieldError('province_id')"
@@ -760,7 +837,7 @@ function goToAdmission() {
                 class="btn-primary btn-simpan"
                 :disabled="isSubmitting"
               >
-                <span>{{ isSubmitting ? 'Menyimpan...' : 'Simpan' }}</span>
+                <span>{{ isSubmitting ? 'Menyimpan...' : (isEditMode ? 'Simpan Perubahan' : 'Simpan') }}</span>
               </button>
             </div>
           </div>
@@ -773,7 +850,7 @@ function goToAdmission() {
         <div class="modal-content modal-md" role="dialog" aria-modal="true" aria-labelledby="success-reg-title">
           <div class="modal-header">
             <div>
-              <h3 id="success-reg-title">Pendaftaran Pasien Berhasil!</h3>
+              <h3 id="success-reg-title">{{ isEditMode ? 'Data Pasien Berhasil Diperbarui!' : 'Pendaftaran Pasien Berhasil!' }}</h3>
               <p class="header-sub">Identitas MPI dan nomor rekam medis pasien telah tersimpan di SIMRS.</p>
             </div>
             <button type="button" class="btn-close" aria-label="Tutup" @click="goToSearch">
@@ -808,7 +885,7 @@ function goToAdmission() {
             <button type="button" class="btn-cancel" @click="goToSearch">
               Kembali ke Pencarian
             </button>
-            <button type="button" class="btn-secondary" @click="registerAnother">
+            <button v-if="!isEditMode" type="button" class="btn-secondary" @click="registerAnother">
               Daftarkan Pasien Lainnya
             </button>
             <button type="button" class="btn-primary" @click="goToAdmission">

@@ -475,6 +475,12 @@ const pageNumbers = computed(() => {
                     >
                       {{ item.status }}
                     </span>
+                    <span
+                      v-if="item.queue_called && item.status === 'Menunggu'"
+                      class="status-mini-pill pill-queue-called"
+                    >
+                      Dipanggil
+                    </span>
                   </div>
                   <span class="patient-meta-italic">
                     {{ item.medical_record_number }} | {{ item.gender_label || item.gender || '—' }} | {{ formatBirthDateDMY(item.birth_date) }} | {{ formatGuarantor(item.guarantor_type) }}
@@ -512,7 +518,9 @@ const pageNumbers = computed(() => {
                   <button
                     type="button"
                     class="btn-action-square btn-action-call"
-                    title="Panggil Antrean Pasien"
+                    :class="{ 'is-called': item.queue_called }"
+                    :disabled="updatingId === item.id || loading"
+                    :title="item.queue_called ? 'Panggil Ulang Antrean Pasien (Sudah Dipanggil)' : 'Panggil Antrean Pasien'"
                     aria-label="Panggil Antrean Pasien"
                     @click="emit('call-patient', item)"
                   >
@@ -1111,6 +1119,11 @@ const pageNumbers = computed(() => {
 .pill-exam {
   background: var(--color-primary-light);
   color: var(--color-primary-dark);
+}
+
+.pill-queue-called {
+  background: #fef3c7;
+  color: #b45309;
 }
 
 .patient-meta-italic {

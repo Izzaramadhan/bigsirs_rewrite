@@ -5,6 +5,7 @@ namespace App\Actions\Admission;
 use App\Enums\ActiveFlag;
 use App\Enums\GuarantorType;
 use App\Models\Admission\Admission;
+use App\Models\Admission\AdmissionAuditLog;
 use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
 use App\Models\MasterData\Doctor;
@@ -12,6 +13,7 @@ use App\Models\MasterData\Guarantor;
 use App\Models\MasterData\Polyclinic;
 use App\Models\MasterData\ReferralSource;
 use App\Models\Registration\Patient;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -68,15 +70,49 @@ final class UpdateAdmission
                 $oldPolyclinicId = (int) $visit->id_poliklinik;
                 $oldDoctorId = (int) $visit->id_dokter;
 
+                $oldGuarantorId = (int) $admission->id_jenis_asuransi;
+                $newGuarantorId = (int) $payload['guarantor_id'];
+                $oldDate = $admission->waktu_admisi?->format('Y-m-d') ?? now('Asia/Jakarta')->format('Y-m-d');
+                $oldTime = $admission->waktu_admisi?->format('H:i:s') ?? now('Asia/Jakarta')->format('H:i:s');
+                $newDate = (string) $payload['admission_date'];
+                $newDatetime = (string) $payload['admission_datetime'];
+                $newTime = substr($newDatetime, 11, 8);
+                $dateChanged = ($payload['has_date_change'] ?? false) && $newDate !== $oldDate;
+                $timeChanged = ($payload['has_time_change'] ?? false) && $newTime !== $oldTime;
+                $datetimeChanged = $dateChanged || $timeChanged;
+                $reason = isset($payload['reason']) && is_string($payload['reason']) ? trim($payload['reason']) : '';
+
                 if ($visit->isServiceLocked()) {
                     if ($newPolyclinicId !== $oldPolyclinicId || $newDoctorId !== $oldDoctorId) {
                         throw ValidationException::withMessages([
                             'polyclinic_id' => ['Pelayanan, farmasi, atau billing pasien sudah diproses. Data poliklinik dan dokter dikunci.'],
                         ]);
                     }
+                    if ($newGuarantorId !== $oldGuarantorId) {
+                        throw ValidationException::withMessages([
+                            'guarantor_id' => ['Pelayanan, farmasi, atau billing pasien sudah diproses. Penjamin/asuransi dikunci.'],
+                        ]);
+                    }
+                    if ($datetimeChanged) {
+                        throw ValidationException::withMessages([
+                            'admission_datetime' => ['Pelayanan, farmasi, atau billing pasien sudah diproses. Waktu admisi dikunci.'],
+                        ]);
+                    }
                 } elseif ($visit->isInProgress() && $newPolyclinicId !== $oldPolyclinicId) {
                     throw ValidationException::withMessages([
                         'polyclinic_id' => ['Pasien sedang dalam proses pemeriksaan klinis di poliklinik. Perubahan poliklinik dibatasi.'],
+                    ]);
+                }
+
+                if ($datetimeChanged && $visit->waktu_selesai_periksa !== null && $newDatetime > $visit->waktu_selesai_periksa->format('Y-m-d H:i:s')) {
+                    throw ValidationException::withMessages([
+                        'admission_datetime' => ['Waktu admisi tidak boleh melebihi waktu selesai pemeriksaan.'],
+                    ]);
+                }
+
+                if ($newPolyclinicId !== $oldPolyclinicId && mb_strlen($reason) < 3) {
+                    throw ValidationException::withMessages([
+                        'reason' => ['Alasan pindah poliklinik wajib diisi minimal 3 karakter (BR-12).'],
                     ]);
                 }
 
@@ -113,23 +149,19 @@ final class UpdateAdmission
                     }
                 }
 
-                $oldDate = $admission->waktu_admisi?->format('Y-m-d') ?? now('Asia/Jakarta')->format('Y-m-d');
-                $newDate = (string) $payload['admission_date'];
-                $newDatetime = (string) $payload['admission_datetime'];
-
                 $clinicOrDoctorOrDateChanged = $newPolyclinicId !== $oldPolyclinicId
                     || $newDoctorId !== $oldDoctorId
-                    || ($payload['has_date_change'] && $newDate !== $oldDate);
+                    || $datetimeChanged;
 
                 if ($clinicOrDoctorOrDateChanged && ! $visit->isServiceLocked()) {
-                    if (! $this->allocator->ensureScheduledDoctor($polyclinic->id, $doctor->id, $newDate)) {
+                    if (! $this->allocator->ensureScheduledDoctor($polyclinic->id, $doctor->id, $newDate, $newTime)) {
                         throw ValidationException::withMessages([
-                            'doctor_id' => ['Dokter yang dipilih tidak memiliki jadwal praktik aktif pada poliklinik dan tanggal tersebut.'],
+                            'doctor_id' => ['Dokter yang dipilih tidak memiliki jadwal praktik aktif pada poliklinik, tanggal, dan jam tersebut.'],
                         ]);
                     }
                 }
 
-                $clinicOrDateChanged = $newPolyclinicId !== $oldPolyclinicId || ($payload['has_date_change'] && $newDate !== $oldDate);
+                $clinicOrDateChanged = $newPolyclinicId !== $oldPolyclinicId || $dateChanged;
                 if ($clinicOrDateChanged && $this->allocator->hasActiveDuplicateVisit($patient->id, $polyclinic->id, $newDate, $admission->id)) {
                     throw ValidationException::withMessages([
                         'polyclinic_id' => ['Pasien sudah memiliki kunjungan aktif pada poliklinik dan tanggal yang sama.'],
@@ -199,7 +231,34 @@ final class UpdateAdmission
                     }
 
                     $queue->update($queueUpdates);
-                } else {
+                }
+
+                $changes = [];
+                if ($newPolyclinicId !== $oldPolyclinicId) {
+                    $changes['polyclinic_id'] = ['from' => $oldPolyclinicId, 'to' => $newPolyclinicId];
+                }
+                if ($newDoctorId !== $oldDoctorId) {
+                    $changes['doctor_id'] = ['from' => $oldDoctorId, 'to' => $newDoctorId];
+                }
+                if ($newGuarantorId !== $oldGuarantorId) {
+                    $changes['guarantor_id'] = ['from' => $oldGuarantorId, 'to' => $newGuarantorId];
+                }
+                if ($datetimeChanged) {
+                    $changes['waktu_admisi'] = ['from' => "{$oldDate} {$oldTime}", 'to' => $newDatetime];
+                }
+
+                if ($changes !== [] || $reason !== '') {
+                    AdmissionAuditLog::create([
+                        'id_admisi' => $admission->id,
+                        'id_visit' => $visit->id,
+                        'id_user' => Auth::id(),
+                        'action' => $newPolyclinicId !== $oldPolyclinicId ? 'clinic_transfer' : 'update',
+                        'reason' => $reason !== '' ? $reason : null,
+                        'changes' => $changes,
+                    ]);
+                }
+
+                if (! $queue instanceof Queue) {
                     $queueNumber = $this->allocator->nextNumber($polyclinic->id, $newDate, true);
                     Queue::create([
                         'id_poliklinik' => $polyclinic->id,

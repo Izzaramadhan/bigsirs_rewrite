@@ -215,6 +215,48 @@ export function createEmptyPatientForm() {
   }
 }
 
+export function mapPatientDetailToForm(detail = {}) {
+  const base = createEmptyPatientForm()
+  if (!detail || typeof detail !== 'object') return base
+
+  return {
+    ...base,
+    nik: detail.nik ? String(detail.nik) : '',
+    ihs_number: detail.ihs_number ? String(detail.ihs_number) : '',
+    name: detail.name || '',
+    birth_place: detail.birth_place || '',
+    birth_date: detail.birth_date || '',
+    gender: detail.gender || 'L',
+    nationality: detail.nationality || 'WNI',
+    address: detail.address || '',
+    province_id: detail.region?.province?.id ? String(detail.region.province.id) : '',
+    regency_id: detail.region?.regency?.id ? String(detail.region.regency.id) : '',
+    district_id: detail.region?.district?.id ? String(detail.region.district.id) : '',
+    village_id: detail.region?.village?.id ? String(detail.region.village.id) : '',
+    postal_code: detail.postal_code || '',
+    phone: detail.phone || '',
+    email: detail.email || '',
+    education_id: detail.education?.id ? String(detail.education.id) : '',
+    has_allergy: detail.allergies?.status === 'ada' ? 'ada' : 'tidak',
+    allergy_notes: detail.allergies?.notes || '',
+    is_fast_track: detail.fast_track ? 'ya' : 'tidak',
+    blood_type: detail.blood_type || '-',
+    religion: detail.religion || 'ISLAM',
+    marital_status: detail.marital_status || 'BELUM KAWIN',
+    occupation_id: detail.occupation?.id ? String(detail.occupation.id) : '',
+    guarantor_id: detail.guarantor?.id ? String(detail.guarantor.id) : '',
+    insurance_number: detail.insurance_number || '',
+    hak_kelas: detail.hak_kelas || '',
+    emergency_contact: {
+      name: detail.emergency_contact?.name || '',
+      relationship: detail.emergency_contact?.relationship || '',
+      phone: detail.emergency_contact?.phone || '',
+      address: detail.emergency_contact?.address || '',
+    },
+    patient_category: detail.patient_category || 'pasien_rs',
+  }
+}
+
 export function validatePatientForm(
   form,
   { isBpjsOrInsurance = false, today = new Date().toISOString().split('T')[0] } = {},

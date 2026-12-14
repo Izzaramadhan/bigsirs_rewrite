@@ -259,7 +259,12 @@ final class SavePatientRequest extends FormRequest
 
                 $nik = $this->validated('nik');
                 if (is_string($nik) && ! $errors->has('nik')) {
-                    $duplicate = Patient::query()
+                    $routePatient = $this->route('patient');
+                    $ignorePatientId = is_numeric($routePatient)
+                        ? (int) $routePatient
+                        : ($routePatient instanceof Patient ? $routePatient->id : null);
+
+                    $duplicateQuery = Patient::query()
                         ->join('master_person_index', 'master_person_index.id', '=', 'ref_pasien.id_mpi')
                         ->where(function (Builder $q): void {
                             NotDeletedScope::constrain(
@@ -268,10 +273,13 @@ final class SavePatientRequest extends FormRequest
                                 (new MasterPersonIndex)->deletedMarker(),
                             );
                         })
-                        ->where('master_person_index.no_ktp', $nik)
-                        ->exists();
+                        ->where('master_person_index.no_ktp', $nik);
 
-                    if ($duplicate) {
+                    if ($ignorePatientId !== null && $ignorePatientId > 0) {
+                        $duplicateQuery->where('ref_pasien.id', '!=', $ignorePatientId);
+                    }
+
+                    if ($duplicateQuery->exists()) {
                         $errors->add('nik', "Pasien dengan NIK {$nik} sudah terdaftar dalam sistem.");
                     }
                 }

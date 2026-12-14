@@ -2,7 +2,7 @@
 import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue'
-import MasterDataDeleteDialog from '@/components/master-data/shared/MasterDataDeleteDialog.vue'
+import AdmissionCancelDialog from './components/AdmissionCancelDialog.vue'
 import AppToast from '@/components/common/AppToast.vue'
 import AdmissionOldPatientSearchCard from './components/AdmissionOldPatientSearchCard.vue'
 import AdmissionPatientListCard from './components/AdmissionPatientListCard.vue'
@@ -246,10 +246,11 @@ const handleOpenDelete = (item) => {
   isDeleteOpen.value = true
 }
 
-const handleConfirmDelete = async () => {
+const handleConfirmDelete = async (cancelPayload) => {
   if (!activeAdmission.value) return
   const target = activeAdmission.value
-  const res = await cancelAdmissionRecord(target.id)
+  const reason = typeof cancelPayload === 'object' ? cancelPayload?.reason : cancelPayload
+  const res = await cancelAdmissionRecord(target.id, reason || null)
   isDeleteOpen.value = false
   activeAdmission.value = null
 
@@ -421,13 +422,9 @@ onMounted(() => {
       @confirm-print="handleConfirmPrint"
     />
 
-    <MasterDataDeleteDialog
+    <AdmissionCancelDialog
       :is-open="isDeleteOpen"
-      title="Batalkan Data Admisi?"
-      :item-name="activeAdmission ? `${activeAdmission.patient_name} (${activeAdmission.medical_record_number})` : ''"
-      warning-message="Data kunjungan admisi dan nomor antrean yang dibatalkan akan dikeluarkan dari daftar pasien aktif."
-      confirm-text="Ya, Batalkan Admisi"
-      :loading="saving"
+      :admission="activeAdmission"
       @close="isDeleteOpen = false"
       @confirm="handleConfirmDelete"
     />

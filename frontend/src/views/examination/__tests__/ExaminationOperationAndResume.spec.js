@@ -251,4 +251,28 @@ describe('Examination Part 6: Operasi dan Resume Medis', () => {
     )
     expect(wrapper.find('.resume-locked-banner').exists()).toBe(true)
   })
+
+  it('menolak finalisasi resume ketika diagnosis utama (Primer/Utama) belum ada (AC-RSM-02)', async () => {
+    const baseData = (await examinationService.get('77')).data
+    examinationService.get.mockResolvedValueOnce({
+      data: {
+        ...baseData,
+        diagnoses: [{ id: 602, code: 'Z00', name: 'General exam', type: 'Sekunder', kategori: 'Sekunder' }],
+      },
+    })
+
+    const wrapper = mount(ExaminationPatientView)
+    await flushPromises()
+
+    await wrapper.findAll('button').find((b) => b.text().includes('RESUME')).trigger('click')
+    await flushPromises()
+
+    await wrapper.find('#res-disposition').trigger('click')
+    await wrapper.findAll('.clinical-select-popover button').find((o) => o.text().includes('Kontrol Rawat Jalan')).trigger('click')
+    await wrapper.find('.btn-complete-exam').trigger('click')
+    await flushPromises()
+
+    expect(examinationService.saveResume).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Diagnosis Utama (ICD-10 Primer)')
+  })
 })

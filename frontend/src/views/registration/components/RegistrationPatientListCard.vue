@@ -76,6 +76,7 @@ const emit = defineEmits([
   'page-change',
   'sort',
   'view-detail',
+  'edit-patient',
   'admit-patient',
   'reset-filter',
   'retry',
@@ -329,6 +330,15 @@ const pageNumbers = computed(() => {
                   @click="emit('view-detail', patient)"
                 >
                   Detail
+                </button>
+                <button
+                  type="button"
+                  class="btn-edit-sm"
+                  title="Edit Data Pasien"
+                  aria-label="Edit Data Pasien"
+                  @click="emit('edit-patient', patient)"
+                >
+                  Edit
                 </button>
                 <button
                   type="button"
@@ -621,6 +631,7 @@ const pageNumbers = computed(() => {
 }
 
 .btn-detail-sm,
+.btn-edit-sm,
 .btn-admit-sm {
   padding: 0.3rem 0.65rem;
   border-radius: 6px;
@@ -634,6 +645,12 @@ const pageNumbers = computed(() => {
   background: #f8fafc;
   border-color: #cbd5e1;
   color: #334155;
+}
+
+.btn-edit-sm {
+  background: #fff7ed;
+  border-color: #fdba74;
+  color: #9a3412;
 }
 
 .btn-admit-sm {

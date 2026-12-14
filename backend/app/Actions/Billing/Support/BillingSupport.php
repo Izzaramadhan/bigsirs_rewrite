@@ -730,17 +730,30 @@ final class BillingSupport
         $billDiscount = max(0, (int) ($billing->diskon ?? 0));
         $netTotal = max(0, $verifiedSubtotal - $billDiscount);
 
-        $postedPayments = BillingPayment::query()
+        $allPayments = BillingPayment::query()
             ->where('id_billing', $billing->id)
-            ->where('status', BillingPayment::STATUS_POSTED)
             ->orderBy('id')
             ->lockForUpdate()
             ->get();
+        $postedPayments = $allPayments->where('status', BillingPayment::STATUS_POSTED)->values();
 
-        $paidAmount = (int) $postedPayments->sum('amount');
-        $tenderedAmount = (int) $postedPayments->sum('tendered_amount');
-        $changeAmount = (int) $postedPayments->sum('change_amount');
-        $latestPayment = $postedPayments->last();
+        if ($postedPayments->isNotEmpty()) {
+            $paidAmount = (int) $postedPayments->sum('amount');
+            $tenderedAmount = (int) $postedPayments->sum('tendered_amount');
+            $changeAmount = (int) $postedPayments->sum('change_amount');
+            $latestPayment = $postedPayments->last();
+        } elseif ($allPayments->where('status', BillingPayment::STATUS_REVERSED)->isNotEmpty()) {
+            $paidAmount = 0;
+            $tenderedAmount = 0;
+            $changeAmount = 0;
+            $latestPayment = null;
+        } else {
+            // Pertahankan pembayaran historis di header trx_billing bila belum ada baris billing_payments.
+            $paidAmount = max(0, (int) ($billing->bayar ?? $billing->total_bayar ?? 0));
+            $tenderedAmount = max($paidAmount, (int) ($billing->total_bayar ?? $billing->bayar ?? 0));
+            $changeAmount = max(0, (int) ($billing->kembali ?? ($tenderedAmount - $paidAmount)));
+            $latestPayment = null;
+        }
 
         $state = $this->findOrCreateVisitState($visit, $billing, $now);
 
@@ -791,7 +804,9 @@ final class BillingSupport
             default => 'belum bayar',
         };
         $visit->cek_lunas_visit = $visitLunas;
-        $visit->cek_billing = $activeDetails->isNotEmpty() || $paidAmount > 0 ? 'Ya' : 'Tidak';
+        $visit->cek_billing = ($state->bill_status === BillingVisitState::STATUS_CONFIRMED || $paidAmount > 0)
+            ? 'Ya'
+            : 'Tidak';
         $visit->save();
 
         $state->id_billing = $billing->id;

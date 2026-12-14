@@ -22,6 +22,7 @@ vi.mock('@/services/examination/examination.service', () => ({
     list: vi.fn(),
     get: vi.fn(),
     updateStatus: vi.fn(),
+    callPatient: vi.fn(),
     saveAssessment: vi.fn(),
     saveVitals: vi.fn(),
     saveClinical: vi.fn(),
@@ -96,6 +97,53 @@ describe('Examination Stage 1 Views', () => {
       name: 'clinical.examination-patient',
       params: { id: 11 },
     })
+  })
+
+  it('memanggil endpoint call server saat tombol panggil antrean diklik dan menampilkan status Dipanggil', async () => {
+    examinationService.list.mockResolvedValue({
+      data: [
+        {
+          id: 11,
+          visit_id: 11,
+          queue_number: '001',
+          queue_called: false,
+          queue_call_status: 'Menunggu',
+          admission_date: '2026-12-10',
+          admission_time: '08:30:00',
+          patient_name: 'Budi Santoso',
+          medical_record_number: '000101',
+          gender: 'L',
+          birth_date: '1995-05-12',
+          polyclinic: 'Poliklinik Umum',
+          doctor: 'dr. Ahmad Pratama, Sp.PD',
+          guarantor_type: 'UMUM',
+          status: 'Menunggu',
+          service_status: 'Tidak',
+        },
+      ],
+      meta: { current_page: 1, last_page: 1, per_page: 10, total: 1, from: 1, to: 1 },
+    })
+    examinationService.callPatient.mockResolvedValue({
+      data: {
+        id: 11,
+        visit_id: 11,
+        queue_called: true,
+        queue_call_status: 'Dipanggil',
+        status: 'Menunggu',
+      },
+    })
+
+    const wrapper = mount(ExaminationView, {
+      global: { stubs: { AppToast: true } },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('.pill-queue-called').exists()).toBe(false)
+    await wrapper.find('.btn-action-call').trigger('click')
+    await flushPromises()
+
+    expect(examinationService.callPatient).toHaveBeenCalledWith(11)
+    expect(wrapper.find('.pill-queue-called').text()).toBe('Dipanggil')
   })
 
   it('menampilkan state error 404 tanpa fallback ke data kunjungan lain saat ID salah', async () => {

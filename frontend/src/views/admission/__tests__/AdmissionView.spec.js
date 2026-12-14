@@ -248,4 +248,78 @@ describe('AdmissionView & AdmissionEditView (API Integration)', () => {
     expect(wrapper.text()).toContain('dr. Ahmad Pratama')
     expect(wrapper.text()).not.toContain('simulasi frontend')
   })
+
+  it('requires clinic transfer reason and locks guarantor/datetime when visit is locked', async () => {
+    admissionService.get.mockResolvedValueOnce({
+      data: {
+        ...sampleAdmission,
+        is_service_locked: true,
+        can_change_clinic: false,
+        cannot_change_reason: 'Pelayanan pasien sudah selesai.',
+      },
+    })
+
+    const lockedWrapper = mount(AdmissionEditView, {
+      global: { stubs: { AppToast: true, Teleport: true } },
+    })
+    await flushPromises()
+
+    expect(lockedWrapper.find('#edit-guarantor').element.disabled).toBe(true)
+    expect(lockedWrapper.find('#edit-admission-datetime').element.disabled).toBe(true)
+
+    // Unlocked transfer without reason is blocked client-side before API call
+    admissionService.get.mockResolvedValueOnce({ data: { ...sampleAdmission, is_service_locked: false } })
+    const wrapper = mount(AdmissionEditView, {
+      global: { stubs: { AppToast: true, Teleport: true } },
+    })
+    await flushPromises()
+
+    await wrapper.find('#edit-clinic').setValue('2')
+    await flushPromises()
+    await wrapper.find('#edit-doctor').setValue('1')
+    expect(wrapper.find('#edit-clinic-reason').exists()).toBe(true)
+
+    await wrapper.find('form.edit-admission-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(admissionService.update).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Alasan pindah poliklinik wajib diisi')
+  })
+
+  it('renders dynamic Code 39 SVG barcode by medical record number and full General Consent', () => {
+    const labelA = mount(AdmissionPrintModal, {
+      props: {
+        isOpen: true,
+        admission: { ...sampleAdmission, medical_record_number: '000001' },
+        documentType: 'Label Barcode Pasien',
+      },
+    })
+    const labelB = mount(AdmissionPrintModal, {
+      props: {
+        isOpen: true,
+        admission: { ...sampleAdmission, medical_record_number: '000099' },
+        documentType: 'Label Barcode Pasien',
+      },
+    })
+
+    const svgA = labelA.find('svg.barcode-svg')
+    const svgB = labelB.find('svg.barcode-svg')
+    expect(svgA.exists()).toBe(true)
+    expect(svgA.findAll('rect').length).toBeGreaterThan(10)
+    expect(labelA.text()).not.toContain('||||||||||')
+    const barsA = svgA.findAll('rect').map((r) => `${r.attributes('x')}:${r.attributes('width')}`).join(',')
+    const barsB = svgB.findAll('rect').map((r) => `${r.attributes('x')}:${r.attributes('width')}`).join(',')
+    expect(barsA).not.toBe(barsB)
+
+    const consent = mount(AdmissionPrintModal, {
+      props: {
+        isOpen: true,
+        admission: sampleAdmission,
+        documentType: 'General Consent',
+      },
+    })
+    expect(consent.text()).toContain('Persetujuan Umum Pelayanan Rawat Jalan (General Consent)')
+    expect(consent.text()).toContain(sampleAdmission.patient_name)
+    expect(consent.text()).toContain('Pasien / Keluarga')
+    expect(consent.text()).toContain('Petugas Admisi')
+  })
 })

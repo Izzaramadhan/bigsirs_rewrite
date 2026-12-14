@@ -157,8 +157,8 @@ export function usePatients() {
     return fetchList()
   }
 
-  async function fetchPatientDetail(id) {
-    const response = await patientService.show(id)
+  async function fetchPatientDetail(id, config = {}) {
+    const response = await patientService.show(id, config)
     const detail = response?.data ?? response
     if (!detail || typeof detail !== 'object' || !detail.id) {
       throw new Error('Data detail pasien tidak valid.')
@@ -186,6 +186,26 @@ export function usePatients() {
     }
   }
 
+  async function updatePatientRecord(id, payload) {
+    if (saving.value) {
+      return { ok: false, inFlight: true }
+    }
+
+    saving.value = true
+    try {
+      const response = await patientService.update(id, payload)
+      const data = response?.data ?? response
+      return { ok: true, data }
+    } catch (err) {
+      return {
+        ok: false,
+        error: extractPatientFormErrors(err, 'Gagal memperbarui data pasien.'),
+      }
+    } finally {
+      saving.value = false
+    }
+  }
+
   return {
     rows,
     loading,
@@ -207,5 +227,6 @@ export function usePatients() {
     toggleSort,
     fetchPatientDetail,
     createPatientRecord,
+    updatePatientRecord,
   }
 }

@@ -73,7 +73,7 @@ final class GetExaminationDetail
                 'dokter' => Doctor::query()->where('status', ActiveFlag::Active->value)->exists(),
                 'perawat' => VisitFinder::hasActiveStaffForRole('perawat|ners|keperawatan'),
                 'bidan' => VisitFinder::hasActiveStaffForRole('bidan|kebidanan'),
-                'bidan_schema_mapped' => false,
+                'bidan_schema_mapped' => true,
                 'hais_schema_mapped' => false,
             ],
             'hais_mapping' => [

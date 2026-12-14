@@ -12,6 +12,7 @@ use App\Models\Billing\BillingDetail;
 use App\Models\Examination\ClinicalExamination;
 use App\Models\Examination\LabOrder;
 use App\Models\Examination\LabOrderItem;
+use App\Models\Examination\PatientDiagnosis;
 use App\Models\Examination\PrescriptionOrder;
 use App\Models\Examination\PrescriptionOrderItem;
 use App\Models\Examination\ProcedureOrder;
@@ -20,7 +21,9 @@ use App\Models\Logistics\InvoiceDetail;
 use App\Models\Logistics\StockLog;
 use App\Models\MasterData\Doctor;
 use App\Models\MasterData\Employee;
+use App\Models\MasterData\FollowUpHandling;
 use App\Models\MasterData\Guarantor;
+use App\Models\MasterData\Icd10Code;
 use App\Models\MasterData\LaboratoryCategory;
 use App\Models\MasterData\LaboratoryGroup;
 use App\Models\MasterData\LaboratoryItem;
@@ -758,4 +761,82 @@ it('memisahkan konfirmasi komponen dan verifikasi penjamin serta menegakkan izin
     // Lookups prosedur tetap bisa diakses kasir tanpa CRUD Master Data
     $this->getJson('/api/v1/lookups/procedures')->assertOk();
     $this->getJson('/api/v1/master-data/procedures')->assertForbidden();
+});
+
+it('tidak mengunci pemeriksaan berjalan saat tagihan dibuat dan mempertahankan saldo pembayaran historis header saat verifikasi penjamin', function () {
+    $proc = MedicalProcedure::create([
+        'id_jenis_tarif' => TariffType::create(['kode' => 'R3', 'nama' => 'Reg', 'deskripsi' => 'Reg', 'status' => 1])->id,
+        'id_kategori' => ProcedureCategory::create(['kode' => 'K3', 'nama' => 'Poli', 'deskripsi' => 'Poli', 'status' => 1])->id,
+        'kode' => 'TDK-LEGACY',
+        'nama' => 'Tindakan Pemeriksaan',
+        'harga' => 100000,
+        'status' => '1',
+    ]);
+    ProcedureOrder::create([
+        'id_visit' => $this->visitTwo->id,
+        'id_tindakan' => $proc->id,
+        'qty' => 1,
+        'diskon' => 0,
+        'group' => 'gigi',
+    ]);
+
+    // 1. Pembentukan tagihan pada kunjungan 'Proses' tidak mengunci pemeriksaan maupun SaveResume
+    Auth::signIn($this->cashier, [Billing::MENU_LINK]);
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/generate")
+        ->assertOk();
+
+    expect($this->visitTwo->fresh()->cek_billing)->toBe('Tidak')
+        ->and($this->visitTwo->fresh()->isServiceLocked())->toBeFalse();
+
+    // Konfirmasi tagihan ditolak sebelum pemeriksaan selesai
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/confirm")
+        ->assertUnprocessable()
+        ->assertJsonPath('message', 'Tagihan hanya dapat dikonfirmasi setelah pemeriksaan kunjungan berstatus Selesai.');
+
+    // Pemeriksa masih dapat menyimpan dan memfinalisasi resume setelah tagihan dibuat
+    $followUp = FollowUpHandling::create(['nama' => 'Kontrol Poli', 'status' => ActiveFlag::Active]);
+    $icd10 = Icd10Code::create(['code' => 'J00', 'nama' => 'Nasofaringitis Akut', 'status' => ActiveFlag::Active]);
+    PatientDiagnosis::create([
+        'id_visit' => $this->visitTwo->id,
+        'id_diagnosa' => $icd10->id,
+        'kategori' => 'Primer',
+        'kasus' => 'Kasus Baru',
+        'catatan' => '',
+        'status' => 1,
+    ]);
+
+    Auth::signIn($this->cashier, [ClinicalExamination::MENU_LINK]);
+    $this->putJson("/api/v1/examinations/{$this->visitTwo->id}/resume", [
+        'follow_up_handling_id' => $followUp->id,
+        'doctor_id' => $this->doctor->id,
+        'finalize' => true,
+    ])->assertOk()
+        ->assertJsonPath('data.status', 'Selesai');
+
+    // Setelah Selesai, konfirmasi tagihan sah dan mengunci cek_billing = 'Ya'
+    Auth::signIn($this->cashier, [Billing::MENU_LINK]);
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/confirm")
+        ->assertOk()
+        ->assertJsonPath('data.bill_status', 'confirmed');
+    expect($this->visitTwo->fresh()->cek_billing)->toBe('Ya');
+
+    // 2. Pembayaran historis di header trx_billing tanpa baris billing_payments dipertahankan saat verify-claim
+    $billingHeader = Billing::query()->where('id_visit', $this->visitTwo->id)->firstOrFail();
+    $legacyTotal = (int) ($billingHeader->total ?? 100000);
+    $billingHeader->update([
+        'bayar' => 40000,
+        'total_bayar' => 40000,
+    ]);
+
+    $verified = $this->postJson("/api/v1/billings/{$this->visitTwo->id}/verify-claim", [
+        'claim_status' => 'verified',
+        'notes' => 'Verifikasi klaim menjaga pembayaran historis',
+    ])->assertOk()
+        ->assertJsonPath('data.guarantor_claim_status', 'verified')
+        ->assertJsonPath('data.paid_amount', 40000)
+        ->assertJsonPath('data.remaining_balance', $legacyTotal - 40000)
+        ->assertJsonPath('data.status', 'Dibayar Sebagian');
+
+    expect((int) $billingHeader->fresh()->bayar)->toBe(40000)
+        ->and($verified->json('data.paid_amount'))->toBe(40000);
 });

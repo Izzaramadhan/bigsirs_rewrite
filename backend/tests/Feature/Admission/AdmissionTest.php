@@ -380,6 +380,7 @@ it('mencegah kunjungan ganda aktif, tagihan belum lunas, dokter di luar jadwal, 
         'doctor_id' => $this->doctorB->id,
         'guarantor_id' => $this->umum->id,
         'admission_date' => '2026-12-15',
+        'admission_time' => '09:30:00',
     ]))->assertUnprocessable()->assertJsonValidationErrors(['patient_id']);
 
     // Setelah kunjungan pertama dilunasi, pendaftaran berikutnya di hari berbeda diperbolehkan
@@ -393,6 +394,7 @@ it('mencegah kunjungan ganda aktif, tagihan belum lunas, dokter di luar jadwal, 
         'doctor_id' => $this->doctorB->id,
         'guarantor_id' => $this->umum->id,
         'admission_date' => '2026-12-15',
+        'admission_time' => '09:30:00',
     ]))->assertCreated();
 
     // Detail dengan ID salah harus 404 (tidak fallback ke data lain)
@@ -413,6 +415,27 @@ it('memperbarui admisi dan visit yang sama tanpa membuat kunjungan baru serta me
     $admId = (int) $created->json('data.id');
     $visitId = (int) $created->json('data.visit_id');
 
+    // Admisi di luar jam praktik dokter ditolak 422 (jadwal dokter A: 08:00-12:00)
+    $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientB->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-14',
+        'admission_time' => '18:30:00',
+    ]))->assertUnprocessable()->assertJsonValidationErrors(['doctor_id']);
+
+    // Pindah poliklinik tanpa alasan (BR-12) ditolak 422
+    $this->putJson(route('v1.admissions.update', ['admission' => $admId]), admissionPayload([
+        'visit_id' => $visitId,
+        'polyclinic_id' => $this->polyGigi->id,
+        'doctor_id' => $this->doctorB->id,
+        'guarantor_id' => $this->bpjs->id,
+        'insurance_number' => '0009998887771',
+        'admission_date' => '2026-12-15',
+        'admission_time' => '09:30:00',
+    ]))->assertUnprocessable()->assertJsonValidationErrors(['reason']);
+
     // Edit ke Poli Gigi + Dokter B pada Selasa 2026-12-15 memperbarui visit yang sama dan memberi antrian baru di poli tujuan
     $updated = $this->putJson(route('v1.admissions.update', ['admission' => $admId]), admissionPayload([
         'visit_id' => $visitId,
@@ -423,6 +446,8 @@ it('memperbarui admisi dan visit yang sama tanpa membuat kunjungan baru serta me
         'referral_source_id' => $this->refFktp->id,
         'referral_name' => 'Klinik Harapan',
         'admission_date' => '2026-12-15',
+        'admission_time' => '09:30:00',
+        'reason' => 'Pasien dialihkan ke poli gigi sesuai keluhan',
         'notes' => 'Diubah ke poli gigi',
     ]))->assertOk()
         ->assertJsonPath('data.id', $admId)
@@ -433,6 +458,11 @@ it('memperbarui admisi dan visit yang sama tanpa membuat kunjungan baru serta me
 
     expect(Visit::query()->where('id_admisi', $admId)->count())->toBe(1)
         ->and($updated->json('data.visit_id'))->toBe($visitId);
+    $this->assertDatabaseHas('trx_admisi_audit_logs', [
+        'id_admisi' => $admId,
+        'action' => 'clinic_transfer',
+        'reason' => 'Pasien dialihkan ke poli gigi sesuai keluhan',
+    ]);
 
     // Simulasi visit sudah masuk pelayanan ('Proses') -> ganti poliklinik ditolak 422
     DB::table('trx_visit')->where('id', $visitId)->update(['status_dilayani' => 'Proses']);
@@ -443,19 +473,55 @@ it('memperbarui admisi dan visit yang sama tanpa membuat kunjungan baru serta me
         'doctor_id' => $this->doctorA->id,
         'guarantor_id' => $this->bpjs->id,
         'admission_date' => '2026-12-14',
+        'reason' => 'Pindah balik',
     ]))->assertUnprocessable()->assertJsonValidationErrors(['polyclinic_id']);
+
+    // Kunjungan yang sudah selesai/terkunci mengunci penjamin dan waktu admisi
+    DB::table('trx_visit')->where('id', $visitId)->update([
+        'status_dilayani' => 'Ya',
+        'waktu_selesai_periksa' => '2026-12-15 11:00:00',
+    ]);
+    $this->putJson(route('v1.admissions.update', ['admission' => $admId]), admissionPayload([
+        'visit_id' => $visitId,
+        'polyclinic_id' => $this->polyGigi->id,
+        'doctor_id' => $this->doctorB->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-15',
+        'admission_time' => '09:30:00',
+    ]))->assertUnprocessable()->assertJsonValidationErrors(['guarantor_id']);
+
+    $this->putJson(route('v1.admissions.update', ['admission' => $admId]), admissionPayload([
+        'visit_id' => $visitId,
+        'polyclinic_id' => $this->polyGigi->id,
+        'doctor_id' => $this->doctorB->id,
+        'guarantor_id' => $this->bpjs->id,
+        'insurance_number' => '0009998887771',
+        'admission_date' => '2026-12-16',
+        'admission_time' => '10:00:00',
+    ]))->assertUnprocessable()->assertJsonValidationErrors(['admission_datetime']);
 
     // Pembatalan juga ditolak saat visit sudah Proses/Ya
     $this->postJson(route('v1.admissions.cancel', ['admission' => $admId]), ['reason' => 'Batal'])
         ->assertUnprocessable();
 
-    // Kembalikan status ke 'Tidak' lalu batalkan admisi -> arsipkan admisi, visit, dan antrian
-    DB::table('trx_visit')->where('id', $visitId)->update(['status_dilayani' => 'Tidak']);
+    // Kembalikan status ke 'Tidak' lalu uji pembatalan tanpa alasan (422) vs dengan alasan (204)
+    DB::table('trx_visit')->where('id', $visitId)->update([
+        'status_dilayani' => 'Tidak',
+        'waktu_selesai_periksa' => null,
+    ]);
+    $this->deleteJson(route('v1.admissions.destroy', ['admission' => $admId]), ['reason' => ''])
+        ->assertUnprocessable()->assertJsonValidationErrors(['reason']);
+
     $this->deleteJson(route('v1.admissions.destroy', ['admission' => $admId]), ['reason' => 'Pasien batal datang'])
         ->assertNoContent();
 
     $this->getJson(route('v1.admissions.show', ['admission' => $admId]))->assertNotFound();
     $this->assertDatabaseHas('trx_admisi', ['id' => $admId, 'status' => '0', 'alasan_aps' => 'Pasien batal datang']);
+    $this->assertDatabaseHas('trx_admisi_audit_logs', [
+        'id_admisi' => $admId,
+        'action' => 'cancel',
+        'reason' => 'Pasien batal datang',
+    ]);
     $this->assertDatabaseHas('trx_visit', ['id' => $visitId, 'status' => 0]);
 
     // Setelah dibatalkan, pasien dapat didaftarkan ulang tanpa terblokir kunjungan/tagihan lama
@@ -465,6 +531,7 @@ it('memperbarui admisi dan visit yang sama tanpa membuat kunjungan baru serta me
         'doctor_id' => $this->doctorB->id,
         'guarantor_id' => $this->umum->id,
         'admission_date' => '2026-12-15',
+        'admission_time' => '09:30:00',
     ]))->assertCreated();
 
     // Antrian tidak mendaur ulang nomor antrian yang pernah dibatalkan pada tanggal & poli sama ('002')

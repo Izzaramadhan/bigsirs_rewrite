@@ -40,6 +40,10 @@ final class UpdateExaminationStatus
 
             $now = now('Asia/Jakarta');
 
+            if ($targetServiceStatus === 'Ya') {
+                $this->finder->assertReadyToComplete($visit);
+            }
+
             $visit->status_dilayani = $targetServiceStatus;
             if ($targetServiceStatus === 'Proses' && ($visit->waktu_mulai_periksa === null || $currentStatus === 'tidak')) {
                 $visit->waktu_mulai_periksa = $now;

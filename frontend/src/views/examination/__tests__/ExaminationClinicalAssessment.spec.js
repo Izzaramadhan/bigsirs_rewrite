@@ -156,4 +156,51 @@ describe('Examination Part 2: Asesmen Dokter, Perawat, Bidan, dan HAIS', () => {
     expect(wrapper.find('fieldset').attributes('disabled')).toBeDefined()
     expect(wrapper.find('.btn-save-hais-main').attributes('disabled')).toBeDefined()
   })
+
+  it('mengaktifkan dan menyimpan Asesmen Awal Bidan saat pegawai bidan dan skema tersedia', async () => {
+    lookupService.getEmployees.mockResolvedValue({
+      data: [
+        { id: 5, person: { nama: 'Siti Aminah, S.Kep., Ns' }, position: { jabatan: 'Perawat Pelaksana' } },
+        { id: 8, person: { nama: 'Bd. Kartini, A.Md.Keb' }, position: { jabatan: 'Bidan Pelaksana' } },
+      ],
+    })
+    const payload = makeVisitPayload(11, 'Pasien Kebidanan')
+    payload.data.staff_availability.bidan = true
+    payload.data.staff_availability.bidan_schema_mapped = true
+    examinationService.get.mockResolvedValue(payload)
+    examinationService.saveAssessment.mockResolvedValue({
+      data: {
+        ...payload.data,
+        midwifery: {
+          midwife_id: 8,
+          midwife_name: 'Bd. Kartini, A.Md.Keb',
+          chief_complaint: 'Kontrol ANC trimester 3',
+        },
+      },
+    })
+
+    const wrapper = mount(ExaminationPatientView, {
+      global: { stubs: { AppToast: true } },
+    })
+    await flushPromises()
+
+    await wrapper.findAll('.clinical-tabs-bar [role="tab"]')[2].trigger('click')
+    await wrapper.findAll('.tab-dropdown-item')[0].trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.btn-save-bidan').attributes('disabled')).toBeUndefined()
+    await wrapper.find('#bidan-chief-complaint').setValue('Kontrol ANC trimester 3')
+    await wrapper.find('#bidan-midwife').setValue('8')
+    await wrapper.find('.btn-save-bidan').trigger('click')
+    await flushPromises()
+
+    expect(examinationService.saveAssessment).toHaveBeenCalledWith(
+      '11',
+      expect.objectContaining({
+        role: 'bidan',
+        midwife_id: 8,
+        chief_complaint: 'Kontrol ANC trimester 3',
+      }),
+    )
+  })
 })

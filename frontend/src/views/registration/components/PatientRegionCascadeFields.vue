@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import lookupService from '@/services/lookup.service'
 
 const props = defineProps({
@@ -26,6 +26,10 @@ const props = defineProps({
   disabled: {
     type: Boolean,
     default: false,
+  },
+  initialRegion: {
+    type: Object,
+    default: () => null,
   },
 })
 
@@ -59,8 +63,35 @@ const villageMeta = ref({ current_page: 1, last_page: 1, total: 0 })
 let regencySeq = 0
 let districtSeq = 0
 let villageSeq = 0
+let loadedProvinceForRegencies = ''
+let loadedRegencyForDistricts = ''
+let loadedDistrictForVillages = ''
 let districtSearchTimer = null
 let villageSearchTimer = null
+
+const displayedRegencies = computed(() => {
+  const extra = props.initialRegion?.regency
+  if (extra?.id && !regencies.value.some((r) => String(r.id) === String(extra.id))) {
+    return [extra, ...regencies.value]
+  }
+  return regencies.value
+})
+
+const displayedDistricts = computed(() => {
+  const extra = props.initialRegion?.district
+  if (extra?.id && !districts.value.some((d) => String(d.id) === String(extra.id))) {
+    return [extra, ...districts.value]
+  }
+  return districts.value
+})
+
+const displayedVillages = computed(() => {
+  const extra = props.initialRegion?.village
+  if (extra?.id && !villages.value.some((v) => String(v.id) === String(extra.id))) {
+    return [extra, ...villages.value]
+  }
+  return villages.value
+})
 
 onBeforeUnmount(() => {
   clearTimeout(districtSearchTimer)
@@ -83,6 +114,7 @@ async function loadProvinces() {
 
 async function loadRegencies(provinceId) {
   const seq = ++regencySeq
+  loadedProvinceForRegencies = String(provinceId || '')
   regencies.value = []
   regenciesError.value = ''
   if (!provinceId) {
@@ -108,6 +140,7 @@ async function loadRegencies(provinceId) {
 
 async function loadDistricts(regencyId, { page = 1, append = false } = {}) {
   const seq = ++districtSeq
+  loadedRegencyForDistricts = String(regencyId || '')
   if (!append) {
     districts.value = []
     districtMeta.value = { current_page: 1, last_page: 1, total: 0 }
@@ -144,6 +177,7 @@ async function loadDistricts(regencyId, { page = 1, append = false } = {}) {
 
 async function loadVillages(districtId, { page = 1, append = false } = {}) {
   const seq = ++villageSeq
+  loadedDistrictForVillages = String(districtId || '')
   if (!append) {
     villages.value = []
     villageMeta.value = { current_page: 1, last_page: 1, total: 0 }
@@ -235,11 +269,54 @@ watch(
       regencySeq += 1
       districtSeq += 1
       villageSeq += 1
+      loadedProvinceForRegencies = ''
+      loadedRegencyForDistricts = ''
+      loadedDistrictForVillages = ''
       regencies.value = []
       districts.value = []
       villages.value = []
+      return
+    }
+    if (String(next) !== loadedProvinceForRegencies) {
+      loadRegencies(next)
     }
   },
+  { immediate: true },
+)
+
+watch(
+  () => props.regencyId,
+  (next) => {
+    if (!next) {
+      districtSeq += 1
+      villageSeq += 1
+      loadedRegencyForDistricts = ''
+      loadedDistrictForVillages = ''
+      districts.value = []
+      villages.value = []
+      return
+    }
+    if (String(next) !== loadedRegencyForDistricts) {
+      loadDistricts(next, { page: 1, append: false })
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.districtId,
+  (next) => {
+    if (!next) {
+      villageSeq += 1
+      loadedDistrictForVillages = ''
+      villages.value = []
+      return
+    }
+    if (String(next) !== loadedDistrictForVillages) {
+      loadVillages(next, { page: 1, append: false })
+    }
+  },
+  { immediate: true },
 )
 
 onMounted(() => {
@@ -288,7 +365,7 @@ onMounted(() => {
           <option value="">
             {{ loadingRegencies ? 'Memuat kabupaten/kota...' : '-- pilih kabupaten/kota --' }}
           </option>
-          <option v-for="reg in regencies" :key="reg.id" :value="String(reg.id)">
+          <option v-for="reg in displayedRegencies" :key="reg.id" :value="String(reg.id)">
             {{ reg.name }}
           </option>
         </select>
@@ -323,7 +400,7 @@ onMounted(() => {
           <option value="">
             {{ loadingDistricts ? 'Memuat kecamatan...' : '-- pilih kecamatan --' }}
           </option>
-          <option v-for="dist in districts" :key="dist.id" :value="String(dist.id)">
+          <option v-for="dist in displayedDistricts" :key="dist.id" :value="String(dist.id)">
             {{ dist.name }}
           </option>
         </select>
@@ -367,7 +444,7 @@ onMounted(() => {
           <option value="">
             {{ loadingVillages ? 'Memuat kelurahan...' : '-- pilih kelurahan/desa --' }}
           </option>
-          <option v-for="vil in villages" :key="vil.id" :value="String(vil.id)">
+          <option v-for="vil in displayedVillages" :key="vil.id" :value="String(vil.id)">
             {{ vil.name }}
           </option>
         </select>

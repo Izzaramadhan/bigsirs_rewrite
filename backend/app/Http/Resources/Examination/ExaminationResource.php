@@ -8,6 +8,7 @@ use App\Models\Admission\Admission;
 use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
 use App\Models\Examination\ClinicalExamination;
+use App\Models\Examination\MidwiferyAssessment;
 use App\Models\Examination\NursingExamination;
 use App\Models\Examination\Odontogram;
 use App\Models\Examination\VitalSign;
@@ -130,6 +131,8 @@ final class ExaminationResource extends JsonResource
             'guarantor' => $guarantorName,
             'guarantor_type' => $guarantorType,
             'queue_number' => ($queue !== null ? $queue->no_antrian : null) ?? '—',
+            'queue_called' => $queue !== null && (string) $queue->status_panggil === '1',
+            'queue_call_status' => ($queue !== null && (string) $queue->status_panggil === '1') ? 'Dipanggil' : 'Menunggu',
             'admission_date' => $visitDate,
             'admission_time' => $visitTime,
             'visit_date' => $visitDate,
@@ -267,6 +270,11 @@ final class ExaminationResource extends JsonResource
                 'implementasi' => $nursingExam !== null ? ($nursingExam->implementasi ?? '') : '',
                 'completed_at' => $nursingExam?->waktu_selesai_general_asesmen?->format('Y-m-d H:i:s'),
             ];
+        }
+
+        if ($visit->relationLoaded('midwiferyAssessment')) {
+            $midwifery = $visit->midwiferyAssessment instanceof MidwiferyAssessment ? $visit->midwiferyAssessment : null;
+            $data['midwifery'] = $midwifery !== null ? $midwifery->toPayloadArray() : null;
         }
 
         if ($visit->relationLoaded('diagnoses')) {

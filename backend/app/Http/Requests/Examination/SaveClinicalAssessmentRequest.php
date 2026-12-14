@@ -78,9 +78,11 @@ final class SaveClinicalAssessmentRequest extends FormRequest
     public static function sharedRules(): array
     {
         return [
-            'role' => ['nullable', 'string', Rule::in(['dokter', 'perawat'])],
+            'role' => ['nullable', 'string', Rule::in(['dokter', 'perawat', 'bidan'])],
             'doctor_id' => ['nullable', 'integer', 'min:1', SimrsRule::exists(Doctor::class)->where('status', '1')],
             'nurse_id' => ['nullable', 'integer', 'min:1', SimrsRule::exists(Employee::class)->where('status', '1')],
+            'midwife_id' => ['nullable', 'integer', 'min:1', SimrsRule::exists(Employee::class)->where('status', '1')],
+            'midwifery_data' => ['nullable', 'array'],
             'chief_complaint' => ['nullable', 'string', 'max:255'],
             'subjective' => ['nullable', 'string', 'max:5000'],
             'objective' => ['nullable', 'string', 'max:5000'],
@@ -143,6 +145,10 @@ final class SaveClinicalAssessmentRequest extends FormRequest
             'doctor_id' => isset($validated['doctor_id']) ? (int) $validated['doctor_id'] : null,
             'has_nurse_id' => array_key_exists('nurse_id', $validated),
             'nurse_id' => isset($validated['nurse_id']) ? (int) $validated['nurse_id'] : null,
+            'has_midwife_id' => array_key_exists('midwife_id', $validated),
+            'midwife_id' => isset($validated['midwife_id']) ? (int) $validated['midwife_id'] : null,
+            'has_midwifery_data' => array_key_exists('midwifery_data', $validated),
+            'midwifery_data' => is_array($validated['midwifery_data'] ?? null) ? $validated['midwifery_data'] : null,
             'has_chief_complaint' => array_key_exists('chief_complaint', $validated),
             'subjek_keluhan' => $validated['chief_complaint'] ?? null,
             'has_subjective' => array_key_exists('subjective', $validated),

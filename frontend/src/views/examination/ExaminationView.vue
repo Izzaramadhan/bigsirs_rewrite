@@ -27,6 +27,7 @@ const {
   setPage,
   setPerPage,
   startExamination,
+  callPatientQueue,
 } = useExaminations()
 
 const toast = ref({
@@ -99,12 +100,24 @@ const handleStartRme = async (patient) => {
   })
 }
 
-const handleCallPatient = (patient) => {
+const handleCallPatient = async (patient) => {
   if (!patient) return
+  const visitId = patient.visit_id || patient.id
+  const res = await callPatientQueue(visitId)
+  if (!res?.ok) {
+    if (!res?.inFlight) {
+      showToast({
+        type: 'error',
+        title: 'Gagal Memanggil Antrean',
+        message: res?.error || 'Status panggilan antrean gagal disimpan ke server.',
+      })
+    }
+    return
+  }
   showToast({
     type: 'info',
-    title: 'Memanggil Antrean Pasien',
-    message: `Nomor antrean ${patient.queue_number || '—'} (${patient.patient_name}) dipanggil ke ${patient.polyclinic}.`,
+    title: 'Antrean Pasien Dipanggil',
+    message: `Nomor antrean ${patient.queue_number || '—'} (${patient.patient_name}) ditandai Dipanggil ke ${patient.polyclinic}.`,
   })
 }
 </script>

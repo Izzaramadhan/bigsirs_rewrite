@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue';
 import { maskNik, calculateAge } from '@/utils/patientFormatters';
+import { buildCode39SvgData } from '@/utils/barcode';
 
 const props = defineProps({
   isOpen: {
@@ -25,6 +26,10 @@ const patientAge = computed(() => {
   }
   return calculateAge(props.admission?.birth_date);
 });
+
+const barcodeSpec = computed(() =>
+  buildCode39SvgData(props.admission?.medical_record_number || '000000', { height: 42 }),
+);
 
 const handleConfirmAndPrint = () => {
   if (typeof window !== 'undefined' && typeof window.print === 'function') {
@@ -100,8 +105,24 @@ const handleConfirmAndPrint = () => {
               <div class="tracer-item"><span>Penjamin:</span> <span>{{ admission.guarantor_type }}</span></div>
             </div>
             <div class="tracer-barcode-placeholder">
-              <div class="barcode-lines">||||| ||||||| |||||| |||||||| |||||</div>
-              <span>*{{ admission.medical_record_number }}*</span>
+              <svg
+                class="barcode-svg"
+                :viewBox="barcodeSpec.viewBox"
+                role="img"
+                :aria-label="`Barcode No. RM ${barcodeSpec.text}`"
+                preserveAspectRatio="none"
+              >
+                <rect
+                  v-for="(bar, idx) in barcodeSpec.bars"
+                  :key="`tr-${idx}`"
+                  :x="bar.x"
+                  y="0"
+                  :width="bar.width"
+                  :height="bar.height"
+                  fill="#0f172a"
+                />
+              </svg>
+              <span class="barcode-id">{{ barcodeSpec.encodedText }}</span>
             </div>
           </div>
 
@@ -110,19 +131,53 @@ const handleConfirmAndPrint = () => {
             <div class="barcode-box">
               <div class="barcode-patient-name">{{ admission.patient_name }}</div>
               <div class="barcode-patient-sub">{{ admission.medical_record_number }} &bull; {{ admission.gender === 'L' ? 'LK' : 'PR' }} ({{ patientAge }} th)</div>
-              <div class="barcode-graphic">|||||||||||||||||||||||||||||||||||||||||||||||</div>
-              <div class="barcode-id">{{ admission.medical_record_number }}</div>
+              <svg
+                class="barcode-svg"
+                :viewBox="barcodeSpec.viewBox"
+                role="img"
+                :aria-label="`Barcode Label ${barcodeSpec.text}`"
+                preserveAspectRatio="none"
+              >
+                <rect
+                  v-for="(bar, idx) in barcodeSpec.bars"
+                  :key="`lbl-${idx}`"
+                  :x="bar.x"
+                  y="0"
+                  :width="bar.width"
+                  :height="bar.height"
+                  fill="#0f172a"
+                />
+              </svg>
+              <div class="barcode-id">{{ barcodeSpec.text }}</div>
             </div>
           </div>
 
           <!-- Preview Content for General Consent -->
           <div v-else class="consent-view">
             <p class="consent-text">
-              Formulir Persetujuan Umum Rawat Jalan (General Consent for Outpatient Care) telah terverifikasi secara elektronik untuk pasien <strong>{{ admission.patient_name }}</strong> (No. RM: {{ admission.medical_record_number }}).
+              Yang bertanda tangan di bawah ini menyatakan memberikan <strong>Persetujuan Umum Pelayanan Rawat Jalan (General Consent)</strong> bagi pasien berikut untuk memperoleh pemeriksaan medis, tindakan diagnostik dasar, pelepasan informasi medis kepada penjamin yang sah, serta memahami hak dan kewajiban pasien selama berada di rumah sakit.
             </p>
+            <div class="tracer-grid consent-meta-grid">
+              <div class="tracer-item"><span>Nama Pasien:</span> <strong>{{ admission.patient_name }}</strong></div>
+              <div class="tracer-item"><span>No. RM:</span> <strong class="font-mono">{{ admission.medical_record_number }}</strong></div>
+              <div class="tracer-item"><span>Poliklinik Tujuan:</span> <span>{{ admission.polyclinic || '—' }}</span></div>
+              <div class="tracer-item"><span>Dokter Penanggung Jawab:</span> <span>{{ admission.doctor || '—' }}</span></div>
+              <div class="tracer-item"><span>Penjamin:</span> <span>{{ admission.guarantor_type || 'UMUM' }}</span></div>
+              <div class="tracer-item"><span>Waktu Admisi:</span> <span>{{ admission.admission_date }} {{ admission.admission_time || '' }}</span></div>
+            </div>
             <div class="consent-status-box">
               <span>Status Persetujuan:</span>
-              <strong class="text-green">{{ admission.general_consent }}</strong>
+              <strong class="text-green">{{ admission.general_consent || 'Menunggu Tanda Tangan' }}</strong>
+            </div>
+            <div class="consent-signatures">
+              <div class="signature-col">
+                <span>Pasien / Keluarga</span>
+                <div class="signature-line">( {{ admission.patient_name }} )</div>
+              </div>
+              <div class="signature-col">
+                <span>Petugas Admisi</span>
+                <div class="signature-line">( .............................. )</div>
+              </div>
             </div>
           </div>
         </div>
@@ -332,10 +387,39 @@ const handleConfirmAndPrint = () => {
   margin-bottom: 0.5rem;
 }
 
-.barcode-graphic {
-  font-family: monospace;
-  font-size: 1.15rem;
-  letter-spacing: 0.1em;
+.barcode-svg {
+  display: block;
+  margin: 0.35rem auto 0.25rem;
+  max-width: 240px;
+  width: 100%;
+  height: 44px;
+  background: #ffffff;
+  padding: 2px 4px;
+}
+
+.consent-meta-grid {
+  margin-top: 0.75rem;
+}
+
+.consent-signatures {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.5rem;
+  margin-top: 1.25rem;
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--color-text-secondary);
+}
+
+.signature-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2.25rem;
+}
+
+.signature-line {
+  font-weight: 600;
+  color: var(--color-text-navy);
 }
 
 .barcode-id {

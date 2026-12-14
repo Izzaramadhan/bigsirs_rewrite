@@ -202,13 +202,34 @@ const flattenedRxItems = computed(() =>
 
 const handleSaveResume = (finalize = false) => {
   if (props.disabled || props.saving) return
-  if (!resumeDraft.follow_up_handling_id) {
-    validationError.value = 'Penanganan Lanjutan wajib dipilih dari Master Penanganan Lanjutan.'
-    return
-  }
-  if (!resumeDraft.doctor_id) {
-    validationError.value = 'Dokter pemeriksa wajib dipilih.'
-    return
+  if (finalize) {
+    const missing = []
+    const hasPrimaryDiagnosis = (props.diagnoses || []).some((dx) => {
+      const tag = String(dx?.kategori || dx?.type || dx?.category || '').trim().toLowerCase()
+      return tag === 'primer' || tag === 'utama'
+    })
+    if (!hasPrimaryDiagnosis) {
+      missing.push('Diagnosis Utama (ICD-10 Primer)')
+    }
+    if (!resumeDraft.follow_up_handling_id) {
+      missing.push('Penanganan Lanjutan')
+    }
+    if (!resumeDraft.doctor_id) {
+      missing.push('Dokter Pemeriksa (DPJP)')
+    }
+    if (missing.length > 0) {
+      validationError.value = `Pemeriksaan belum dapat diselesaikan. Data wajib belum lengkap: ${missing.join(', ')}.`
+      return
+    }
+  } else {
+    if (!resumeDraft.follow_up_handling_id) {
+      validationError.value = 'Penanganan Lanjutan wajib dipilih dari Master Penanganan Lanjutan.'
+      return
+    }
+    if (!resumeDraft.doctor_id) {
+      validationError.value = 'Dokter pemeriksa wajib dipilih.'
+      return
+    }
   }
   validationError.value = ''
 

@@ -18,6 +18,9 @@ export const examinationService = {
   updateStatus: (id, status) =>
     http.put(`${API_URL}/${id}/status`, { status }).then((res) => res.data),
 
+  callPatient: (id) =>
+    http.post(`${API_URL}/${id}/call`).then((res) => res.data),
+
   saveAssessment: (id, payload) =>
     http.put(`${API_URL}/${id}/assessment`, payload).then((res) => res.data),
 

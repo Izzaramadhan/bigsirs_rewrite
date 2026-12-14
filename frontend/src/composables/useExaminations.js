@@ -207,6 +207,30 @@ export function useExaminations() {
     }
   }
 
+  const callPatientQueue = async (visitId) => {
+    if (!visitId || updatingId.value !== null) {
+      return { ok: false, inFlight: updatingId.value !== null }
+    }
+    updatingId.value = visitId
+    try {
+      const response = await examinationService.callPatient(visitId)
+      const updated = normalizeExaminationListItem(
+        response?.data ?? response ?? { id: visitId, queue_called: true, queue_call_status: 'Dipanggil' },
+      )
+      examinations.value = examinations.value.map((item) =>
+        String(item.id) === String(visitId) ? { ...item, ...updated, queue_called: true } : item,
+      )
+      return { ok: true, data: updated }
+    } catch (err) {
+      return {
+        ok: false,
+        error: classifyExaminationApiError(err, 'Gagal mencatat status panggilan antrean.'),
+      }
+    } finally {
+      updatingId.value = null
+    }
+  }
+
   return {
     examinations,
     searchQuery,
@@ -227,5 +251,6 @@ export function useExaminations() {
     setPage,
     setPerPage,
     startExamination,
+    callPatientQueue,
   }
 }

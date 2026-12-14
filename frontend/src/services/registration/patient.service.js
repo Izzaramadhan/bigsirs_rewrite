@@ -16,6 +16,10 @@ export const patientService = {
   create(payload) {
     return api.post('/patients', payload).then((response) => response.data)
   },
+
+  update(id, payload) {
+    return api.put(`/patients/${id}`, payload).then((response) => response.data)
+  },
 }
 
 export default patientService

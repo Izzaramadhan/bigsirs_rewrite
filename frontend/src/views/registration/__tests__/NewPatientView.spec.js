@@ -5,7 +5,9 @@ import lookupService from '@/services/lookup.service'
 import patientService from '@/services/registration/patient.service'
 
 const mockPush = vi.fn()
+const mockRoute = { params: {} }
 vi.mock('vue-router', () => ({
+  useRoute: () => mockRoute,
   useRouter: () => ({ push: mockPush }),
 }))
 
@@ -23,13 +25,16 @@ vi.mock('@/services/lookup.service', () => ({
 
 vi.mock('@/services/registration/patient.service', () => ({
   default: {
+    show: vi.fn(),
     create: vi.fn(),
+    update: vi.fn(),
   },
 }))
 
 describe('NewPatientView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockRoute.params = {}
     lookupService.getProvinces.mockResolvedValue([{ id: '02', name: 'DI Yogyakarta' }])
     lookupService.getRegencies.mockResolvedValue([{ id: '0201', name: 'Kota Yogyakarta' }])
     lookupService.getDistrictsPage.mockResolvedValue({
@@ -158,5 +163,72 @@ describe('NewPatientView', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('sudah terdaftar dalam sistem')
+  })
+
+  it('loads existing patient in edit mode and submits update without changing No. RM', async () => {
+    mockRoute.params = { id: '42' }
+    patientService.show.mockResolvedValue({
+      data: {
+        id: 42,
+        medical_record_number: '000042',
+        nik: '3471011205860001',
+        name: 'Bambang Setyadi',
+        birth_place: 'Yogyakarta',
+        birth_date: '2000-01-01',
+        gender: 'L',
+        nationality: 'WNI',
+        address: 'Jl. Malioboro No. 12',
+        region: {
+          province: { id: '02', name: 'DI Yogyakarta' },
+          regency: { id: '0201', name: 'Kota Yogyakarta' },
+          district: { id: '0201001', name: 'Gedongtengen' },
+          village: { id: '10', name: 'Sosromenduran' },
+        },
+        phone: '081227788991',
+        education: { id: 3, name: 'S1' },
+        occupation: { id: 4, name: 'Pegawai Swasta' },
+        guarantor: { id: 1, name: 'UMUM', type: 'UMUM' },
+        allergies: { status: 'tidak', notes: null },
+        fast_track: false,
+        patient_category: 'pasien_rs',
+        emergency_contact: { name: '', relationship: '', phone: '', address: '' },
+      },
+    })
+    patientService.update.mockResolvedValue({
+      data: {
+        id: 42,
+        medical_record_number: '000042',
+        nik: '3471011205860001',
+        name: 'Bambang Setyadi Update',
+        address: 'Jl. Solo Km 5',
+        guarantor: { id: 1, name: 'UMUM', type: 'UMUM' },
+      },
+    })
+
+    const wrapper = mount(NewPatientView, {
+      global: {
+        stubs: { MasterDataPageHeader: true, Teleport: true },
+      },
+    })
+    await flushPromises()
+
+    expect(patientService.show).toHaveBeenCalledWith('42', {})
+    expect(wrapper.text()).toContain('FORM EDIT PASIEN')
+    expect(wrapper.text()).toContain('000042')
+    expect(wrapper.find('input#name').element.value).toBe('Bambang Setyadi')
+
+    await wrapper.find('input#name').setValue('Bambang Setyadi Update')
+    await wrapper.find('textarea#address').setValue('Jl. Solo Km 5')
+    await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(patientService.update).toHaveBeenCalledWith(
+      '42',
+      expect.objectContaining({
+        name: 'Bambang Setyadi Update',
+        address: 'Jl. Solo Km 5',
+      }),
+    )
+    expect(wrapper.text()).toContain('Data Pasien Berhasil Diperbarui!')
   })
 })

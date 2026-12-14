@@ -37,6 +37,7 @@ final class SaveResume
             }
 
             if ($finalize) {
+                $this->finder->assertReadyToComplete($visit);
                 $visit->status_dilayani = 'Ya';
                 $visit->waktu_selesai_periksa = $now;
             } elseif (strtolower((string) ($visit->status_dilayani ?? 'tidak')) === 'tidak') {

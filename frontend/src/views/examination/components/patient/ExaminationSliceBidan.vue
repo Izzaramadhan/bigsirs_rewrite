@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 
 const props = defineProps({
   bidan: {
@@ -20,11 +20,27 @@ const props = defineProps({
   },
   unavailableReason: {
     type: String,
-    default: 'Asesmen Awal Bidan nonaktif: tabel trx_pemeriksaan_obsteri_bidan belum memiliki kolom kebidanan di skema SIMRS.'
+    default: 'Asesmen Awal Bidan memerlukan pegawai berjabatan Bidan yang aktif di master pegawai.'
   }
 });
 
 const emit = defineEmits(['save']);
+
+const selectedMidwifeValue = computed({
+  get: () => {
+    const rawId = props.bidan?.midwife_id
+    if (rawId !== undefined && rawId !== null && String(rawId) !== '') {
+      return String(rawId)
+    }
+    return String(props.bidan?.midwife ?? '')
+  },
+  set: (val) => {
+    const strVal = String(val ?? '')
+    props.bidan.midwife_id = strVal
+    const matched = (props.midwives || []).find((mw) => String(typeof mw === 'object' ? mw.id : mw) === strVal)
+    props.bidan.midwife = typeof matched === 'object' ? matched.name : strVal
+  },
+});
 
 const isPhysicalHistoryOpen = ref(false);
 
@@ -738,9 +754,15 @@ const syncPregnancyDatesFromHpht = () => {
       <div class="bidan-panel-body">
         <div class="cw-field">
           <label class="cw-label" for="bidan-midwife">Bidan</label>
-          <select id="bidan-midwife" v-model="bidan.midwife" class="cw-select">
+          <select id="bidan-midwife" v-model="selectedMidwifeValue" class="cw-select">
             <option value="">=== Pilih Bidan ===</option>
-            <option v-for="mw in midwives" :key="mw" :value="mw">{{ mw }}</option>
+            <option
+              v-for="mw in midwives"
+              :key="typeof mw === 'object' ? mw.id : mw"
+              :value="typeof mw === 'object' ? String(mw.id) : mw"
+            >
+              {{ typeof mw === 'object' ? mw.name : mw }}
+            </option>
           </select>
         </div>
       </div>

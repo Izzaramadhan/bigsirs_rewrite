@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Examination;
 
+use App\Actions\Examination\CallExaminationPatient;
 use App\Actions\Examination\GetAllergy;
 use App\Actions\Examination\GetExaminationDetail;
 use App\Actions\Examination\ListExaminations;
@@ -18,6 +19,7 @@ use App\Http\Requests\Examination\SaveVitalsRequest;
 use App\Http\Requests\Examination\UpdateExaminationStatusRequest;
 use App\Http\Resources\Examination\ExaminationDetailResource;
 use App\Http\Resources\Examination\ExaminationResource;
+use App\Models\Examination\MidwiferyAssessment;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
@@ -39,6 +41,16 @@ final class ExaminationController
 
         return response()->json([
             'message' => 'Status pelayanan kunjungan berhasil diperbarui.',
+            'data' => ExaminationResource::make($updated),
+        ]);
+    }
+
+    public function call(int $visit, CallExaminationPatient $callPatient): JsonResponse
+    {
+        $updated = $callPatient->handle($visit);
+
+        return response()->json([
+            'message' => 'Status panggilan antrean pasien berhasil dicatat.',
             'data' => ExaminationResource::make($updated),
         ]);
     }
@@ -87,23 +99,39 @@ final class ExaminationController
 
     public function saveClinical(SaveClinicalAssessmentRequest $request, int $visit, SaveClinicalAssessment $saveClinical): JsonResponse
     {
-        $clinical = $saveClinical->handle($visit, $request->toColumns());
+        $columns = $request->toColumns();
+        $clinical = $saveClinical->handle($visit, $columns);
+
+        $data = [
+            'id' => $clinical->id,
+            'visit_id' => $clinical->id_visit,
+            'chief_complaint' => $clinical->subjek_keluhan,
+            'subjective' => $clinical->subjektif ?? '',
+            'objective' => $clinical->objektif ?? '',
+            'assessment' => $clinical->ket_diagnosis_mulut,
+            'plan' => $clinical->planning ?? '',
+            'ppa_instruction' => $clinical->advice,
+            'physical_general' => $clinical->pemeriksaan_fisik !== '' ? $clinical->pemeriksaan_fisik : $clinical->keadaan_umum,
+            'consciousness' => $clinical->kesadaran,
+            'smoking_status' => $clinical->status_merokok,
+        ];
+
+        if (($columns['role'] ?? 'dokter') === 'bidan') {
+            $midwifery = MidwiferyAssessment::query()
+                ->with('midwife:id,id_mpi,nip,id_jabatan,status', 'midwife.person:id,nama')
+                ->where('id_visit', $visit)
+                ->where('status', 1)
+                ->orderByDesc('id')
+                ->first();
+
+            if ($midwifery instanceof MidwiferyAssessment) {
+                $data['midwifery'] = $midwifery->toPayloadArray();
+            }
+        }
 
         return response()->json([
             'message' => 'Catatan asesmen klinis berhasil disimpan.',
-            'data' => [
-                'id' => $clinical->id,
-                'visit_id' => $clinical->id_visit,
-                'chief_complaint' => $clinical->subjek_keluhan,
-                'subjective' => $clinical->subjektif ?? '',
-                'objective' => $clinical->objektif ?? '',
-                'assessment' => $clinical->ket_diagnosis_mulut,
-                'plan' => $clinical->planning ?? '',
-                'ppa_instruction' => $clinical->advice,
-                'physical_general' => $clinical->pemeriksaan_fisik !== '' ? $clinical->pemeriksaan_fisik : $clinical->keadaan_umum,
-                'consciousness' => $clinical->kesadaran,
-                'smoking_status' => $clinical->status_merokok,
-            ],
+            'data' => $data,
         ]);
     }
 

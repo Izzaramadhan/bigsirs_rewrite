@@ -36,6 +36,7 @@ const submitError = ref('')
 const canChangeClinic = ref(true)
 const isServiceLocked = ref(false)
 const cannotChangeReason = ref('')
+const originalPolyclinicId = ref('')
 
 const polyclinics = ref([])
 const referralSources = ref([])
@@ -72,6 +73,7 @@ const form = ref({
   polyclinic_id: '',
   case_type: ADMISSION_CASE_TYPE_OPTIONS[0].value,
   doctor_id: '',
+  reason: '',
   notes: '',
   kode_booking: '',
   family_name: '',
@@ -108,6 +110,10 @@ const isSelfPay = computed(() => {
 })
 
 const isBpjs = computed(() => isBpjsGuarantor(selectedGuarantorObj.value))
+
+const isClinicChanged = computed(
+  () => Boolean(originalPolyclinicId.value && form.value.polyclinic_id && String(form.value.polyclinic_id) !== String(originalPolyclinicId.value)),
+)
 
 const selectedReferralObj = computed(
   () => referralSources.value.find((r) => String(r.id) === String(form.value.referral_source_id)) || null,
@@ -150,7 +156,7 @@ async function loadDoctorsForClinic(polyclinicId, datetimeValue) {
 function handleClinicChange() {
   if (!canChangeClinic.value) return
   form.value.doctor_id = ''
-  errors.value = { ...errors.value, polyclinic_id: '', doctor_id: '' }
+  errors.value = { ...errors.value, polyclinic_id: '', doctor_id: '', reason: '' }
   loadDoctorsForClinic(form.value.polyclinic_id, form.value.admission_datetime)
 }
 
@@ -206,6 +212,7 @@ async function loadRecord() {
     canChangeClinic.value = record.can_change_clinic !== false && !record.is_service_locked
     isServiceLocked.value = Boolean(record.is_service_locked)
     cannotChangeReason.value = record.cannot_change_reason || ''
+    originalPolyclinicId.value = record.polyclinic_id ? String(record.polyclinic_id) : ''
 
     const combinedDt =
       record.admission_date && record.admission_date !== '—'
@@ -223,6 +230,7 @@ async function loadRecord() {
       polyclinic_id: record.polyclinic_id ? String(record.polyclinic_id) : '',
       case_type: record.case_type || ADMISSION_CASE_TYPE_OPTIONS[0].value,
       doctor_id: record.doctor_id ? String(record.doctor_id) : '',
+      reason: '',
       notes: record.notes || '',
       kode_booking: record.kode_booking || '',
       family_name: record.emergency_contact?.name || '',
@@ -273,6 +281,9 @@ const validateForm = () => {
   if (!form.value.doctor_id) {
     newErrors.doctor_id = 'Dokter Klinik wajib dipilih.'
   }
+  if (isClinicChanged.value && String(form.value.reason || '').trim().length < 3) {
+    newErrors.reason = 'Alasan pindah poliklinik wajib diisi minimal 3 karakter (BR-12).'
+  }
 
   errors.value = newErrors
   return Object.keys(newErrors).length === 0
@@ -304,6 +315,7 @@ const handleUpdate = async () => {
     doctor_id: Number(form.value.doctor_id),
     admission_date,
     admission_time,
+    reason: String(form.value.reason || '').trim() || null,
     notes: String(form.value.notes || '').trim() || null,
     kode_booking: String(form.value.kode_booking || '').trim() || null,
     emergency_contact: {
@@ -494,7 +506,7 @@ const handleCancel = () => {
                       type="text"
                       class="form-input font-mono"
                       placeholder="DD-MM-YYYY HH:mm:ss"
-                      :disabled="isSubmitting"
+                      :disabled="isSubmitting || isServiceLocked"
                       autocomplete="off"
                       @change="handleDateTimeChange"
                     />
@@ -512,7 +524,7 @@ const handleCancel = () => {
                         id="edit-guarantor"
                         v-model="form.guarantor_id"
                         class="form-select custom-select"
-                        :disabled="isSubmitting"
+                        :disabled="isSubmitting || isServiceLocked"
                         @change="handleGuarantorChange"
                       >
                         <option value="">-- Pilih Jenis Asuransi --</option>
@@ -654,6 +666,25 @@ const handleCancel = () => {
                         </svg>
                       </div>
                       <span v-if="errors.polyclinic_id || errors.polyclinic" class="error-message">{{ errors.polyclinic_id || errors.polyclinic }}</span>
+                    </div>
+                  </div>
+
+                  <div v-if="isClinicChanged" class="h-form-row" :class="{ 'has-error': errors.reason }">
+                    <label class="h-label" for="edit-clinic-reason">
+                      Alasan Pindah Poli <span class="required-mark">*</span>
+                    </label>
+                    <div class="h-control">
+                      <input
+                        id="edit-clinic-reason"
+                        v-model="form.reason"
+                        type="text"
+                        maxlength="500"
+                        class="form-input"
+                        :disabled="isSubmitting"
+                        placeholder="Wajib diisi saat memindahkan poliklinik pasien"
+                        autocomplete="off"
+                      />
+                      <span v-if="errors.reason" class="error-message">{{ errors.reason }}</span>
                     </div>
                   </div>
 

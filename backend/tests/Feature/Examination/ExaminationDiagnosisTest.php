@@ -10,6 +10,7 @@ use App\Models\Examination\Odontogram;
 use App\Models\Examination\PatientDiagnosis;
 use App\Models\Examination\PatientIcd9;
 use App\Models\MasterData\Doctor;
+use App\Models\MasterData\FollowUpHandling;
 use App\Models\MasterData\Guarantor;
 use App\Models\MasterData\Icd10Code;
 use App\Models\MasterData\Icd9Cm;
@@ -315,6 +316,19 @@ it('mengelola CRUD prosedur ICD-9 dengan id_odontogram, duplikasi, kepemilikan v
     expect(PatientIcd9::withDeleted()->findOrFail($recUmumId)->status)->toBe(0);
 
     // 5. Kunjungan selesai menolak tambah/ubah/hapus ICD-10 dan ICD-9
+    $this->putJson("/api/v1/examinations/{$this->visitTwo->id}/status", ['status' => 'Selesai'])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['diagnosis', 'follow_up_handling_id']);
+
+    $followUp = FollowUpHandling::create(['nama' => 'Pulang Sehat', 'status' => ActiveFlag::Active]);
+    $this->postJson("/api/v1/examinations/{$this->visitTwo->id}/diagnoses", [
+        'diagnosis_id' => $this->icd10A->id,
+        'type' => 'Utama',
+        'case_type' => 'Kasus Baru',
+        'category' => 'Diagnosis Kerja',
+    ])->assertCreated();
+    $this->visitTwo->update(['id_penanganan_lanjutan' => $followUp->id]);
+
     $this->putJson("/api/v1/examinations/{$this->visitTwo->id}/status", ['status' => 'Selesai'])->assertOk();
     $this->postJson("/api/v1/examinations/{$this->visitTwo->id}/icd9", ['icd9_id' => $this->icd9A->id])->assertUnprocessable();
     $this->deleteJson("/api/v1/examinations/{$this->visitTwo->id}/icd9/{$recGigiId}")->assertUnprocessable();

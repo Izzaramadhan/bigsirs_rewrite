@@ -189,15 +189,15 @@ it('memvalidasi TTV dan asesmen sekaligus serta membatalkan seluruh penulisan sa
         ->and(VitalSign::query()->where('id_visit', $this->visit->id)->count())->toBe(0)
         ->and(ClinicalExamination::query()->where('id_visit', $this->visit->id)->count())->toBe(0);
 
-    // 3. Peran bidan dan hais yang belum terpetakan ditolak 422
+    // 3. Peran bidan tanpa pegawai bidan aktif ditolak 422, namun skema kebidanan sudah terpetakan
     $this->putJson("/api/v1/examinations/{$this->visit->id}/assessment", [
         'role' => 'bidan',
         'chief_complaint' => 'Tes bidan',
     ])->assertUnprocessable()
-        ->assertJsonValidationErrors(['role']);
+        ->assertJsonValidationErrors(['midwife_id']);
 
     $detail = $this->getJson("/api/v1/examinations/{$this->visit->id}")->assertOk();
-    expect($detail->json('data.staff_availability.bidan_schema_mapped'))->toBeFalse()
+    expect($detail->json('data.staff_availability.bidan_schema_mapped'))->toBeTrue()
         ->and($detail->json('data.staff_availability.hais_schema_mapped'))->toBeFalse();
 });
 

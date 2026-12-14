@@ -17,6 +17,7 @@ use App\Models\Scopes\NotDeletedScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 final class SavePatient
 {
@@ -85,6 +86,67 @@ final class SavePatient
                 ]);
 
                 return $patient->load(self::DETAIL_RELATIONS);
+            });
+        });
+    }
+
+    /**
+     * Memperbarui identitas pasien lama tanpa mengubah nomor rekam medis (BR-06, BR-07).
+     *
+     * @param  array<string, mixed>  $personColumns
+     * @param  array<string, mixed>  $patientColumns
+     */
+    public function update(int $patientId, array $personColumns, array $patientColumns): Patient
+    {
+        return $this->withRegistrationLock(function () use ($patientId, $personColumns, $patientColumns): Patient {
+            return DB::transaction(function () use ($patientId, $personColumns, $patientColumns): Patient {
+                $patient = Patient::query()
+                    ->whereKey($patientId)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $patient instanceof Patient) {
+                    throw new NotFoundHttpException('Data pasien tidak ditemukan.');
+                }
+
+                $person = MasterPersonIndex::query()
+                    ->whereKey($patient->id_mpi)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $person instanceof MasterPersonIndex) {
+                    throw new NotFoundHttpException('Data identitas pasien tidak ditemukan.');
+                }
+
+                $nik = (string) ($personColumns['no_ktp'] ?? '');
+                if ($nik !== '') {
+                    $duplicate = Patient::query()
+                        ->join('master_person_index', 'master_person_index.id', '=', 'ref_pasien.id_mpi')
+                        ->where('ref_pasien.id', '!=', $patient->id)
+                        ->where(function (Builder $q): void {
+                            NotDeletedScope::constrain(
+                                $q->getQuery(),
+                                'master_person_index.deleted_at',
+                                (new MasterPersonIndex)->deletedMarker(),
+                            );
+                        })
+                        ->where('master_person_index.no_ktp', $nik)
+                        ->lockForUpdate()
+                        ->exists();
+
+                    if ($duplicate) {
+                        throw ValidationException::withMessages([
+                            'nik' => ["Pasien dengan NIK {$nik} sudah terdaftar dalam sistem."],
+                        ]);
+                    }
+                }
+
+                $this->verifyLockedReferences($personColumns, $patientColumns);
+
+                $person->update($personColumns);
+                $patient->update($patientColumns);
+
+                return $patient->fresh(self::DETAIL_RELATIONS) ?? $patient->load(self::DETAIL_RELATIONS);
             });
         });
     }

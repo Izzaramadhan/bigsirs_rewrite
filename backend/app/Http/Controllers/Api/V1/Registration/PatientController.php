@@ -39,4 +39,11 @@ final class PatientController
             ->response()
             ->setStatusCode(201);
     }
+
+    public function update(int $patient, SavePatientRequest $request, SavePatient $save): PatientDetailResource
+    {
+        return PatientDetailResource::make(
+            $save->update($patient, $request->toPersonColumns(), $request->toPatientColumns()),
+        );
+    }
 }

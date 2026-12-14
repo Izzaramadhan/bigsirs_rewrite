@@ -5,6 +5,7 @@ namespace App\Actions\Examination;
 use App\Enums\ActiveFlag;
 use App\Models\Admission\Visit;
 use App\Models\Examination\ClinicalExamination;
+use App\Models\Examination\MidwiferyAssessment;
 use App\Models\Examination\NursingExamination;
 use App\Models\MasterData\Doctor;
 use App\Models\MasterData\Employee;
@@ -66,6 +67,47 @@ final class SaveClinicalAssessment
                 throw ValidationException::withMessages([
                     'nurse_id' => ['Perawat pemeriksa wajib dipilih sebelum menyimpan asesmen perawat.'],
                 ]);
+            }
+        }
+
+        $midwifeId = null;
+        if ($role === 'bidan') {
+            if (! VisitFinder::hasActiveStaffForRole('bidan|kebidanan')) {
+                throw ValidationException::withMessages([
+                    'midwife_id' => ['Belum ada pegawai berjabatan bidan yang aktif di master pegawai.'],
+                ]);
+            }
+
+            if (! empty($columns['midwife_id'])) {
+                $employee = Employee::query()
+                    ->with('position:id,jabatan,status')
+                    ->whereKey((int) $columns['midwife_id'])
+                    ->where('status', ActiveFlag::Active->value)
+                    ->lockForUpdate()
+                    ->first();
+
+                $positionName = $employee?->position !== null ? $employee->position->jabatan : '';
+                if (! $employee instanceof Employee || preg_match('/bidan|kebidanan/i', $positionName) !== 1) {
+                    throw ValidationException::withMessages([
+                        'midwife_id' => ['Pegawai yang dipilih bukan bidan aktif pada master pegawai.'],
+                    ]);
+                }
+
+                $midwifeId = $employee->id;
+            } else {
+                $existingMidwifery = MidwiferyAssessment::query()
+                    ->where('id_visit', $visit->id)
+                    ->where('status', 1)
+                    ->orderByDesc('id')
+                    ->lockForUpdate()
+                    ->first();
+                if ($existingMidwifery instanceof MidwiferyAssessment && $existingMidwifery->id_bidan > 0) {
+                    $midwifeId = $existingMidwifery->id_bidan;
+                } else {
+                    throw ValidationException::withMessages([
+                        'midwife_id' => ['Bidan pemeriksa wajib dipilih sebelum menyimpan asesmen bidan.'],
+                    ]);
+                }
             }
         }
 
@@ -208,6 +250,47 @@ final class SaveClinicalAssessment
                     ...$nursingData,
                     'created_at' => now('Asia/Jakarta'),
                 ]);
+            }
+        }
+
+        if ($role === 'bidan') {
+            $midwifery = MidwiferyAssessment::query()
+                ->where('id_visit', $visit->id)
+                ->where('status', 1)
+                ->orderByDesc('id')
+                ->lockForUpdate()
+                ->first();
+
+            $payloadData = is_array($columns['midwifery_data'] ?? null) ? $columns['midwifery_data'] : [];
+            $complaint = ! empty($columns['has_chief_complaint']) && $columns['subjek_keluhan'] !== null
+                ? (string) $columns['subjek_keluhan']
+                : (string) ($payloadData['chief_complaint'] ?? ($midwifery instanceof MidwiferyAssessment ? ($midwifery->keluhan_utama ?? '') : ''));
+
+            $existingHpht = $midwifery instanceof MidwiferyAssessment ? $midwifery->hpht : null;
+            $existingHpl = $midwifery instanceof MidwiferyAssessment ? $midwifery->hpl : null;
+            $existingWeeks = $midwifery instanceof MidwiferyAssessment ? $midwifery->usia_kehamilan_minggu : null;
+            $existingDays = $midwifery instanceof MidwiferyAssessment ? $midwifery->usia_kehamilan_hari : null;
+            $existingPayload = $midwifery instanceof MidwiferyAssessment && is_array($midwifery->payload) ? $midwifery->payload : [];
+
+            $midwiferyData = [
+                'id_visit' => $visit->id,
+                'id_bidan' => (int) ($midwifeId ?? 0),
+                'tanggal' => substr((string) ($payloadData['date'] ?? now('Asia/Jakarta')->format('Y-m-d')), 0, 20),
+                'jam' => substr((string) ($payloadData['time'] ?? now('Asia/Jakarta')->format('H:i')), 0, 20),
+                'keluhan_utama' => mb_substr($complaint, 0, 255),
+                'hpht' => isset($payloadData['hpht']) ? substr((string) $payloadData['hpht'], 0, 20) : $existingHpht,
+                'hpl' => isset($payloadData['hpl']) ? substr((string) $payloadData['hpl'], 0, 20) : $existingHpl,
+                'usia_kehamilan_minggu' => isset($payloadData['gestational_weeks']) ? substr((string) $payloadData['gestational_weeks'], 0, 10) : $existingWeeks,
+                'usia_kehamilan_hari' => isset($payloadData['gestational_days']) ? substr((string) $payloadData['gestational_days'], 0, 10) : $existingDays,
+                'payload' => $payloadData !== [] ? $payloadData : $existingPayload,
+                'status' => 1,
+            ];
+
+            if ($midwifery instanceof MidwiferyAssessment) {
+                $midwifery->fill($midwiferyData);
+                $midwifery->save();
+            } else {
+                MidwiferyAssessment::create($midwiferyData);
             }
         }
 

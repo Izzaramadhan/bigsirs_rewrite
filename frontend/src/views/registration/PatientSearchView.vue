@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import MasterDataPageHeader from '@/components/master-data/shared/MasterDataPageHeader.vue';
 import { useToast } from '@/composables/core/useToast';
-import { classifyPatientApiError } from '@/composables/registration/patient.helpers';
+import { classifyPatientApiError, isAbortOrCancelError } from '@/composables/registration/patient.helpers';
 import { usePatients } from '@/composables/registration/usePatients';
 import { usePatientSearch } from '@/composables/usePatientSearch';
 import PatientDetailModal from './components/PatientDetailModal.vue';
@@ -55,9 +55,15 @@ const isDetailLoading = ref(false);
 const detailError = ref('');
 
 let tableSearchTimer = null;
+let detailRequestSeq = 0;
+let detailController = null;
 
 onBeforeUnmount(() => {
   clearTimeout(tableSearchTimer);
+  if (detailController) {
+    detailController.abort();
+    detailController = null;
+  }
 });
 
 const handleSearchPatient = async (targetPage = 1) => {
@@ -87,30 +93,71 @@ const handleNavigateRegisterNew = () => {
   router.push('/pendaftaran/baru');
 };
 
+const closePatientDetailModal = () => {
+  detailRequestSeq++;
+  if (detailController) {
+    detailController.abort();
+    detailController = null;
+  }
+  isPatientDetailOpen.value = false;
+  isDetailLoading.value = false;
+  patientInDetail.value = null;
+  detailError.value = '';
+};
+
 const handleViewPatientDetail = async (patient) => {
   if (!patient?.id) return;
+  const seq = ++detailRequestSeq;
+  if (detailController) {
+    detailController.abort();
+  }
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  detailController = controller;
+
   patientInDetail.value = null;
   detailError.value = '';
   isDetailLoading.value = true;
   isPatientDetailOpen.value = true;
 
   try {
-    patientInDetail.value = await fetchPatientDetail(patient.id);
+    const detail = await fetchPatientDetail(
+      patient.id,
+      controller ? { signal: controller.signal } : {},
+    );
+    if (seq !== detailRequestSeq || !isPatientDetailOpen.value) {
+      return;
+    }
+    patientInDetail.value = detail;
   } catch (err) {
+    if (isAbortOrCancelError(err) || seq !== detailRequestSeq || !isPatientDetailOpen.value) {
+      return;
+    }
     const msg = classifyPatientApiError(err, 'Gagal memuat detail pasien dari server.');
     detailError.value = msg;
     toast.error(msg, 'Detail Pasien');
   } finally {
-    isDetailLoading.value = false;
+    if (seq === detailRequestSeq) {
+      isDetailLoading.value = false;
+      detailController = null;
+    }
   }
 };
 
 const handleAdmitPatient = (patient) => {
-  isPatientDetailOpen.value = false;
+  closePatientDetailModal();
   if (!patient?.id) return;
   router.push({
     path: '/admisi',
     query: { patient_id: patient.id }
+  });
+};
+
+const handleEditPatient = (patient) => {
+  closePatientDetailModal();
+  if (!patient?.id) return;
+  router.push({
+    name: 'registration.edit-patient',
+    params: { id: patient.id }
   });
 };
 
@@ -159,6 +206,7 @@ onMounted(() => {
         @register-new="handleNavigateRegisterNew"
         @open-kyc="isKycModalOpen = true"
         @view-detail="handleViewPatientDetail"
+        @edit-patient="handleEditPatient"
         @admit-patient="handleAdmitPatient"
       />
 
@@ -185,6 +233,7 @@ onMounted(() => {
         @page-change="setPage"
         @sort="toggleSort"
         @view-detail="handleViewPatientDetail"
+        @edit-patient="handleEditPatient"
         @admit-patient="handleAdmitPatient"
         @reset-filter="resetListFilter"
         @retry="loadPatientTable"
@@ -203,7 +252,8 @@ onMounted(() => {
       :patient="patientInDetail"
       :loading="isDetailLoading"
       :error="detailError"
-      @close="isPatientDetailOpen = false"
+      @close="closePatientDetailModal"
+      @edit="handleEditPatient"
       @select="handleAdmitPatient"
     />
   </div>

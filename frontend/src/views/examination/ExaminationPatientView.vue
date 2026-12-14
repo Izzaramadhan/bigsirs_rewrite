@@ -118,7 +118,7 @@ onBeforeUnmount(() => {
 
 const tabMenus = {
   pemeriksaan: [
-    { key: 'bidan', label: 'ASESMEN AWAL BIDAN (NONAKTIF)' },
+    { key: 'bidan', label: 'ASESMEN AWAL BIDAN' },
     { key: 'dokter', label: 'ASESMEN AWAL DOKTER' },
     { key: 'perawat', label: 'ASESMEN AWAL PERAWAT' },
     { key: 'hais', label: 'MONITOR HAIS (BACA SAJA)' },
@@ -205,12 +205,16 @@ const handleSaveAllergy = async (note) => {
 }
 
 const handleSaveClinical = async (role) => {
-  if (role === 'bidan' || role === 'hais') {
+  if (role === 'hais') {
     return
   }
   const res = await ws.saveClinicalAssessment(role)
   if (res?.ok) {
-    const label = role === 'perawat' ? 'Asesmen Awal Perawat' : 'Asesmen Awal Dokter'
+    const label = role === 'perawat'
+      ? 'Asesmen Awal Perawat'
+      : role === 'bidan'
+        ? 'Asesmen Awal Bidan'
+        : 'Asesmen Awal Dokter'
     showToast({
       type: 'success',
       title: 'Catatan Klinis Disimpan',
@@ -372,13 +376,13 @@ const nurseUnavailableReason = computed(() => {
 })
 
 const bidanUnavailableReason = computed(() => {
-  if (!ws.staffAvailability.value.bidan_schema_mapped && !ws.staffAvailability.value.bidan) {
-    return 'Form Asesmen Awal Bidan dinonaktifkan: tabel trx_pemeriksaan_obsteri_bidan belum memetakan kolom kebidanan dan pegawai berjabatan Bidan belum tersedia.'
-  }
   if (!ws.staffAvailability.value.bidan) {
     return 'Form Asesmen Awal Bidan dinonaktifkan karena belum ada pegawai berjabatan Bidan aktif di master pegawai.'
   }
-  return 'Form Asesmen Awal Bidan belum diaktifkan pada Tahap 1.'
+  if (!ws.staffAvailability.value.bidan_schema_mapped) {
+    return 'Form Asesmen Awal Bidan dinonaktifkan: skema kebidanan belum dipetakan pada kunjungan ini.'
+  }
+  return ''
 })
 
 const statusBadgeClass = computed(() => {

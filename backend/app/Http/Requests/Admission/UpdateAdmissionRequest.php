@@ -150,6 +150,7 @@ final class UpdateAdmissionRequest extends FormRequest
             'reason' => $validated['reason'] ?? null,
             'kode_booking' => $validated['kode_booking'] ?? null,
             'has_date_change' => array_key_exists('admission_date', $validated) && $validated['admission_date'] !== null,
+            'has_time_change' => array_key_exists('admission_time', $validated) && $validated['admission_time'] !== null,
             'admission_date' => $parsed->format('Y-m-d'),
             'admission_datetime' => $parsed->format('Y-m-d H:i:s'),
             'has_emergency_contact' => array_key_exists('emergency_contact', $validated),

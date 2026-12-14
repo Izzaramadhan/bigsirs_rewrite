@@ -39,13 +39,13 @@ final class QueueNumberAllocator
         return str_pad((string) ($maxSequence + 1), 3, '0', STR_PAD_LEFT);
     }
 
-    public function ensureScheduledDoctor(int $polyclinicId, int $doctorId, string $dateYmd): bool
+    public function ensureScheduledDoctor(int $polyclinicId, int $doctorId, string $dateYmd, ?string $timeHis = null): bool
     {
         $dt = DateTimeImmutable::createFromFormat('Y-m-d', $dateYmd, new DateTimeZone('Asia/Jakarta'));
         $dayIndex = $dt instanceof DateTimeImmutable ? (int) $dt->format('N') : (int) now('Asia/Jakarta')->format('N');
         $dayName = DoctorSchedule::DAY_NAMES[$dayIndex];
 
-        return DoctorSchedule::query()
+        $schedules = DoctorSchedule::query()
             ->where('id_poliklinik', $polyclinicId)
             ->where('id_dokter', $doctorId)
             ->where('libur', false)
@@ -53,7 +53,44 @@ final class QueueNumberAllocator
                 $query->where('index_hari', $dayIndex)
                     ->orWhereRaw('LOWER(hari_praktik) = ?', [strtolower($dayName)]);
             })
-            ->exists();
+            ->get(['id', 'jam_mulai', 'jam_selesai']);
+
+        if ($schedules->isEmpty()) {
+            return false;
+        }
+
+        if ($timeHis === null || trim($timeHis) === '') {
+            return true;
+        }
+
+        $trimmedTime = trim($timeHis);
+        $normalizedTime = strlen($trimmedTime) === 5 ? $trimmedTime.':00' : substr($trimmedTime, 0, 8);
+
+        foreach ($schedules as $schedule) {
+            $start = trim((string) ($schedule->jam_mulai ?? ''));
+            $end = trim((string) ($schedule->jam_selesai ?? ''));
+
+            if ($start === '' || $end === '') {
+                return true;
+            }
+
+            if (strlen($start) === 5) {
+                $start .= ':00';
+            }
+            if (strlen($end) === 5) {
+                $end .= ':00';
+            }
+
+            if ($start <= $end) {
+                if ($normalizedTime >= $start && $normalizedTime <= $end) {
+                    return true;
+                }
+            } elseif ($normalizedTime >= $start || $normalizedTime <= $end) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function hasActiveDuplicateVisit(int $patientId, int $polyclinicId, string $dateYmd, ?int $ignoreAdmissionId = null): bool

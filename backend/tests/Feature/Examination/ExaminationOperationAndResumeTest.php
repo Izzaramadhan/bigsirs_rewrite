@@ -6,6 +6,7 @@ use App\Enums\PolyclinicServiceType;
 use App\Models\Admission\Admission;
 use App\Models\Admission\Visit;
 use App\Models\Examination\ClinicalExamination;
+use App\Models\Examination\PatientDiagnosis;
 use App\Models\Examination\ProcedureOrder;
 use App\Models\Examination\SurgeryReport;
 use App\Models\Examination\SurgerySchedule;
@@ -17,6 +18,7 @@ use App\Models\MasterData\Employee;
 use App\Models\MasterData\Floor;
 use App\Models\MasterData\FollowUpHandling;
 use App\Models\MasterData\Guarantor;
+use App\Models\MasterData\Icd10Code;
 use App\Models\MasterData\MasterPersonIndex;
 use App\Models\MasterData\MedicalProcedure;
 use App\Models\MasterData\Polyclinic;
@@ -362,6 +364,28 @@ it('menyimpan draf resume medis dan memfinalisasi kunjungan bersama ref_penangan
         ->assertJsonPath('data.resume.follow_up_handling_id', $this->followUpActive->id)
         ->assertJsonPath('data.resume.follow_up_handling_name', 'Kontrol Rawat Jalan')
         ->assertJsonPath('data.resume.discharge_instruction', 'Kontrol 7 hari lagi');
+
+    // Finalisasi resume ditolak sebelum ada diagnosis utama (Primer)
+    $this->putJson("/api/v1/examinations/{$this->visitOne->id}/resume", [
+        'follow_up_handling_id' => $this->followUpActive->id,
+        'doctor_id' => $this->doctor->id,
+        'paramedic_id' => $this->nurse->id,
+        'final_condition' => 'Membaik',
+        'discharge_instruction' => 'Kontrol 7 hari lagi ke Poli',
+        'control_letter_consent' => 'ya',
+        'finalize' => true,
+    ])->assertStatus(422)
+        ->assertJsonValidationErrors(['diagnosis', 'status']);
+
+    $icd10 = Icd10Code::create(['code' => 'K30', 'nama' => 'Dispepsia', 'status' => ActiveFlag::Active]);
+    PatientDiagnosis::create([
+        'id_visit' => $this->visitOne->id,
+        'id_diagnosa' => $icd10->id,
+        'kategori' => 'Primer',
+        'kasus' => 'Kasus Baru',
+        'catatan' => '',
+        'status' => 1,
+    ]);
 
     // Finalisasi resume -> status_dilayani = Ya + kunci edit
     $this->putJson("/api/v1/examinations/{$this->visitOne->id}/resume", [

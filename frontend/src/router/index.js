@@ -41,6 +41,13 @@ const router = createRouter({
       meta: { requiresAuth: true }
     },
     {
+      path: '/pendaftaran/:id/edit',
+      alias: ['/pendaftaran/pasien/:id/edit'],
+      name: 'registration.edit-patient',
+      component: () => import('../views/registration/NewPatientView.vue'),
+      meta: { requiresAuth: true }
+    },
+    {
       path: '/admisi',
       alias: ['/pendaftaran/admisi', '/admisi-rawat-jalan'],
       name: 'registration.admission',

@@ -60,6 +60,10 @@ final class ConfirmBilling
                         throw new BusinessRuleException('Bentuk tagihan terlebih dahulu sebelum mengonfirmasi komponen biaya.');
                     }
 
+                    if (strtolower((string) ($visit->status_dilayani ?? 'tidak')) !== 'ya') {
+                        throw new BusinessRuleException('Tagihan hanya dapat dikonfirmasi setelah pemeriksaan kunjungan berstatus Selesai.');
+                    }
+
                     $activeDetails = $this->support->collectActiveVisitDetails($visit, $headerResolution['billings'], false);
                     if ($activeDetails->isEmpty()) {
                         throw new BusinessRuleException('Tagihan tidak memiliki komponen biaya aktif untuk dikonfirmasi.');

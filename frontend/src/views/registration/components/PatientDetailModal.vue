@@ -27,7 +27,7 @@ const props = defineProps({
   }
 });
 
-const emit = defineEmits(['close', 'select']);
+const emit = defineEmits(['close', 'select', 'edit']);
 
 const regionText = computed(() => formatPatientRegion(props.patient?.region));
 const guarantorLabel = computed(() => {
@@ -269,6 +269,14 @@ const hasAllergy = computed(() => {
               @click="emit('close')"
             >
               Tutup
+            </button>
+
+            <button
+              type="button"
+              class="btn-secondary"
+              @click="emit('edit', patient)"
+            >
+              <span>Edit Data</span>
             </button>
 
             <button

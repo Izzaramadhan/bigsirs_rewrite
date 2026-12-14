@@ -4,6 +4,7 @@ namespace App\Actions\Examination;
 
 use App\Enums\ActiveFlag;
 use App\Models\Admission\Visit;
+use App\Models\Examination\PatientDiagnosis;
 use App\Models\MasterData\Employee;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -38,6 +39,9 @@ final class VisitFinder
             'vitalSign',
             'clinicalExamination',
             'nursingExamination',
+            'midwiferyAssessment',
+            'midwiferyAssessment.midwife:id,id_mpi,nip,id_jabatan,status',
+            'midwiferyAssessment.midwife.person:id,nama',
             'followUpHandling:id,nama,kode_inacbg,status',
             'diagnoses.icd10:id,code,nama,status',
             'diagnoses.odontogram:id,id_visit,no_gigi,kategori_gigi,status',
@@ -99,6 +103,42 @@ final class VisitFinder
         throw ValidationException::withMessages([
             'status' => ['Pelayanan kunjungan sudah selesai atau terkunci oleh farmasi/billing, catatan tidak dapat diubah.'],
         ]);
+    }
+
+    /**
+     * Pastikan data wajib klinis sebelum kunjungan diselesaikan (BR-18, AC-PRK-06, AC-RSM-02).
+     */
+    public function assertReadyToComplete(Visit $visit): void
+    {
+        $missing = [];
+        $errors = [];
+
+        $hasPrimaryDiagnosis = PatientDiagnosis::query()
+            ->where('id_visit', $visit->id)
+            ->where('status', ActiveFlag::Active->value)
+            ->whereRaw("LOWER(kategori) = 'primer'")
+            ->exists();
+
+        if (! $hasPrimaryDiagnosis) {
+            $missing[] = 'Diagnosis Utama (ICD-10 Primer)';
+            $errors['diagnosis'] = ['Minimal satu diagnosis utama (Primer) wajib diisi sebelum pemeriksaan diselesaikan.'];
+        }
+
+        if ((int) ($visit->id_penanganan_lanjutan ?? 0) <= 0) {
+            $missing[] = 'Penanganan Lanjutan';
+            $errors['follow_up_handling_id'] = ['Penanganan lanjutan wajib dipilih sebelum pemeriksaan diselesaikan.'];
+        }
+
+        if ((int) ($visit->id_dokter ?? 0) <= 0) {
+            $missing[] = 'Dokter Pemeriksa (DPJP)';
+            $errors['doctor_id'] = ['Dokter pemeriksa (DPJP) wajib diisi sebelum pemeriksaan diselesaikan.'];
+        }
+
+        if ($missing !== []) {
+            $errors['status'] = ['Pemeriksaan belum dapat diselesaikan. Data wajib belum lengkap: '.implode(', ', $missing).'.'];
+
+            throw ValidationException::withMessages($errors);
+        }
     }
 
     public static function hasActiveStaffForRole(string $rolePattern): bool

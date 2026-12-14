@@ -183,6 +183,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::prefix('patients')->name('patients.')->where(['patient' => '[0-9]+'])->group(function () {
                 Route::get('/', [PatientController::class, 'index'])->name('index');
                 Route::post('/', [PatientController::class, 'store'])->name('store');
+                Route::match(['put', 'patch'], '{patient}', [PatientController::class, 'update'])->name('update');
             });
         });
 
@@ -213,6 +214,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::get('/', [ExaminationController::class, 'index'])->name('index');
                 Route::get('{visit}', [ExaminationController::class, 'show'])->name('show');
                 Route::put('{visit}/status', [ExaminationController::class, 'updateStatus'])->name('status');
+                Route::post('{visit}/call', [ExaminationController::class, 'call'])->name('call');
                 Route::match(['put', 'post'], '{visit}/assessment', [ExaminationController::class, 'saveAssessment'])->name('assessment.save');
                 Route::match(['put', 'post'], '{visit}/vitals', [ExaminationController::class, 'saveVitals'])->name('vitals');
                 Route::match(['put', 'post'], '{visit}/clinical', [ExaminationController::class, 'saveClinical'])->name('clinical');

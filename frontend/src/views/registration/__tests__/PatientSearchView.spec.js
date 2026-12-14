@@ -110,7 +110,7 @@ describe('PatientSearchView', () => {
     await wrapper.find('.search-results-panel button.btn-detail-sm').trigger('click')
     await flushPromises()
 
-    expect(patientService.show).toHaveBeenCalledWith(11)
+    expect(patientService.show).toHaveBeenCalledWith(11, expect.any(Object))
     expect(wrapper.text()).toContain('Sosromenduran, Gedongtengen, Kota Yogyakarta, DI Yogyakarta')
 
     await wrapper.find('button.btn-register-patient').trigger('click')
@@ -135,5 +135,48 @@ describe('PatientSearchView', () => {
       { page: 1, per_page: 10, sort: 'registered_at', direction: 'desc', guarantor_id: 2 },
       expect.any(Object),
     )
+  })
+
+  it('ignores stale detail response when closing Patient A and opening Patient B', async () => {
+    const rowB = {
+      ...sampleRow,
+      id: 22,
+      medical_record_number: '000022',
+      name: 'Siti Aminah',
+    }
+    patientService.list.mockResolvedValue({
+      data: [sampleRow, rowB],
+      meta: { current_page: 1, per_page: 10, last_page: 1, total: 2, from: 1, to: 2 },
+    })
+
+    let resolveA
+    let resolveB
+    patientService.show
+      .mockImplementationOnce(() => new Promise((r) => { resolveA = r }))
+      .mockImplementationOnce(() => new Promise((r) => { resolveB = r }))
+
+    const wrapper = mount(PatientSearchView, {
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    const detailButtons = wrapper.findAll('button.btn-detail-sm')
+    await detailButtons[0].trigger('click')
+    await wrapper.find('button[aria-label="Tutup modal"]').trigger('click')
+    await detailButtons[1].trigger('click')
+
+    resolveB({ data: rowB })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Siti Aminah')
+
+    // Late response for Patient A must NOT overwrite Patient B in the modal
+    resolveA({ data: sampleRow })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Siti Aminah')
+    expect(wrapper.find('#patient-detail-title').text()).toBe('Siti Aminah')
+
+    const admitBtn = wrapper.findAll('button').find((b) => b.text().includes('Lanjut ke Admisi'))
+    await admitBtn.trigger('click')
+    expect(mockPush).toHaveBeenCalledWith({ path: '/admisi', query: { patient_id: 22 } })
   })
 })

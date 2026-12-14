@@ -140,6 +140,8 @@ export function normalizeExaminationListItem(item = {}) {
     admission_id: item.admission_id || null,
     patient_id: item.patient_id || item.patient?.id || null,
     queue_number: item.queue_number || '—',
+    queue_called: Boolean(item.queue_called || item.queue_call_status === 'Dipanggil'),
+    queue_call_status: item.queue_call_status || (item.queue_called ? 'Dipanggil' : 'Menunggu'),
     admission_date: item.admission_date || item.visit_date || '',
     admission_time: item.admission_time || item.visit_time || '',
     patient_name: item.patient_name || item.patient?.name || '—',
@@ -225,7 +227,14 @@ export function createEmptyClinicalForm() {
       date: today,
       time,
       chief_complaint: '',
+      midwife_id: '',
       midwife: '',
+      hpht: '',
+      hpl: '',
+      gestational_weeks: '',
+      gestational_days: '',
+      marriage_rows: [],
+      past_pregnancies: [],
     },
     hais: {
       logs: [],
@@ -403,6 +412,17 @@ export function normalizePatientWorkspaceRecord(record = {}) {
     physical_exam_note: record.nursing?.physical_exam_note ?? '',
     advice: record.nursing?.advice ?? '',
     external_file_name: '',
+  }
+
+  if (record.midwifery && typeof record.midwifery === 'object') {
+    clinical.bidan = {
+      ...clinical.bidan,
+      ...record.midwifery,
+      midwife_id: record.midwifery.midwife_id ? String(record.midwifery.midwife_id) : '',
+      midwife: record.midwifery.midwife_name || record.midwifery.midwife || '',
+      marriage_rows: Array.isArray(record.midwifery.marriage_rows) ? record.midwifery.marriage_rows : [],
+      past_pregnancies: Array.isArray(record.midwifery.past_pregnancies) ? record.midwifery.past_pregnancies : [],
+    }
   }
 
   const resData = record.resume || {}

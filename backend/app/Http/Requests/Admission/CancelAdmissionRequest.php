@@ -18,7 +18,16 @@ final class CancelAdmissionRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'reason' => ['nullable', 'string', 'max:500'],
+            'reason' => ['required', 'string', 'min:3', 'max:500'],
+        ];
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return [
+            'reason.required' => 'Alasan pembatalan admisi wajib diisi (BR-12).',
+            'reason.min' => 'Alasan pembatalan admisi minimal 3 karakter.',
         ];
     }
 }

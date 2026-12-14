@@ -7,11 +7,15 @@ use App\Models\Admission\Admission;
 use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
 use App\Models\Examination\ClinicalExamination;
+use App\Models\Examination\MidwiferyAssessment;
 use App\Models\Examination\NursingExamination;
+use App\Models\Examination\PatientDiagnosis;
 use App\Models\Examination\VitalSign;
 use App\Models\MasterData\Doctor;
 use App\Models\MasterData\Employee;
+use App\Models\MasterData\FollowUpHandling;
 use App\Models\MasterData\Guarantor;
+use App\Models\MasterData\Icd10Code;
 use App\Models\MasterData\MasterPersonIndex;
 use App\Models\MasterData\Polyclinic;
 use App\Models\MasterData\Position;
@@ -276,9 +280,16 @@ it('menampilkan daftar kunjungan aktif dan menolak ID salah atau kunjungan dari 
         ->and($detailRes->json('data.staff_availability.dokter'))->toBeTrue()
         ->and($detailRes->json('data.staff_availability.perawat'))->toBeTrue()
         ->and($detailRes->json('data.staff_availability.bidan'))->toBeFalse()
-        ->and($detailRes->json('data.staff_availability.bidan_schema_mapped'))->toBeFalse()
+        ->and($detailRes->json('data.staff_availability.bidan_schema_mapped'))->toBeTrue()
         ->and($detailRes->json('data.visit_history'))->toHaveCount(1)
         ->and($detailRes->json('data.visit_history.0.visit_id'))->toBe($this->visitOne->id);
+
+    // Pemanggilan antrean menyimpan status_panggil = 1 di server
+    $this->postJson("/api/v1/examinations/{$this->visitOne->id}/call")
+        ->assertOk()
+        ->assertJsonPath('data.queue_called', true)
+        ->assertJsonPath('data.queue_call_status', 'Dipanggil');
+    expect($this->queueOne->fresh()->status_panggil)->toBe('1');
 });
 
 it('memisahkan catatan vital, klinis dokter, dan keperawatan antara dua kunjungan pasien yang sama', function () {
@@ -370,6 +381,63 @@ it('memvalidasi jabatan perawat saat simpan asesmen perawat dan menolak pegawai 
         ->and(NursingExamination::query()->where('id_visit', $this->visitOne->id)->exists())->toBeTrue();
 });
 
+it('memvalidasi jabatan bidan dan menyimpan asesmen awal bidan ke trx_pemeriksaan_obsteri_bidan', function () {
+    $midwifePos = Position::create([
+        'kode' => 'BDN',
+        'jabatan' => 'Bidan Pelaksana',
+        'deskripsi' => 'Tenaga Kebidanan',
+        'status' => ActiveFlag::Active,
+    ]);
+    $midwifePerson = MasterPersonIndex::create([
+        'nama' => 'Bd. Kartini, A.Md.Keb',
+        'gender' => 'P',
+        'no_hp' => '081333444666',
+        'status' => ActiveFlag::Active,
+    ]);
+    $midwife = Employee::create([
+        'id_mpi' => $midwifePerson->id,
+        'nip' => '199105102016042001',
+        'id_jabatan' => $midwifePos->id,
+        'status' => ActiveFlag::Active,
+    ]);
+
+    Auth::signIn($this->clinician, [ClinicalExamination::MENU_LINK]);
+
+    $this->getJson("/api/v1/examinations/{$this->visitOne->id}")
+        ->assertOk()
+        ->assertJsonPath('data.staff_availability.bidan', true)
+        ->assertJsonPath('data.staff_availability.bidan_schema_mapped', true);
+
+    // Non-bidan ditolak
+    $this->putJson("/api/v1/examinations/{$this->visitOne->id}/clinical", [
+        'role' => 'bidan',
+        'midwife_id' => $this->pharmacist->id,
+        'chief_complaint' => 'Kontrol kehamilan',
+    ])->assertUnprocessable()
+        ->assertJsonValidationErrors(['midwife_id']);
+
+    // Bidan aktif sah disimpan terpisah dari asesmen dokter & perawat
+    $saveRes = $this->putJson("/api/v1/examinations/{$this->visitOne->id}/clinical", [
+        'role' => 'bidan',
+        'midwife_id' => $midwife->id,
+        'chief_complaint' => 'Mulas ringan trimester 3',
+        'midwifery_data' => [
+            'date' => '2026-12-09',
+            'time' => '09:15',
+            'hpht' => '2026-04-01',
+            'hpl' => '2027-01-08',
+            'gestational_weeks' => '36',
+            'gestational_days' => '0',
+        ],
+    ])->assertOk()
+        ->assertJsonPath('data.midwifery.midwife_id', $midwife->id)
+        ->assertJsonPath('data.midwifery.chief_complaint', 'Mulas ringan trimester 3')
+        ->assertJsonPath('data.midwifery.gestational_weeks', '36');
+
+    expect(MidwiferyAssessment::query()->where('id_visit', $this->visitOne->id)->exists())->toBeTrue();
+    expect($saveRes->json('data.midwifery.hpht'))->toBe('2026-04-01');
+});
+
 it('menyinkronkan catatan alergi ke pasien dan mengunci perubahan setelah pemeriksaan selesai', function () {
     Auth::signIn($this->clinician, [ClinicalExamination::MENU_LINK]);
 
@@ -382,6 +450,24 @@ it('menyinkronkan catatan alergi ke pasien dan mengunci perubahan setelah pemeri
     expect($this->patient->fresh()->alergi)->toBe('ada')
         ->and($this->patient->fresh()->ket_alergi)->toBe('Amoxicillin (ruam merah)')
         ->and($this->patientPerson->fresh()->alergi_lainnya)->toBe('Amoxicillin (ruam merah)');
+
+    // BR-18 & AC-PRK-06: Tolak Selesai jika diagnosis utama dan penanganan lanjutan belum ada
+    $this->putJson("/api/v1/examinations/{$this->visitOne->id}/status", [
+        'status' => 'Selesai',
+    ])->assertUnprocessable()
+        ->assertJsonValidationErrors(['status', 'diagnosis', 'follow_up_handling_id']);
+
+    $icd10 = Icd10Code::create(['code' => 'J06.9', 'nama' => 'ISPA Akut', 'status' => ActiveFlag::Active]);
+    $followUp = FollowUpHandling::create(['nama' => 'Kontrol Poli', 'status' => ActiveFlag::Active]);
+    PatientDiagnosis::create([
+        'id_visit' => $this->visitOne->id,
+        'id_diagnosa' => $icd10->id,
+        'kategori' => 'Primer',
+        'kasus' => 'Kasus Baru',
+        'catatan' => '',
+        'status' => 1,
+    ]);
+    $this->visitOne->update(['id_penanganan_lanjutan' => $followUp->id]);
 
     $this->putJson("/api/v1/examinations/{$this->visitOne->id}/status", [
         'status' => 'Selesai',
