@@ -6,7 +6,6 @@ use App\Actions\Billing\Support\BillingAuthorizer;
 use App\Actions\Billing\Support\BillingSupport;
 use App\Exceptions\BusinessRuleException;
 use App\Models\Billing\Billing;
-use App\Models\Billing\BillingDetail;
 use App\Models\Billing\BillingDetailDiscount;
 use App\Models\Billing\BillingVisitState;
 use App\Models\User;
@@ -70,11 +69,7 @@ final class UpdateBillingDiscount
             }
 
             $billingIds = $lockedBillings->pluck('id')->map(static fn (mixed $id): int => (int) $id)->all();
-            $activeDetails = BillingDetail::query()
-                ->whereIn('id_billing', $billingIds)
-                ->where('status', 1)
-                ->lockForUpdate()
-                ->get();
+            $activeDetails = $this->support->queryVisitActiveDetails($visit, $lockedBillings, true);
 
             $verifiedSubtotal = 0;
             foreach ($activeDetails as $detail) {

@@ -1113,7 +1113,7 @@ it('mengecualikan tagihan dibatalkan dan klaim penjamin terverifikasi dari bloki
         ->assertOk()
         ->assertJsonPath('data.has_unpaid_bills', false);
 
-    $this->postJson(route('v1.admissions.store'), admissionPayload([
+    $latestAdm = $this->postJson(route('v1.admissions.store'), admissionPayload([
         'patient_id' => $this->patientB->id,
         'polyclinic_id' => $this->polyUmum->id,
         'doctor_id' => $this->doctorA->id,
@@ -1121,4 +1121,89 @@ it('mengecualikan tagihan dibatalkan dan klaim penjamin terverifikasi dari bloki
         'admission_date' => '2026-12-17',
         'admission_time' => '09:00:00',
     ]))->assertCreated();
+
+    // 9. Detail dengan sub_total lama tidak sesuai (30.000) sementara harga*qty=100.000 dan bayar=40.000 tetap memblokir admisi (sisa Rp60.000)
+    $latestVisitId = (int) $latestAdm->json('data.visit_id');
+    $staleBill = Billing::create([
+        'id_admisi' => (int) $latestAdm->json('data.id'),
+        'id_visit' => $latestVisitId,
+        'no_invoice' => 'INV-STALE-SUBTOTAL',
+        'status_lunas' => 'kurang bayar',
+        'bayar' => 40000,
+        'total_bayar' => 40000,
+        'kembali' => 0,
+        'diskon' => 0,
+        'status' => '1',
+        'created_at' => now('Asia/Jakarta'),
+    ]);
+    $staleDetail = BillingDetail::create([
+        'id_billing' => $staleBill->id,
+        'id_visit' => $latestVisitId,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-STALE',
+        'nama' => 'Tindakan Subtotal Usang',
+        'harga' => 100000,
+        'jumlah_item' => 1,
+        'total' => 100000,
+        'diskon' => 0,
+        'sub_total' => 30000,
+        'status_lunas' => 'kurang bayar',
+        'status' => 1,
+        'created_at' => now('Asia/Jakarta'),
+    ]);
+
+    DoctorSchedule::create([
+        'id_dokter' => $this->doctorA->id,
+        'id_poliklinik' => $this->polyUmum->id,
+        'hari_praktik' => 'Jumat',
+        'index_hari' => 5,
+        'jam_mulai' => '08:00:00',
+        'jam_selesai' => '12:00:00',
+        'libur' => false,
+        'status' => ActiveFlag::Active,
+    ]);
+
+    $this->getJson(route('v1.patients.show', ['patient' => $this->patientB->id]))
+        ->assertOk()
+        ->assertJsonPath('data.has_unpaid_bills', true);
+
+    $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientB->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-18',
+        'admission_time' => '09:00:00',
+    ]))->assertUnprocessable();
+
+    // 10. Rincian historis tanpa header (id_billing = null, terhubung via id_visit) sebesar Rp60.000 tetap dihitung sebagai tunggakan
+    $staleDetail->update(['harga' => 40000, 'total' => 40000, 'sub_total' => 40000]);
+    BillingDetail::create([
+        'id_billing' => null,
+        'id_visit' => $latestVisitId,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-ORPHAN-60K',
+        'nama' => 'Tindakan Historis Tanpa Header',
+        'harga' => 60000,
+        'jumlah_item' => 1,
+        'total' => 60000,
+        'diskon' => 0,
+        'sub_total' => 60000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
+        'created_at' => now('Asia/Jakarta'),
+    ]);
+
+    $this->getJson(route('v1.patients.show', ['patient' => $this->patientB->id]))
+        ->assertOk()
+        ->assertJsonPath('data.has_unpaid_bills', true);
+
+    $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientB->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-18',
+        'admission_time' => '09:00:00',
+    ]))->assertUnprocessable();
 });

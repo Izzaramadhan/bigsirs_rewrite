@@ -7,7 +7,6 @@ use App\Actions\Billing\Support\BillingSupport;
 use App\Enums\GuarantorType;
 use App\Exceptions\BusinessRuleException;
 use App\Models\Billing\Billing;
-use App\Models\Billing\BillingDetail;
 use App\Models\Billing\BillingDetailDiscount;
 use App\Models\Billing\BillingPayment;
 use App\Models\Billing\BillingVisitState;
@@ -74,11 +73,7 @@ final class ProcessBillingPayment
                         throw new BusinessRuleException('Pembayaran hanya dapat diproses setelah seluruh komponen biaya dikonfirmasi.');
                     }
 
-                    $activeDetails = BillingDetail::query()
-                        ->whereIn('id_billing', $billingIds)
-                        ->where('status', 1)
-                        ->lockForUpdate()
-                        ->get();
+                    $activeDetails = $this->support->queryVisitActiveDetails($visit, $lockedBillings, true);
 
                     if ($activeDetails->isEmpty()) {
                         throw new BusinessRuleException('Tagihan tidak memiliki item rincian aktif.');

@@ -149,24 +149,40 @@ final class QueueNumberAllocator
             })
             ->whereRaw('EXISTS (
                 SELECT 1
-                FROM trx_billing AS tb_act
-                JOIN trx_billing_detail AS tbd ON tbd.id_billing = tb_act.id
-                WHERE tb_act.status = \'1\'
-                  AND tb_act.deleted_at IS NULL
-                  AND (tb_act.id_visit = trx_visit.id OR (tb_act.id_visit IS NULL AND tb_act.id_admisi = trx_admisi.id))
-                  AND tbd.status = 1
+                FROM trx_billing_detail AS tbd
+                WHERE tbd.status = 1
                   AND tbd.deleted_at IS NULL
+                  AND (tbd.id_visit IS NULL OR tbd.id_visit = trx_visit.id)
+                  AND (
+                      (tbd.id_billing IS NULL AND tbd.id_visit = trx_visit.id)
+                      OR EXISTS (
+                          SELECT 1
+                          FROM trx_billing AS tb_act
+                          WHERE tb_act.id = tbd.id_billing
+                            AND tb_act.status = \'1\'
+                            AND tb_act.deleted_at IS NULL
+                            AND (tb_act.id_visit = trx_visit.id OR (tb_act.id_visit IS NULL AND tb_act.id_admisi = trx_admisi.id))
+                      )
+                  )
             )')
             ->whereRaw('(
                 EXISTS (
                     SELECT 1
-                    FROM trx_billing AS tb_unp
-                    JOIN trx_billing_detail AS tbd ON tbd.id_billing = tb_unp.id
-                    WHERE tb_unp.status = \'1\'
-                      AND tb_unp.deleted_at IS NULL
-                      AND (tb_unp.id_visit = trx_visit.id OR (tb_unp.id_visit IS NULL AND tb_unp.id_admisi = trx_admisi.id))
-                      AND tbd.status = 1
+                    FROM trx_billing_detail AS tbd
+                    WHERE tbd.status = 1
                       AND tbd.deleted_at IS NULL
+                      AND (tbd.id_visit IS NULL OR tbd.id_visit = trx_visit.id)
+                      AND (
+                          (tbd.id_billing IS NULL AND tbd.id_visit = trx_visit.id)
+                          OR EXISTS (
+                              SELECT 1
+                              FROM trx_billing AS tb_unp
+                              WHERE tb_unp.id = tbd.id_billing
+                                AND tb_unp.status = \'1\'
+                                AND tb_unp.deleted_at IS NULL
+                                AND (tb_unp.id_visit = trx_visit.id OR (tb_unp.id_visit IS NULL AND tb_unp.id_admisi = trx_admisi.id))
+                          )
+                      )
                       AND tbd.harga IS NULL
                       AND (COALESCE(tbd.jumlah_item, 0) != 0 OR COALESCE(tbd.total, 0) <= 0)
                 )
@@ -174,21 +190,38 @@ final class QueueNumberAllocator
                     (
                         SELECT COALESCE(SUM(
                             CASE
+                                WHEN COALESCE(tbd.harga, 0) > 0 THEN
+                                    CASE
+                                        WHEN (ROUND(tbd.harga, 0) * (CASE WHEN COALESCE(tbd.jumlah_item, 1) > 1 THEN tbd.jumlah_item ELSE 1 END)) > COALESCE(tbd.diskon, 0)
+                                            THEN (ROUND(tbd.harga, 0) * (CASE WHEN COALESCE(tbd.jumlah_item, 1) > 1 THEN tbd.jumlah_item ELSE 1 END)) - COALESCE(tbd.diskon, 0)
+                                        ELSE 0
+                                    END
+                                WHEN COALESCE(tbd.total, 0) > 0 AND COALESCE(tbd.jumlah_item, 0) = 0 THEN
+                                    CASE
+                                        WHEN ROUND(tbd.total, 0) > COALESCE(tbd.diskon, 0)
+                                            THEN ROUND(tbd.total, 0) - COALESCE(tbd.diskon, 0)
+                                        ELSE 0
+                                    END
+                                WHEN tbd.harga IS NOT NULL THEN 0
                                 WHEN COALESCE(tbd.sub_total, 0) > 0 THEN COALESCE(tbd.sub_total, 0)
-                                WHEN COALESCE(tbd.harga, 0) > 0 AND (COALESCE(tbd.harga, 0) * (CASE WHEN COALESCE(tbd.jumlah_item, 1) > 1 THEN tbd.jumlah_item ELSE 1 END)) > COALESCE(tbd.diskon, 0)
-                                    THEN (COALESCE(tbd.harga, 0) * (CASE WHEN COALESCE(tbd.jumlah_item, 1) > 1 THEN tbd.jumlah_item ELSE 1 END)) - COALESCE(tbd.diskon, 0)
-                                WHEN tbd.harga IS NULL AND COALESCE(tbd.jumlah_item, 0) = 0 AND COALESCE(tbd.total, 0) > COALESCE(tbd.diskon, 0)
-                                    THEN COALESCE(tbd.total, 0) - COALESCE(tbd.diskon, 0)
                                 ELSE 0
                             END
                         ), 0)
-                        FROM trx_billing AS tb_sub
-                        JOIN trx_billing_detail AS tbd ON tbd.id_billing = tb_sub.id
-                        WHERE tb_sub.status = \'1\'
-                          AND tb_sub.deleted_at IS NULL
-                          AND (tb_sub.id_visit = trx_visit.id OR (tb_sub.id_visit IS NULL AND tb_sub.id_admisi = trx_admisi.id))
-                          AND tbd.status = 1
+                        FROM trx_billing_detail AS tbd
+                        WHERE tbd.status = 1
                           AND tbd.deleted_at IS NULL
+                          AND (tbd.id_visit IS NULL OR tbd.id_visit = trx_visit.id)
+                          AND (
+                              (tbd.id_billing IS NULL AND tbd.id_visit = trx_visit.id)
+                              OR EXISTS (
+                                  SELECT 1
+                                  FROM trx_billing AS tb_sub
+                                  WHERE tb_sub.id = tbd.id_billing
+                                    AND tb_sub.status = \'1\'
+                                    AND tb_sub.deleted_at IS NULL
+                                    AND (tb_sub.id_visit = trx_visit.id OR (tb_sub.id_visit IS NULL AND tb_sub.id_admisi = trx_admisi.id))
+                              )
+                          )
                     )
                     - (
                         SELECT COALESCE(SUM(CASE WHEN COALESCE(tb_d1.diskon, 0) > 0 THEN tb_d1.diskon ELSE 0 END), 0)

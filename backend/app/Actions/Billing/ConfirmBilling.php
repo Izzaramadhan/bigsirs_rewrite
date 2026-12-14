@@ -119,7 +119,14 @@ final class ConfirmBilling
                             'status_lunas' => 'sudah bayar',
                             'tgl_transaksi' => $now,
                         ]);
-                        BillingDetail::query()->whereIn('id_billing', $billingIds)->where('status', 1)->update(['status_lunas' => 'sudah bayar']);
+                        $detailIds = $activeDetails
+                            ->pluck('id')
+                            ->map(static fn (mixed $id): int => (int) $id)
+                            ->filter(static fn (int $id): bool => $id > 0)
+                            ->all();
+                        if ($detailIds !== []) {
+                            BillingDetail::query()->whereIn('id', $detailIds)->where('status', 1)->update(['status_lunas' => 'sudah bayar']);
+                        }
                         $visit->cek_lunas_visit = 'sudah bayar';
                         $visit->save();
                     }

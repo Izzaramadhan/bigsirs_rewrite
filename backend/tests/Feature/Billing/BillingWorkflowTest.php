@@ -1953,4 +1953,140 @@ it('mencegah penglipatan diskon historis saat cicilan, mempertahankan item yang 
         ->assertJsonPath('data.status', 'Dibayar Sebagian');
 
     expect((int) $detailInstallRev->fresh()->id_billing_detail_diskon)->toBe((int) $payment2->id_discount_record);
+
+    // 7. Fail-closed pra-migrasi penuh (kedua tautan exclusion_scope=null tanpa audit cancel_item maupun cancelled_bill_link_ids): item terkecuali tidak pernah ikut tertagih kembali
+    $admSeventh = Admission::create([
+        'id_pasien' => $this->patientTwo->id,
+        'id_jenis_asuransi' => $this->umum->id,
+        'waktu_admisi' => '2026-12-12 13:00:00',
+        'cara_masuk' => 'poliklinik',
+        'status' => ActiveFlag::Active,
+        'created_at' => '2026-12-12 13:00:00',
+    ]);
+    $visitSeventh = Visit::create([
+        'id_admisi' => $admSeventh->id,
+        'id_poliklinik' => $this->polyUmum->id,
+        'id_dokter' => $this->doctor->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Ya',
+        'cek_farmasi' => 'Tidak',
+        'cek_lunas_visit' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-12 13:00:00',
+    ]);
+    ProcedureOrder::create(['id_visit' => $visitSeventh->id, 'id_tindakan' => $procEx1->id, 'qty' => 1, 'diskon' => 0, 'group' => 'umum']);
+    ProcedureOrder::create(['id_visit' => $visitSeventh->id, 'id_tindakan' => $procEx2->id, 'qty' => 1, 'diskon' => 0, 'group' => 'umum']);
+
+    Auth::signIn($this->cashier, [Billing::MENU_LINK]);
+    $gen7 = $this->postJson("/api/v1/billings/{$visitSeventh->id}/generate")->assertOk();
+    $item7_100k = collect($gen7->json('data.items'))->firstWhere('code', 'TDK-EX-100');
+    $this->deleteJson("/api/v1/billings/{$visitSeventh->id}/items/{$item7_100k['billing_detail_id']}", ['reason' => 'Salah input'])->assertOk();
+    $this->postJson("/api/v1/billings/{$visitSeventh->id}/cancel", ['reason' => 'Salah input'])->assertOk();
+    BillingItemLink::query()->where('id_visit', $visitSeventh->id)->update(['exclusion_scope' => null]);
+    BillingAuditLog::query()->where('id_visit', $visitSeventh->id)->where('action', 'cancel_item')->delete();
+    BillingAuditLog::query()->where('id_visit', $visitSeventh->id)->where('action', 'cancel_bill')->update([
+        'after_values' => json_encode(['bill_status' => 'cancelled', 'status' => '0']),
+    ]);
+
+    $rebuilt7 = $this->postJson("/api/v1/billings/{$visitSeventh->id}/generate")
+        ->assertOk()
+        ->assertJsonPath('data.bill_status', 'open');
+    expect((int) $rebuilt7->json('data.net_total'))->toBe(0);
+
+    // 8. Rincian historis tanpa header (id_billing = null, id_visit = visit) ikut dihitung dan dilunasi di ProcessBillingPayment
+    $admEighth = Admission::create([
+        'id_pasien' => $this->patientTwo->id,
+        'id_jenis_asuransi' => $this->umum->id,
+        'waktu_admisi' => '2026-12-12 14:00:00',
+        'cara_masuk' => 'poliklinik',
+        'status' => ActiveFlag::Active,
+        'created_at' => '2026-12-12 14:00:00',
+    ]);
+    $visitEighth = Visit::create([
+        'id_admisi' => $admEighth->id,
+        'id_poliklinik' => $this->polyUmum->id,
+        'id_dokter' => $this->doctor->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Ya',
+        'cek_farmasi' => 'Tidak',
+        'cek_lunas_visit' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-12 14:00:00',
+    ]);
+    $hdrOrphan = Billing::create([
+        'id_admisi' => $admEighth->id,
+        'id_visit' => $visitEighth->id,
+        'no_invoice' => 'INV-ORPHAN-DETAIL',
+        'status_lunas' => 'belum bayar',
+        'diskon' => 0,
+        'status' => '1',
+        'created_at' => '2026-12-12 14:05:00',
+    ]);
+    BillingDetail::create([
+        'id_billing' => $hdrOrphan->id,
+        'id_visit' => $visitEighth->id,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-HDR-40K',
+        'nama' => 'Tindakan Header 40k',
+        'harga' => 40000,
+        'jumlah_item' => 1,
+        'total' => 40000,
+        'diskon' => 0,
+        'sub_total' => 40000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-12 14:05:00',
+    ]);
+    BillingDetail::create([
+        'id_billing' => null,
+        'id_visit' => $visitEighth->id,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-ORPH-60K',
+        'nama' => 'Tindakan Tanpa Header 60k',
+        'harga' => 60000,
+        'jumlah_item' => 1,
+        'total' => 60000,
+        'diskon' => 0,
+        'sub_total' => 60000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-12 14:05:00',
+    ]);
+
+    $this->postJson("/api/v1/billings/{$visitEighth->id}/confirm")
+        ->assertOk()
+        ->assertJsonPath('data.net_total', 100000)
+        ->assertJsonPath('data.remaining_balance', 100000);
+
+    $this->postJson("/api/v1/billings/{$visitEighth->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 40000,
+        'tendered_amount' => 40000,
+        'idempotency_key' => 'orphan-pay-40k',
+    ])->assertCreated()
+        ->assertJsonPath('data.net_total', 100000)
+        ->assertJsonPath('data.paid_amount', 40000)
+        ->assertJsonPath('data.remaining_balance', 60000)
+        ->assertJsonPath('data.status', 'Dibayar Sebagian');
+
+    $this->postJson("/api/v1/billings/{$visitEighth->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 60000,
+        'tendered_amount' => 60000,
+        'idempotency_key' => 'orphan-pay-60k',
+    ])->assertCreated()
+        ->assertJsonPath('data.net_total', 100000)
+        ->assertJsonPath('data.paid_amount', 100000)
+        ->assertJsonPath('data.remaining_balance', 0)
+        ->assertJsonPath('data.status', 'Lunas');
 });
