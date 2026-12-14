@@ -421,16 +421,32 @@ it('memisahkan identitas pencatat dan penerap ketika pengguna kedua menerapkan o
         'updated_at' => now(),
     ]);
 
-    // Simulasi upgrade dari database d332cdd: migrasi lama sudah sempat mengisi created_by = id_user pada data historis
+    $thirdUser = User::factory()->create(['nama' => 'Penerap Ketiga']);
+
+    // Catatan baru yang dibuat & diterapkan oleh petugas yang sama (recorder_verified = true) HARUS tetap mempertahankan pencatat
+    Auth::signIn($recorder, menus: [StockLog::OPNAME_MENU_LINK]);
+    $sameUserCountId = $this->postJson($base, [
+        'stock_id' => $fixtures['stockActive']->id,
+        'system_quantity' => 50,
+        'counted_quantity' => 48,
+        'notes' => 'Hitung dan terapkan satu petugas',
+    ])->assertCreated()->json('data.id');
+    $this->postJson($base.'/'.$sameUserCountId.'/apply', ['version' => 1])
+        ->assertOk()
+        ->assertJsonPath('data.recorder_id', $recorder->id)
+        ->assertJsonPath('data.applied_by_id', $recorder->id);
+
+    // Simulasi upgrade dari database d332cdd: catatan lama dibuat 101, salah diatribusikan ke 102 oleh migrasi d332cdd, lalu diterapkan 103
     $d332AppliedId = DB::table('lgs_stock_opname_counts')->insertGetId([
         'id_lgs_log_stok' => $stock->id,
         'system_quantity' => 11,
         'counted_quantity' => 10,
-        'notes' => 'Upgrade dari d332cdd diterapkan',
-        'version' => 2,
-        'id_user' => $applier->id,
+        'notes' => 'Upgrade dari d332cdd berantai',
+        'version' => 3,
+        'id_user' => $thirdUser->id,
         'created_by' => $applier->id,
-        'applied_by' => $applier->id,
+        'recorder_verified' => false,
+        'applied_by' => $thirdUser->id,
         'applied_at' => now(),
         'created_at' => now(),
         'updated_at' => now(),
@@ -443,6 +459,7 @@ it('memisahkan identitas pencatat dan penerap ketika pengguna kedua menerapkan o
         'version' => 2,
         'id_user' => $applier->id,
         'created_by' => $applier->id,
+        'recorder_verified' => false,
         'applied_by' => null,
         'applied_at' => null,
         'created_at' => now(),
@@ -454,6 +471,9 @@ it('memisahkan identitas pencatat dan penerap ketika pengguna kedua menerapkan o
 
     $migration0005 = require database_path('migrations/2026_12_14_000005_fix_legacy_stock_opname_recorder_attribution.php');
     $migration0005->up();
+
+    $migration0006 = require database_path('migrations/2026_12_14_000006_add_recorder_verified_to_stock_opname_counts.php');
+    $migration0006->up();
 
     $this->getJson($base.'/'.$legacyAppliedId)
         ->assertOk()
@@ -477,14 +497,20 @@ it('memisahkan identitas pencatat dan penerap ketika pengguna kedua menerapkan o
         ->assertOk()
         ->assertJsonPath('data.recorder_id', null)
         ->assertJsonPath('data.recorder_name', 'Tidak diketahui')
-        ->assertJsonPath('data.applied_by_id', $applier->id);
+        ->assertJsonPath('data.applied_by_id', $thirdUser->id);
 
     $this->getJson($base.'/'.$d332EditedDraftId)
         ->assertOk()
         ->assertJsonPath('data.recorder_id', null)
         ->assertJsonPath('data.recorder_name', 'Tidak diketahui');
 
-    // Catatan baru dua pengguna yang sudah terpisah tetap dipertahankan pasca-migrasi lanjutan
+    // Catatan satu petugas & dua pengguna dengan penanda terverifikasi tetap dipertahankan setelah migrasi lanjutan
+    $this->getJson($base.'/'.$sameUserCountId)
+        ->assertOk()
+        ->assertJsonPath('data.recorder_id', $recorder->id)
+        ->assertJsonPath('data.recorder_name', 'Petugas Pencatat')
+        ->assertJsonPath('data.applied_by_id', $recorder->id);
+
     $this->getJson($base.'/'.$id)
         ->assertOk()
         ->assertJsonPath('data.recorder_id', $recorder->id)

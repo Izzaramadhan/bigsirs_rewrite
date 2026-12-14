@@ -49,6 +49,7 @@ final class SaveInvoice
      *     tanggal: string,
      *     jatuh_tempo: string|null,
      *     due_date_provided?: bool,
+     *     tanggal_lunas?: string|null,
      *     lunas: int,
      *     tax_type: 'non_tax'|'ppn_11',
      *     keterangan: string|null,
@@ -74,10 +75,34 @@ final class SaveInvoice
             $prepared = $this->prepareItemsAndTotals($columns['tax_type'], $items);
 
             $isPaid = $columns['lunas'] === 1;
+            $invoiceDate = $columns['tanggal'];
+            $paidAt = null;
+            if ($isPaid) {
+                $today = Carbon::today()->toDateString();
+                $paidAt = $columns['tanggal_lunas'] ?? ($today < $invoiceDate ? $invoiceDate : $today);
+                if ($paidAt < $invoiceDate) {
+                    throw ValidationException::withMessages([
+                        'paid_at' => ['Tanggal pelunasan tidak boleh lebih awal dari tanggal faktur.'],
+                    ]);
+                }
+            } else {
+                $dueDate = $columns['jatuh_tempo'];
+                if ($dueDate === null || $dueDate === '') {
+                    throw ValidationException::withMessages([
+                        'due_date' => ['Tanggal jatuh tempo wajib diisi saat status Belum Lunas.'],
+                    ]);
+                }
+                if ($dueDate < $invoiceDate) {
+                    throw ValidationException::withMessages([
+                        'due_date' => ['Tanggal jatuh tempo tidak boleh lebih awal dari tanggal faktur.'],
+                    ]);
+                }
+            }
+
             $invoice = Invoice::create([
                 'nomor' => $columns['nomor'],
                 'id_supplier' => $supplier->id,
-                'tanggal' => $columns['tanggal'],
+                'tanggal' => $invoiceDate,
                 'jumlah' => $prepared['subtotal_gross'],
                 'diskon' => $prepared['total_discount'],
                 'ppn' => $prepared['ppn'],
@@ -86,7 +111,7 @@ final class SaveInvoice
                 'jatuh_tempo' => $isPaid ? null : $columns['jatuh_tempo'],
                 'keterangan' => $columns['keterangan'],
                 'status' => 1,
-                'tanggal_lunas' => $isPaid ? Carbon::today()->toDateString() : null,
+                'tanggal_lunas' => $paidAt,
                 'jumlah_bayar' => $isPaid ? $prepared['total_amount'] : 0.0,
             ]);
 
@@ -107,6 +132,7 @@ final class SaveInvoice
      *     tanggal: string,
      *     jatuh_tempo: string|null,
      *     due_date_provided?: bool,
+     *     tanggal_lunas?: string|null,
      *     lunas: int,
      *     tax_type: 'non_tax'|'ppn_11',
      *     keterangan: string|null,
@@ -269,6 +295,7 @@ final class SaveInvoice
      *     paid_amount: float|int|string,
      *     paid_at?: string|null,
      *     due_date?: string|null,
+     *     due_date_provided?: bool,
      *     notes?: string|null,
      * }  $data
      */
@@ -294,7 +321,9 @@ final class SaveInvoice
                         'paid_amount' => ['Jumlah pembayaran harus sama dengan total faktur untuk status Lunas.'],
                     ]);
                 }
-                $paidAt = isset($data['paid_at']) ? (string) $data['paid_at'] : Carbon::today()->toDateString();
+                $today = Carbon::today()->toDateString();
+                $defaultPaidAt = $invoiceDate !== null && $today < $invoiceDate ? $invoiceDate : $today;
+                $paidAt = isset($data['paid_at']) && $data['paid_at'] !== '' ? (string) $data['paid_at'] : $defaultPaidAt;
                 if ($invoiceDate !== null && $paidAt < $invoiceDate) {
                     throw ValidationException::withMessages([
                         'paid_at' => ['Tanggal pelunasan tidak boleh lebih awal dari tanggal faktur.'],
@@ -304,6 +333,7 @@ final class SaveInvoice
                 $invoice->lunas = 1;
                 $invoice->jumlah_bayar = $totalAmount;
                 $invoice->tanggal_lunas = $paidAt;
+                $invoice->jatuh_tempo = null;
             } else {
                 if ($totalAmount > 0 && $paidAmount >= $totalAmount) {
                     throw ValidationException::withMessages([
@@ -312,7 +342,15 @@ final class SaveInvoice
                 }
 
                 $dueDate = $data['due_date'] ?? null;
-                if ($dueDate !== null && $invoiceDate !== null && $dueDate < $invoiceDate) {
+                $effectiveDueDate = ($data['due_date_provided'] ?? false)
+                    ? $dueDate
+                    : ($dueDate ?? $invoice->formattedDueDate());
+                if ($effectiveDueDate === null || $effectiveDueDate === '') {
+                    throw ValidationException::withMessages([
+                        'due_date' => ['Tanggal jatuh tempo wajib diisi saat status pembayaran Belum Lunas.'],
+                    ]);
+                }
+                if ($invoiceDate !== null && $effectiveDueDate < $invoiceDate) {
                     throw ValidationException::withMessages([
                         'due_date' => ['Tanggal jatuh tempo tidak boleh lebih awal dari tanggal faktur.'],
                     ]);
@@ -321,9 +359,7 @@ final class SaveInvoice
                 $invoice->lunas = 0;
                 $invoice->jumlah_bayar = $paidAmount;
                 $invoice->tanggal_lunas = null;
-                if ($dueDate !== null) {
-                    $invoice->jatuh_tempo = $dueDate;
-                }
+                $invoice->jatuh_tempo = $effectiveDueDate;
             }
 
             if (array_key_exists('notes', $data) && $data['notes'] !== null) {

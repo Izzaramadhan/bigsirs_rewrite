@@ -21,8 +21,11 @@ final class StockOpnameCountResource extends JsonResource
             && $detail !== null && $detail->status === 1 && ! $detail->isDeleted();
         $isApplied = $count->applied_at !== null;
         $isUnprovenLegacy = $isApplied || (int) $count->version > 1;
-        $recorderId = $count->created_by ?? ($isUnprovenLegacy ? null : $count->id_user);
-        $recorderName = $count->created_by !== null
+        $hasVerifiedCreator = $count->created_by !== null && (bool) $count->recorder_verified;
+        $recorderId = $hasVerifiedCreator
+            ? $count->created_by
+            : ($isUnprovenLegacy ? null : $count->id_user);
+        $recorderName = $hasVerifiedCreator
             ? $count->creator?->nama
             : ($isUnprovenLegacy ? 'Tidak diketahui' : $count->editor?->nama);
 

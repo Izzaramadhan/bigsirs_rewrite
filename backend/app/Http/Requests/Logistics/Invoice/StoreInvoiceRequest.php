@@ -38,6 +38,11 @@ class StoreInvoiceRequest extends FormRequest
             $merge['due_date'] = null;
         }
 
+        if ($this->exists('paid_at') && is_string($this->input('paid_at'))) {
+            $trimmedPaidAt = trim($this->input('paid_at'));
+            $merge['paid_at'] = $trimmedPaidAt === '' ? null : $trimmedPaidAt;
+        }
+
         if ($this->has('items') && is_array($this->input('items'))) {
             $items = [];
             foreach ($this->input('items') as $index => $item) {
@@ -85,11 +90,17 @@ class StoreInvoiceRequest extends FormRequest
             $dueDateRules[] = 'after_or_equal:invoice_date';
         }
 
+        $paidAtRules = ['bail', 'nullable', 'date_format:Y-m-d'];
+        if ($isPaid && $this->filled('invoice_date')) {
+            $paidAtRules[] = 'after_or_equal:invoice_date';
+        }
+
         return [
             'invoice_number' => ['bail', 'required', 'string', 'max:50', $this->utf8Bmp(), $this->invoiceNumberUniqueRule()],
             'invoice_date' => ['bail', 'required', 'date_format:Y-m-d'],
             'status' => ['bail', 'required', 'string', Rule::in(['Lunas', 'Belum Lunas'])],
             'due_date' => $dueDateRules,
+            'paid_at' => $paidAtRules,
             'supplier_id' => ['bail', 'required', 'integer', SimrsRule::exists(Supplier::class)->where('status', 1)],
             'warehouse_id' => ['bail', 'required', 'integer', SimrsRule::exists(Warehouse::class)->where('status', ActiveFlag::Active->value)],
             'tax_type' => ['bail', 'required', 'string', Rule::in(['non_tax', 'ppn_11'])],
@@ -163,6 +174,8 @@ class StoreInvoiceRequest extends FormRequest
             'due_date.required' => 'Tanggal jatuh tempo wajib diisi saat status Belum Lunas.',
             'due_date.date_format' => 'Tanggal jatuh tempo harus berformat YYYY-MM-DD.',
             'due_date.after_or_equal' => 'Tanggal jatuh tempo tidak boleh lebih awal dari tanggal faktur.',
+            'paid_at.date_format' => 'Tanggal pelunasan harus berformat YYYY-MM-DD.',
+            'paid_at.after_or_equal' => 'Tanggal pelunasan tidak boleh lebih awal dari tanggal faktur.',
             'supplier_id.required' => 'Supplier wajib dipilih.',
             'supplier_id.exists' => 'Supplier tidak ditemukan atau sudah tidak aktif.',
             'warehouse_id.required' => 'Gudang penerima wajib dipilih.',
@@ -194,6 +207,7 @@ class StoreInvoiceRequest extends FormRequest
      *     tanggal: string,
      *     jatuh_tempo: string|null,
      *     due_date_provided?: bool,
+     *     tanggal_lunas?: string|null,
      *     lunas: int,
      *     tax_type: 'non_tax'|'ppn_11',
      *     keterangan: string|null,
@@ -214,6 +228,7 @@ class StoreInvoiceRequest extends FormRequest
                 ? null
                 : ($dueDate !== null ? (string) $dueDate : null),
             'due_date_provided' => $this->exists('due_date'),
+            'tanggal_lunas' => $isPaid && isset($validated['paid_at']) ? (string) $validated['paid_at'] : null,
             'lunas' => $isPaid ? 1 : 0,
             'tax_type' => $validated['tax_type'],
             'keterangan' => $validated['notes'] ?? null,

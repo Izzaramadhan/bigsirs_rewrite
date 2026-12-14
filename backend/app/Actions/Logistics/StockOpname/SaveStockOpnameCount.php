@@ -27,6 +27,7 @@ final class SaveStockOpnameCount
                 'id_lgs_log_stok' => $stock->id,
                 'version' => 1,
                 'created_by' => Editor::id(),
+                'recorder_verified' => true,
             ]);
         }, 5);
     }

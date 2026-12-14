@@ -931,4 +931,62 @@ it('memperbarui pembayaran faktur belum lunas menjadi lunas serta mendukung kore
             'expired_date' => '2028-12-31',
         ]],
     ])->assertUnprocessable()->assertJsonValidationErrors(['due_date']);
+
+    // 6d. Tambah Faktur Lunas bertanggal masa depan (2026-12-21) harus memiliki paid_at >= invoice_date dan menolak paid_at lebih awal
+    $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => 'FKT-DATE-03-BAD',
+        'invoice_date' => '2026-12-21',
+        'paid_at' => '2026-12-14',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 5,
+            'price' => 1000,
+            'discount_type' => 'nominal',
+            'discount' => 0,
+            'margin' => 0.2,
+            'batch_number' => 'BATCH-D3',
+            'expired_date' => '2028-12-31',
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['paid_at']);
+
+    $futurePaidRes = $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => 'FKT-DATE-03',
+        'invoice_date' => '2026-12-21',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 5,
+            'price' => 1000,
+            'discount_type' => 'nominal',
+            'discount' => 0,
+            'margin' => 0.2,
+            'batch_number' => 'BATCH-D3',
+            'expired_date' => '2028-12-31',
+        ]],
+    ])->assertCreated();
+    expect($futurePaidRes->json('data.paid_at'))->toBeGreaterThanOrEqual('2026-12-21');
+
+    // 6e. Perbarui Pembayaran mengubah Lunas -> Belum Lunas (Rp4.000 dari Rp5.000) wajib menyertakan due_date >= invoice_date
+    $futurePaidId = $futurePaidRes->json('data.id');
+    $this->patchJson(route('v1.logistics.invoices.payment', $futurePaidId), [
+        'status' => 'Belum Lunas',
+        'paid_amount' => 4000,
+    ])->assertUnprocessable()->assertJsonValidationErrors(['due_date']);
+
+    $this->patchJson(route('v1.logistics.invoices.payment', $futurePaidId), [
+        'status' => 'Belum Lunas',
+        'paid_amount' => 4000,
+        'due_date' => '2026-12-28',
+    ])->assertOk()
+        ->assertJsonPath('data.status', 'Belum Lunas')
+        ->assertJsonPath('data.paid_amount', 4000)
+        ->assertJsonPath('data.due_date', '2026-12-28')
+        ->assertJsonPath('data.paid_at', null);
 });

@@ -113,8 +113,24 @@ const handlePaymentSubmit = () => {
     localActionError.value = 'Nominal pembayaran tidak boleh melebihi total faktur.';
     return;
   }
-  if (paymentForm.status === 'Lunas' && !paymentForm.paidAt) {
-    paymentForm.paidAt = todayYmd();
+  const invDate = props.invoice?.invoiceDate ? String(props.invoice.invoiceDate).slice(0, 10) : null;
+  if (paymentForm.status === 'Lunas') {
+    if (!paymentForm.paidAt) {
+      paymentForm.paidAt = todayYmd();
+    }
+    if (invDate && paymentForm.paidAt < invDate) {
+      localActionError.value = 'Tanggal pelunasan tidak boleh lebih awal dari tanggal faktur.';
+      return;
+    }
+  } else {
+    if (!paymentForm.dueDate) {
+      localActionError.value = 'Tanggal jatuh tempo wajib diisi saat status pembayaran Belum Lunas.';
+      return;
+    }
+    if (invDate && paymentForm.dueDate < invDate) {
+      localActionError.value = 'Tanggal jatuh tempo tidak boleh lebih awal dari tanggal faktur.';
+      return;
+    }
   }
   emit('update-payment', {
     status: paymentForm.status,
@@ -372,6 +388,7 @@ const handlePaymentSubmit = () => {
                     v-model="paymentForm.dueDate"
                     type="date"
                     class="field-control"
+                    required
                   />
                 </div>
               </div>

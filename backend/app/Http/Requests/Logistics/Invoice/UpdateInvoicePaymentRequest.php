@@ -19,6 +19,14 @@ final class UpdateInvoicePaymentRequest extends FormRequest
 
         if ($this->input('status') === 'Lunas') {
             $merge['due_date'] = null;
+        } elseif ($this->exists('due_date') && is_string($this->input('due_date'))) {
+            $trimmedDue = trim($this->input('due_date'));
+            $merge['due_date'] = $trimmedDue === '' ? null : $trimmedDue;
+        }
+
+        if ($this->exists('paid_at') && is_string($this->input('paid_at'))) {
+            $trimmedPaid = trim($this->input('paid_at'));
+            $merge['paid_at'] = $trimmedPaid === '' ? null : $trimmedPaid;
         }
 
         if ($merge !== []) {
@@ -50,6 +58,30 @@ final class UpdateInvoicePaymentRequest extends FormRequest
             'paid_at.required_if' => 'Tanggal pelunasan wajib diisi saat status Lunas.',
             'paid_at.date_format' => 'Tanggal pelunasan harus berformat YYYY-MM-DD.',
             'due_date.date_format' => 'Tanggal jatuh tempo harus berformat YYYY-MM-DD.',
+        ];
+    }
+
+    /**
+     * @return array{
+     *     status: string,
+     *     paid_amount: float|int|string,
+     *     paid_at: string|null,
+     *     due_date: string|null,
+     *     due_date_provided: bool,
+     *     notes: string|null,
+     * }
+     */
+    public function toPaymentData(): array
+    {
+        $validated = $this->validated();
+
+        return [
+            'status' => (string) $validated['status'],
+            'paid_amount' => $validated['paid_amount'],
+            'paid_at' => isset($validated['paid_at']) ? (string) $validated['paid_at'] : null,
+            'due_date' => isset($validated['due_date']) ? (string) $validated['due_date'] : null,
+            'due_date_provided' => $this->exists('due_date'),
+            'notes' => isset($validated['notes']) ? (string) $validated['notes'] : null,
         ];
     }
 

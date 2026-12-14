@@ -479,6 +479,13 @@ describe('Logistics Faktur (Invoice) Module', () => {
       });
 
       await wrapper.findAll('button').find((b) => b.text() === 'Perbarui Pembayaran').trigger('click');
+
+      // Submitting Belum Lunas without dueDate must fail validation
+      await wrapper.get('#payment-due-date').setValue('');
+      await wrapper.find('#invoice-payment-form').trigger('submit');
+      expect(wrapper.emitted('update-payment')).toBeFalsy();
+      expect(wrapper.text()).toContain('Tanggal jatuh tempo wajib diisi saat status pembayaran Belum Lunas.');
+
       await wrapper.find('button.btn-quick-settle').trigger('click');
       await wrapper.find('#invoice-payment-form').trigger('submit');
 

@@ -22,6 +22,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int $version
  * @property int $id_user
  * @property int|null $created_by
+ * @property bool $recorder_verified
  * @property int|null $applied_by
  * @property CarbonInterface|null $applied_at
  * @property CarbonInterface|null $created_at
@@ -32,7 +33,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read User|null $applier
  */
 #[Table('lgs_stock_opname_counts')]
-#[Fillable(['id_lgs_log_stok', 'system_quantity', 'counted_quantity', 'notes', 'version', 'created_by', 'applied_by', 'applied_at'])]
+#[Fillable(['id_lgs_log_stok', 'system_quantity', 'counted_quantity', 'notes', 'version', 'created_by', 'recorder_verified', 'applied_by', 'applied_at'])]
 final class StockOpnameCount extends Model implements MarksDeletedRows
 {
     use HasDeletedMarker, TracksEditor;
@@ -54,6 +55,7 @@ final class StockOpnameCount extends Model implements MarksDeletedRows
             'version' => 'integer',
             'id_user' => 'integer',
             'created_by' => 'integer',
+            'recorder_verified' => 'boolean',
             'applied_by' => 'integer',
             'applied_at' => 'datetime',
         ];

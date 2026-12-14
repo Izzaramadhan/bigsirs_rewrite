@@ -51,10 +51,7 @@ final class InvoiceController
 
     public function updatePayment(UpdateInvoicePaymentRequest $request, Invoice $invoice, SaveInvoice $save): InvoiceResource
     {
-        /** @var array{status: string, paid_amount: float|int|string, paid_at?: string|null, due_date?: string|null, notes?: string|null} $validated */
-        $validated = $request->validated();
-
-        return InvoiceResource::make($save->updatePayment($invoice->id, $validated));
+        return InvoiceResource::make($save->updatePayment($invoice->id, $request->toPaymentData()));
     }
 
     public function destroy(Invoice $invoice, SaveInvoice $save): Response

@@ -12,16 +12,8 @@ return new class extends Migration
             return;
         }
 
-        // Bersihkan atribusi historis ambigu yang terisi id_user terakhir oleh migrasi sebelumnya (d332cdd)
-        DB::table('lgs_stock_opname_counts')
-            ->whereNotNull('created_by')
-            ->whereColumn('created_by', 'id_user')
-            ->where(static function ($query): void {
-                $query->whereNotNull('applied_at')
-                    ->orWhere('version', '>', 1);
-            })
-            ->update(['created_by' => null]);
-
+        // Jangan hapus created_by berbasis perbandingan dengan id_user (berisiko menghapus pembuat 1-user atau meloloskan backfill berantai).
+        // Penandaan sumber terverifikasi ditangani secara eksplisit oleh kolom recorder_verified.
         DB::table('lgs_stock_opname_counts')
             ->whereNotNull('applied_at')
             ->whereNull('applied_by')
