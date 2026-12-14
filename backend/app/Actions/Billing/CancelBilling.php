@@ -8,7 +8,6 @@ use App\Exceptions\BusinessRuleException;
 use App\Models\Billing\Billing;
 use App\Models\Billing\BillingDetail;
 use App\Models\Billing\BillingItemLink;
-use App\Models\Billing\BillingPayment;
 use App\Models\Billing\BillingVisitState;
 use App\Models\User;
 
@@ -55,13 +54,7 @@ final class CancelBilling
                 throw new BusinessRuleException('Tagihan kunjungan sudah tidak aktif.');
             }
 
-            $hasPostedPayment = BillingPayment::query()
-                ->where('id_billing', $billing->id)
-                ->where('status', BillingPayment::STATUS_POSTED)
-                ->lockForUpdate()
-                ->exists();
-
-            if ($hasPostedPayment || (int) ($billing->bayar ?? 0) > 0 || strtolower((string) $billing->status_lunas) === 'sudah bayar') {
+            if ($this->support->hasRecordedPayment($billing) || strtolower((string) $billing->status_lunas) === 'sudah bayar') {
                 throw new BusinessRuleException('Tagihan yang sudah dibayar tidak dapat dibatalkan langsung. Lakukan pembalikan pembayaran terlebih dahulu.');
             }
 

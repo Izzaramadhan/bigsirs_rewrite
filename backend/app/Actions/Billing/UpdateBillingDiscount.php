@@ -60,7 +60,7 @@ final class UpdateBillingDiscount
             if ($state instanceof BillingVisitState && $state->bill_status === BillingVisitState::STATUS_CONFIRMED) {
                 throw new BusinessRuleException('Diskon tagihan tidak dapat diubah setelah komponen tagihan dikonfirmasi.');
             }
-            if ((int) ($billing->bayar ?? 0) > 0 || strtolower((string) $billing->status_lunas) === 'sudah bayar') {
+            if ($this->support->hasRecordedPayment($billing) || strtolower((string) $billing->status_lunas) === 'sudah bayar') {
                 throw new BusinessRuleException('Tagihan yang sudah memiliki pembayaran tidak boleh diubah diskonnya secara langsung.');
             }
 

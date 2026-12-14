@@ -81,7 +81,7 @@ final class UpdateBillingItem
             if ($state instanceof BillingVisitState && $state->bill_status === BillingVisitState::STATUS_CONFIRMED) {
                 throw new BusinessRuleException('Komponen pada tagihan yang sudah dikonfirmasi tidak dapat dikoreksi sebelum pembatalan konfirmasi/pembalikan.');
             }
-            if (($billing instanceof Billing && (int) ($billing->bayar ?? 0) > 0) || strtolower((string) ($detail->status_lunas ?? '')) === 'sudah bayar') {
+            if (($billing instanceof Billing && $this->support->hasRecordedPayment($billing)) || strtolower((string) ($detail->status_lunas ?? '')) === 'sudah bayar') {
                 throw new BusinessRuleException('Komponen tagihan yang sudah memiliki pembayaran tidak boleh diubah langsung.');
             }
 

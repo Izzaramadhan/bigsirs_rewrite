@@ -4,6 +4,7 @@ namespace App\Actions\Billing;
 
 use App\Actions\Billing\Support\BillingAuthorizer;
 use App\Actions\Billing\Support\BillingSupport;
+use App\Enums\GuarantorType;
 use App\Exceptions\BusinessRuleException;
 use App\Models\Billing\Billing;
 use App\Models\Billing\BillingDetail;
@@ -153,6 +154,18 @@ final class ProcessBillingPayment
                     $remainingBefore = max(0, $netTotal - $postedPaid);
                     if ($remainingBefore <= 0 || strtolower((string) $billing->status_lunas) === 'sudah bayar') {
                         throw new BusinessRuleException('Tagihan kunjungan ini sudah lunas.');
+                    }
+
+                    $guarantor = $visit->admission?->guarantor;
+                    $guarantorType = 'UMUM';
+                    if ($guarantor !== null) {
+                        $guarantorType = $guarantor->type instanceof GuarantorType
+                            ? $guarantor->type->value
+                            : (string) ($guarantor->jenis_asuransi ?: 'UMUM');
+                    }
+
+                    if ($state->guarantor_claim_status === BillingVisitState::CLAIM_VERIFIED && strtoupper($guarantorType) !== 'UMUM') {
+                        throw new BusinessRuleException('Seluruh sisa tagihan sudah dialokasikan ke penjamin terverifikasi (kewajiban pasien Rp 0).');
                     }
 
                     $amount = (int) $payload['amount'];

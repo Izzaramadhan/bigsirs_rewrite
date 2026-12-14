@@ -144,14 +144,19 @@ const canModifyBeforeConfirm = computed(() => {
   )
 })
 
+const hasUnsyncedOrders = computed(() =>
+  Number(props.bill?.reconciliation?.unbilled_source_count ?? 0) > 0 ||
+  Number(props.bill?.unbilled_priced_count ?? 0) > 0,
+)
+
 const canGenerateOrSync = computed(() => {
   const writePerm = props.bill?.permissions?.can_write !== false
+  const isCancelled = props.bill?.bill_status === 'cancelled'
   return (
     writePerm &&
     !props.bill?.needs_reconciliation &&
-    props.bill?.bill_status !== 'cancelled' &&
     props.bill?.status !== 'Lunas' &&
-    (Number(props.bill?.unbilled_priced_count) > 0 || !props.bill?.billing_id)
+    (isCancelled || !props.bill?.billing_id || hasUnsyncedOrders.value)
   )
 })
 </script>
@@ -160,6 +165,9 @@ const canGenerateOrSync = computed(() => {
   <div class="space-y-5">
     <BaseAlert v-if="bill.bill_status === 'cancelled'" tone="danger">
       <strong>Tagihan Dibatalkan:</strong> {{ bill.cancellation_reason || 'Tagihan dibatalkan kasir.' }}
+    </BaseAlert>
+    <BaseAlert v-else-if="hasUnsyncedOrders && serverSummary.unpriced_item_count > 0" tone="info">
+      Terdapat <strong>{{ props.bill?.reconciliation?.unbilled_source_count ?? serverSummary.unpriced_item_count }} order klinis</strong> (termasuk komponen belum bertarif) yang belum masuk snapshot tagihan. Klik <strong>Sinkronkan Order ke Tagihan</strong> terlebih dahulu agar tarif dapat dikoreksi.
     </BaseAlert>
     <BaseAlert v-else-if="serverSummary.unpriced_item_count > 0" tone="warning">
       Terdapat <strong>{{ serverSummary.unpriced_item_count }} komponen tagihan</strong> yang belum memiliki tarif valid. Silakan atur harga melalui <strong>Koreksi Item</strong> atau kecualikan item sebelum mengonfirmasi tagihan.
@@ -385,7 +393,7 @@ const canGenerateOrSync = computed(() => {
           @click="emit('generate-bill')"
         >
           <RefreshCw class="size-4" aria-hidden="true" />
-          <span>{{ bill.billing_id ? 'Sinkronkan Order ke Tagihan' : 'Bentuk Tagihan' }}</span>
+          <span>{{ bill.bill_status === 'cancelled' ? 'Bentuk Ulang Tagihan' : bill.billing_id ? 'Sinkronkan Order ke Tagihan' : 'Bentuk Tagihan' }}</span>
         </BaseButton>
 
         <BaseButton

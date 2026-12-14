@@ -6,6 +6,7 @@ use App\Enums\PolyclinicServiceType;
 use App\Models\Admission\Admission;
 use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
+use App\Models\Billing\Billing;
 use App\Models\Billing\BillingVisitState;
 use App\Models\Examination\VitalSign;
 use App\Models\MasterData\Doctor;
@@ -354,7 +355,7 @@ it('mencegah kunjungan ganda aktif, tagihan belum lunas, dokter di luar jadwal, 
         'admission_date' => '2026-12-14',
     ]))->assertUnprocessable()->assertJsonValidationErrors(['doctor_id']);
 
-    // Buat admisi pertama untuk patientA (status lunas = 'belum bayar')
+    // Buat admisi pertama untuk patientA (belum ada tagihan / 0 trx_billing)
     $created = $this->postJson(route('v1.admissions.store'), admissionPayload([
         'patient_id' => $this->patientA->id,
         'polyclinic_id' => $this->polyUmum->id,
@@ -362,12 +363,34 @@ it('mencegah kunjungan ganda aktif, tagihan belum lunas, dokter di luar jadwal, 
         'guarantor_id' => $this->umum->id,
     ]))->assertCreated();
 
-    // Patient detail menandai has_unpaid_bills = true
+    $visit1Id = (int) $created->json('data.visit_id');
+
+    // Dengan 0 tagihan, patientA tidak dianggap menunggak dan dapat mendaftar ke poli lain pada hari yang sama
     $this->getJson(route('v1.patients.show', ['patient' => $this->patientA->id]))
         ->assertOk()
-        ->assertJsonPath('data.has_unpaid_bills', true);
+        ->assertJsonPath('data.has_unpaid_bills', false);
 
-    // Kunjungan ganda pada poli & tanggal yang sama ditolak 422
+    DoctorSchedule::create([
+        'id_dokter' => $this->doctorB->id,
+        'id_poliklinik' => $this->polyGigi->id,
+        'hari_praktik' => 'Senin',
+        'index_hari' => 1,
+        'jam_mulai' => '08:00:00',
+        'jam_selesai' => '12:00:00',
+        'libur' => false,
+        'status' => ActiveFlag::Active,
+    ]);
+
+    $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientA->id,
+        'polyclinic_id' => $this->polyGigi->id,
+        'doctor_id' => $this->doctorB->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-14',
+        'admission_time' => '09:30:00',
+    ]))->assertCreated();
+
+    // Kunjungan ganda pada poli & tanggal yang sama tetap ditolak 422
     $this->postJson(route('v1.admissions.store'), admissionPayload([
         'patient_id' => $this->patientA->id,
         'polyclinic_id' => $this->polyUmum->id,
@@ -375,7 +398,20 @@ it('mencegah kunjungan ganda aktif, tagihan belum lunas, dokter di luar jadwal, 
         'guarantor_id' => $this->umum->id,
     ]))->assertUnprocessable()->assertJsonValidationErrors(['polyclinic_id']);
 
-    // Kunjungan ke poli lain saat tagihan belum lunas juga ditolak 422
+    // Begitu kunjungan pertama memiliki tagihan aktif belum lunas -> has_unpaid_bills = true & admisi baru hari berikut ditolak 422
+    $unpaidBill = Billing::create([
+        'id_admisi' => (int) $created->json('data.id'),
+        'id_visit' => $visit1Id,
+        'no_invoice' => 'INV-UNPAID-01',
+        'status_lunas' => 'belum bayar',
+        'status' => '1',
+        'created_at' => now('Asia/Jakarta'),
+    ]);
+
+    $this->getJson(route('v1.patients.show', ['patient' => $this->patientA->id]))
+        ->assertOk()
+        ->assertJsonPath('data.has_unpaid_bills', true);
+
     $this->postJson(route('v1.admissions.store'), admissionPayload([
         'patient_id' => $this->patientA->id,
         'polyclinic_id' => $this->polyGigi->id,
@@ -385,9 +421,10 @@ it('mencegah kunjungan ganda aktif, tagihan belum lunas, dokter di luar jadwal, 
         'admission_time' => '09:30:00',
     ]))->assertUnprocessable()->assertJsonValidationErrors(['patient_id']);
 
-    // Setelah kunjungan pertama dilunasi, pendaftaran berikutnya di hari berbeda diperbolehkan
+    // Setelah tagihan pertama dilunasi, pendaftaran berikutnya diperbolehkan
+    $unpaidBill->update(['status_lunas' => 'sudah bayar']);
     DB::table('trx_visit')
-        ->where('id', (int) $created->json('data.visit_id'))
+        ->where('id', $visit1Id)
         ->update(['cek_lunas_visit' => 'sudah bayar']);
 
     $this->postJson(route('v1.admissions.store'), admissionPayload([
@@ -858,4 +895,30 @@ it('mengecualikan tagihan dibatalkan dan klaim penjamin terverifikasi dari bloki
         'admission_date' => '2026-12-16',
         'admission_time' => '09:00:00',
     ]))->assertCreated();
+
+    // 4. Header tagihan lama aktif yang hanya tertaut via id_admisi (id_visit NULL) wajib memblokir pembatalan admisi (P0-07)
+    $admLegacyBill = $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientB->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-16',
+        'admission_time' => '09:00:00',
+    ]))->assertCreated();
+
+    $admLegacyBillId = (int) $admLegacyBill->json('data.id');
+    Billing::create([
+        'id_admisi' => $admLegacyBillId,
+        'id_visit' => null,
+        'no_invoice' => 'INV-LGC-ONLY-ADM',
+        'status_lunas' => 'belum bayar',
+        'status' => '1',
+        'created_at' => now('Asia/Jakarta'),
+    ]);
+
+    $this->postJson(route('v1.admissions.cancel', ['admission' => $admLegacyBillId]), [
+        'reason' => 'Uji batal admisi dengan tagihan id_admisi saja',
+    ])->assertUnprocessable();
+
+    $this->assertDatabaseHas('trx_admisi', ['id' => $admLegacyBillId, 'status' => '1']);
 });

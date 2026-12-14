@@ -7,7 +7,6 @@ use App\Actions\Billing\Support\BillingSupport;
 use App\Exceptions\BusinessRuleException;
 use App\Models\Billing\Billing;
 use App\Models\Billing\BillingItemLink;
-use App\Models\Billing\BillingPayment;
 use App\Models\Billing\BillingVisitState;
 use App\Models\User;
 
@@ -63,13 +62,7 @@ final class ReopenBilling
                 throw new BusinessRuleException('Hanya tagihan berstatus Komponen Terkonfirmasi yang dapat dibuka ulang.');
             }
 
-            $hasPostedPayment = BillingPayment::query()
-                ->where('id_billing', $billing->id)
-                ->where('status', BillingPayment::STATUS_POSTED)
-                ->lockForUpdate()
-                ->exists();
-
-            if ($hasPostedPayment || (int) ($billing->bayar ?? 0) > 0) {
+            if ($this->support->hasRecordedPayment($billing)) {
                 throw new BusinessRuleException('Tagihan yang sudah memiliki pembayaran tidak dapat dibuka ulang. Balikkan pembayaran terlebih dahulu.');
             }
 

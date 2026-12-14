@@ -9,6 +9,7 @@ use App\Models\Billing\Billing;
 use App\Models\Billing\BillingDetailDiscount;
 use App\Models\Billing\BillingPayment;
 use App\Models\User;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 
 /**
@@ -60,6 +61,10 @@ final class ReverseBillingPayment
 
                     if ($payment->isOpeningBalance()) {
                         throw new BusinessRuleException('Catatan saldo awal historis tidak dapat dibalikkan.');
+                    }
+
+                    if ((int) $payment->id_user > 0 && (int) $payment->id_user === (int) $actor->id) {
+                        throw new AuthorizationException('Pemisahan kewenangan: kasir yang menerima pembayaran tidak dapat membalikkan transaksinya sendiri.');
                     }
 
                     $billing = Billing::query()

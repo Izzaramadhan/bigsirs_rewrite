@@ -263,6 +263,11 @@ final class BillingReconciler
             && $unpricedCount === 0
             && $unbilledPricedCount === 0;
 
+        $isGuarantorVerified = $visitState?->guarantor_claim_status === BillingVisitState::CLAIM_VERIFIED
+            && strtoupper($guarantorType) !== 'UMUM';
+        $guarantorAmount = $isGuarantorVerified ? $remainingBalance : 0;
+        $patientResponsibility = $isGuarantorVerified ? 0 : $remainingBalance;
+
         $canPay = ! $readOnlyContext
             && ! $needsReconciliation
             && ! $isCancelledBill
@@ -270,7 +275,7 @@ final class BillingReconciler
             && $primaryBilling !== null
             && $unpricedCount === 0
             && $unbilledPricedCount === 0
-            && $remainingBalance > 0;
+            && $patientResponsibility > 0;
 
         $canCancelBill = ! $readOnlyContext
             && ! $needsReconciliation
@@ -284,11 +289,6 @@ final class BillingReconciler
             && $isConfirmedBill
             && $primaryBilling !== null
             && $recordedPaidAmount === 0;
-
-        $isGuarantorVerified = $visitState?->guarantor_claim_status === BillingVisitState::CLAIM_VERIFIED
-            && strtoupper($guarantorType) !== 'UMUM';
-        $guarantorAmount = $isGuarantorVerified ? $remainingBalance : 0;
-        $patientResponsibility = $isGuarantorVerified ? 0 : $remainingBalance;
 
         $authUser = auth()->user();
         $permissions = $readOnlyContext
@@ -410,6 +410,11 @@ final class BillingReconciler
                 'status' => $p->status,
                 'is_opening_balance' => $p->isOpeningBalance(),
                 'can_print_receipt' => ! $p->isOpeningBalance() && $p->status === BillingPayment::STATUS_POSTED,
+                'can_reverse' => ! $readOnlyContext
+                    && ! $p->isOpeningBalance()
+                    && $p->status === BillingPayment::STATUS_POSTED
+                    && $permissions['can_reverse']
+                    && (! $authUser instanceof User || (int) $p->id_user !== (int) $authUser->id),
                 'cashier_name' => $p->cashier_name,
                 'reversed_at' => $p->reversed_at?->format('Y-m-d H:i:s'),
                 'reversed_by_name' => $p->reversedByUser?->nama,

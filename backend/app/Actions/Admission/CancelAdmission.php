@@ -56,6 +56,18 @@ final class CancelAdmission
                     ->lockForUpdate()
                     ->get();
 
+                $hasActiveAdmissionBilling = Billing::query()
+                    ->where('id_admisi', $admission->id)
+                    ->where('status', '1')
+                    ->lockForUpdate()
+                    ->exists();
+
+                if ($hasActiveAdmissionBilling) {
+                    throw ValidationException::withMessages([
+                        'admission' => ['Admisi tidak dapat dibatalkan karena masih memiliki tagihan aktif pada kunjungan terkait.'],
+                    ]);
+                }
+
                 foreach ($visits as $visit) {
                     if (! $visit->canCancel() || $this->hasClinicalOrBillingActivity($visit)) {
                         throw ValidationException::withMessages([
@@ -81,6 +93,18 @@ final class CancelAdmission
                         'status' => ['from' => 'Aktif', 'to' => 'Batal'],
                     ],
                 ]);
+
+                $hasActiveAdmissionBilling = Billing::query()
+                    ->where('id_admisi', $admission->id)
+                    ->where('status', '1')
+                    ->lockForUpdate()
+                    ->exists();
+
+                if ($hasActiveAdmissionBilling) {
+                    throw ValidationException::withMessages([
+                        'admission' => ['Admisi tidak dapat dibatalkan karena masih memiliki tagihan aktif pada kunjungan terkait.'],
+                    ]);
+                }
 
                 foreach ($visits as $visit) {
                     $visit->update(['status' => 0]);
@@ -118,6 +142,7 @@ final class CancelAdmission
             || VkProcedureLog::query()->where('id_visit', $visitId)->where('status', 1)->lockForUpdate()->exists()
             || SurgeryReport::query()->where('id_visit', $visitId)->where('status', 1)->lockForUpdate()->exists()
             || Billing::query()->where('id_visit', $visitId)->where('status', '1')->lockForUpdate()->exists()
+            || Billing::query()->where('id_admisi', $visit->id_admisi)->where('status', '1')->lockForUpdate()->exists()
             || BillingPayment::query()->where('id_visit', $visitId)->where('status', BillingPayment::STATUS_POSTED)->lockForUpdate()->exists();
     }
 }

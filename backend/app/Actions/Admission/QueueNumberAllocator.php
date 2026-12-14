@@ -12,6 +12,7 @@ use App\Models\Scopes\NotDeletedScope;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
@@ -120,6 +121,13 @@ final class QueueNumberAllocator
     {
         $query = DB::table('trx_visit')
             ->join('trx_admisi', 'trx_admisi.id', '=', 'trx_visit.id_admisi')
+            ->join('trx_billing as tb', function (JoinClause $join): void {
+                $join->on('tb.id_visit', '=', 'trx_visit.id')
+                    ->orOn(function (JoinClause $legacy): void {
+                        $legacy->on('tb.id_admisi', '=', 'trx_admisi.id')
+                            ->whereNull('tb.id_visit');
+                    });
+            })
             ->leftJoin('billing_visit_states as bvs', 'bvs.id_visit', '=', 'trx_visit.id')
             ->where('trx_admisi.id_pasien', $patientId)
             ->where('trx_admisi.status', ActiveFlag::Active->value)
@@ -128,7 +136,9 @@ final class QueueNumberAllocator
             ->where(function (Builder $sub): void {
                 NotDeletedScope::constrain($sub, 'trx_visit.deleted_at', DeletedMarker::ZeroDate);
             })
-            ->whereIn('trx_visit.cek_lunas_visit', ['belum bayar', 'belum_lunas', 'kurang bayar'])
+            ->where('tb.status', '1')
+            ->whereNull('tb.deleted_at')
+            ->whereRaw("LOWER(COALESCE(tb.status_lunas, 'belum bayar')) IN ('belum bayar', 'belum_lunas', 'kurang bayar')")
             ->where(function (Builder $sub): void {
                 $sub->whereNull('bvs.bill_status')
                     ->orWhere('bvs.bill_status', '!=', BillingVisitState::STATUS_CANCELLED);

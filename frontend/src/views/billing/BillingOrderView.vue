@@ -557,7 +557,7 @@ function handleCallPatient() {
                       <span>Kuitansi</span>
                     </BaseButton>
                     <BaseButton
-                      v-if="activeBill.permissions?.can_reverse !== false"
+                      v-if="p.can_reverse ?? (activeBill.permissions?.can_reverse !== false)"
                       size="sm"
                       variant="ghost-danger"
                       :disabled="mutating"

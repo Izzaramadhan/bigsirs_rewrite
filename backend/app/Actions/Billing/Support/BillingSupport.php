@@ -1025,4 +1025,22 @@ final class BillingSupport
             'change' => $change,
         ];
     }
+
+    public function hasRecordedPayment(Billing $billing): bool
+    {
+        $payments = BillingPayment::query()
+            ->where('id_billing', $billing->id)
+            ->lockForUpdate()
+            ->get(['id', 'status']);
+
+        if ($payments->where('status', BillingPayment::STATUS_POSTED)->isNotEmpty()) {
+            return true;
+        }
+
+        if ($payments->isEmpty() && self::resolveLegacyHeaderAmounts($billing)['paid'] > 0) {
+            return true;
+        }
+
+        return (int) ($billing->bayar ?? 0) > 0;
+    }
 }

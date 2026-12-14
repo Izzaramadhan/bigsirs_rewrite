@@ -677,7 +677,27 @@ it('mendeduplikasi item resep dan lab parsial, mengunci snapshot tarif, memisahk
         'reason' => 'Ingin batal langsung',
     ])->assertUnprocessable();
 
-    // Pembalikan kedua pembayaran (alasan wajib) menghitung ulang saldo dan tetap menjaga riwayat
+    // SoD: kasir yang menerima pembayaran tidak dapat membalikkan transaksinya sendiri (403)
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/payments/{$payment2Id}/reverse", [
+        'reason' => 'Percobaan kasir membalik pembayarannya sendiri',
+    ])->assertForbidden();
+
+    // Supervisor/kasir lain yang berwenang dapat membalikkan pembayaran & tetap menjaga riwayat
+    $supPos = Position::create([
+        'kode' => 'KSR',
+        'jabatan' => 'Supervisor Keuangan',
+        'deskripsi' => 'Supervisor',
+        'status' => ActiveFlag::Active,
+    ]);
+    $supEmp = Employee::create([
+        'id_mpi' => MasterPersonIndex::create(['nama' => 'Supervisor Kasir', 'no_hp' => '0811999', 'status' => ActiveFlag::Active])->id,
+        'nip' => 'SPV-001',
+        'id_jabatan' => $supPos->id,
+        'status' => ActiveFlag::Active,
+    ]);
+    $supervisor = User::factory()->create(['id_pegawai' => $supEmp->id, 'nama' => 'Supervisor Kasir']);
+    Auth::signIn($supervisor, [Billing::MENU_LINK]);
+
     $this->postJson("/api/v1/billings/{$this->visitOne->id}/payments/{$payment2Id}/reverse", [
         'reason' => 'Kesalahan input nominal pelunasan tunai',
     ])->assertOk()
@@ -694,6 +714,8 @@ it('mendeduplikasi item resep dan lab parsial, mengunci snapshot tarif, memisahk
         ->assertJsonPath('data.status', 'Belum Bayar')
         ->assertJsonPath('data.paid_amount', 0)
         ->assertJsonPath('data.remaining_balance', 200000);
+
+    Auth::signIn($this->cashier, [Billing::MENU_LINK]);
 
     // Riwayat kasir tetap mencatat kedua pembayaran dalam status reversed
     $history = $this->getJson("/api/v1/billings/history?visit_id={$this->visitOne->id}")->assertOk();
@@ -909,6 +931,14 @@ it('tidak mengunci pemeriksaan berjalan saat tagihan dibuat dan mempertahankan s
         'kembali' => 10000,
     ]);
 
+    // Tagihan dengan pembayaran historis header Rp40.000 dilarang dibuka ulang atau dibatalkan
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/reopen", [
+        'reason' => 'Percobaan buka ulang dengan pembayaran historis',
+    ])->assertUnprocessable();
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/cancel", [
+        'reason' => 'Percobaan batal tagihan dengan pembayaran historis',
+    ])->assertUnprocessable();
+
     $verified = $this->postJson("/api/v1/billings/{$this->visitTwo->id}/verify-claim", [
         'claim_status' => 'verified',
         'notes' => 'Verifikasi klaim menghitung pembayaran bersih historis',
@@ -918,12 +948,31 @@ it('tidak mengunci pemeriksaan berjalan saat tagihan dibuat dan mempertahankan s
         ->assertJsonPath('data.tendered_amount', 50000)
         ->assertJsonPath('data.change_amount', 10000)
         ->assertJsonPath('data.remaining_balance', $legacyTotal - 40000)
+        ->assertJsonPath('data.guarantor_amount', $legacyTotal - 40000)
+        ->assertJsonPath('data.patient_responsibility', 0)
+        ->assertJsonPath('data.can_pay', false)
         ->assertJsonPath('data.status', 'Dibayar Sebagian');
 
     expect((int) $billingHeader->fresh()->bayar)->toBe(40000)
         ->and((int) $billingHeader->fresh()->total_bayar)->toBe(50000)
         ->and((int) $billingHeader->fresh()->kembali)->toBe(10000)
         ->and($verified->json('data.paid_amount'))->toBe(40000);
+
+    // Klaim penjamin terverifikasi dengan kewajiban pasien Rp 0 tidak boleh ditagih tunai ke pasien
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 10000,
+        'tendered_amount' => 10000,
+        'idempotency_key' => 'pay-blocked-verified-guarantor',
+    ])->assertUnprocessable();
+
+    // Ubah klaim ke rejected agar kewajiban pasien Rp 60.000 terbuka dan uji pembayaran lanjutan + catatan saldo awal historis
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/verify-claim", [
+        'claim_status' => 'rejected',
+        'notes' => 'Klaim dialihkan menjadi tanggungan pasien',
+    ])->assertOk()
+        ->assertJsonPath('data.patient_responsibility', $legacyTotal - 40000)
+        ->assertJsonPath('data.can_pay', true);
 
     // Pembayaran lanjutan Rp10.000 pada tagihan Rp100.000: saldo awal historis tidak boleh menjadi kuitansi resmi/Lunas
     $followUpPay = $this->postJson("/api/v1/billings/{$this->visitTwo->id}/payments", [

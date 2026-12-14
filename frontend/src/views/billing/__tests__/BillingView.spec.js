@@ -203,4 +203,43 @@ describe('BillingView & BillingOrderView (Alur Kasir Operasional)', () => {
     expect(wrapper.text()).toContain('Kunjungan billing tidak ditemukan.')
     expect(wrapper.find('.patient-hero-name').exists()).toBe(false)
   })
+
+  it('tetap menampilkan tombol Bentuk/Sinkronkan Tagihan saat tagihan dibatalkan atau ada order baru tanpa tarif', async () => {
+    billingService.get.mockResolvedValueOnce({
+      data: {
+        ...sampleBill,
+        status: 'Dibatalkan',
+        bill_status: 'cancelled',
+        billing_id: null,
+        paid_amount: 0,
+        can_confirm: false,
+        can_pay: false,
+      },
+    })
+
+    const cancelledWrapper = mount(BillingOrderView)
+    await flushPromises()
+    expect(cancelledWrapper.find('.btn-generate-bill').exists()).toBe(true)
+    expect(cancelledWrapper.find('.btn-generate-bill').text()).toContain('Bentuk Ulang Tagihan')
+
+    billingService.get.mockResolvedValueOnce({
+      data: {
+        ...sampleBill,
+        status: 'Belum Bayar',
+        bill_status: 'open',
+        paid_amount: 0,
+        unpriced_item_count: 1,
+        unbilled_priced_count: 0,
+        reconciliation: {
+          billed_detail_count: 2,
+          unbilled_source_count: 1,
+        },
+      },
+    })
+
+    const unpricedWrapper = mount(BillingOrderView)
+    await flushPromises()
+    expect(unpricedWrapper.find('.btn-generate-bill').exists()).toBe(true)
+    expect(unpricedWrapper.find('.btn-generate-bill').text()).toContain('Sinkronkan Order ke Tagihan')
+  })
 })
