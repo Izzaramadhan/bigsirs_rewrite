@@ -602,3 +602,81 @@ it('mengunci perubahan penjamin dan waktu admisi bersama ketika ada kunjungan la
     expect(Admission::findOrFail($admId)->id_jenis_asuransi)->toBe($this->umum->id)
         ->and(Admission::findOrFail($admId)->waktu_admisi?->format('Y-m-d H:i:s'))->toBe('2026-12-14 08:30:00');
 });
+
+it('mensinkronkan tanggal dan penjamin ke seluruh antrean kunjungan terbuka saat admisi memiliki dua kunjungan', function () {
+    Auth::signIn($this->staff, menus: [Admission::MENU_LINK]);
+
+    // Kunjungan pertama pada 14 Desember (Senin, jadwal Dokter A 08:00-12:00)
+    $created = $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientB->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-14',
+        'admission_time' => '08:30:00',
+    ]))->assertCreated();
+
+    $admId = (int) $created->json('data.id');
+    $firstVisitId = (int) $created->json('data.visit_id');
+
+    // Tambah kunjungan kedua terbuka pada admisi sama beserta antrean aktifnya
+    $secondVisit = Visit::create([
+        'id_admisi' => $admId,
+        'id_poliklinik' => $this->polyGigi->id,
+        'id_dokter' => $this->doctorB->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Tidak',
+        'status_triase' => 'Tidak',
+        'status_janjian' => 'Tidak',
+        'status_surveilans' => 'Tidak',
+        'cek_farmasi' => 'Tidak',
+        'cek_billing' => 'Tidak',
+        'status' => 1,
+        'created_at' => '2026-12-14 08:40:00',
+    ]);
+    $secondQueue = Queue::create([
+        'id_poliklinik' => $this->polyGigi->id,
+        'no_rm' => $this->patientB->no_rm,
+        'id_dokter' => $this->doctorB->id,
+        'no_antrian' => '001',
+        'tanggal' => '2026-12-14',
+        'id_admisi' => $admId,
+        'id_visit' => $secondVisit->id,
+        'dilayani' => '0',
+        'status_panggil' => '0',
+        'status' => ActiveFlag::Active,
+        'is_jkn' => 0,
+        'id_pasien' => $this->patientB->id,
+        'jenis_asuransi' => 'umum',
+        'jenis_antrian' => 'Onsite',
+        'no_bpjs' => '',
+        'created_at' => '2026-12-14 08:40:00',
+    ]);
+
+    // Ubah header admisi dari 14 -> 21 Desember (Senin) dan Umum -> BPJS melalui kunjungan pertama
+    $this->putJson(route('v1.admissions.update', ['admission' => $admId]), admissionPayload([
+        'visit_id' => $firstVisitId,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->bpjs->id,
+        'insurance_number' => '0005556667778',
+        'admission_date' => '2026-12-21',
+        'admission_time' => '09:00:00',
+    ]))->assertOk();
+
+    $firstQueue = Queue::query()->where('id_visit', $firstVisitId)->firstOrFail();
+    $secondQueueFresh = $secondQueue->fresh();
+
+    expect($firstQueue->tanggal->format('Y-m-d'))->toBe('2026-12-21')
+        ->and($firstQueue->jenis_asuransi)->toBe('bpjs')
+        ->and((int) $firstQueue->is_jkn)->toBe(1)
+        ->and($secondQueueFresh->tanggal->format('Y-m-d'))->toBe('2026-12-21')
+        ->and($secondQueueFresh->jenis_asuransi)->toBe('bpjs')
+        ->and((int) $secondQueueFresh->is_jkn)->toBe(1)
+        ->and($secondQueueFresh->no_bpjs)->toBe('0005556667778');
+});

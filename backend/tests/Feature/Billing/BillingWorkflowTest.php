@@ -9,6 +9,7 @@ use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
 use App\Models\Billing\Billing;
 use App\Models\Billing\BillingDetail;
+use App\Models\Billing\BillingPayment;
 use App\Models\Examination\ClinicalExamination;
 use App\Models\Examination\LabOrder;
 use App\Models\Examination\LabOrderItem;
@@ -846,4 +847,43 @@ it('tidak mengunci pemeriksaan berjalan saat tagihan dibuat dan mempertahankan s
         ->and((int) $billingHeader->fresh()->total_bayar)->toBe(50000)
         ->and((int) $billingHeader->fresh()->kembali)->toBe(10000)
         ->and($verified->json('data.paid_amount'))->toBe(40000);
+
+    // Pembayaran lanjutan Rp10.000 pada tagihan Rp100.000: saldo awal historis tidak boleh menjadi kuitansi resmi/Lunas
+    $followUpPay = $this->postJson("/api/v1/billings/{$this->visitTwo->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 10000,
+        'tendered_amount' => 10000,
+        'idempotency_key' => 'pay-after-legacy-01',
+    ])->assertCreated()
+        ->assertJsonPath('data.paid_amount', 50000)
+        ->assertJsonPath('data.remaining_balance', 50000)
+        ->assertJsonPath('data.status', 'Dibayar Sebagian');
+
+    $openingRecord = BillingPayment::query()
+        ->where('id_billing', $billingHeader->id)
+        ->where('payment_number', 'like', 'PAY-LGC-%')
+        ->firstOrFail();
+
+    expect($openingRecord->bill_total_snapshot)->toBe($legacyTotal)
+        ->and($openingRecord->remaining_before)->toBe($legacyTotal)
+        ->and($openingRecord->remaining_after)->toBe($legacyTotal - 40000)
+        ->and($openingRecord->isOpeningBalance())->toBeTrue();
+
+    // Detail billing menandai saldo awal historis bukan kuitansi resmi, dan endpoint receipt menolak 422
+    $payments = collect($followUpPay->json('data.payments'));
+    $openingDto = $payments->firstWhere('id', $openingRecord->id);
+    expect($openingDto['is_opening_balance'] ?? null)->toBeTrue()
+        ->and($openingDto['can_print_receipt'] ?? null)->toBeFalse();
+
+    $this->getJson("/api/v1/billings/{$this->visitTwo->id}/payments/{$openingRecord->id}/receipt")
+        ->assertUnprocessable()
+        ->assertJsonPath('message', 'Catatan saldo awal historis bukan merupakan kuitansi pembayaran resmi.');
+
+    // Kuitansi pembayaran lanjutan resmi tetap sah dan menunjukkan sisa Rp50.000 (Dibayar Sebagian)
+    $officialPaymentId = (int) $followUpPay->json('meta.payment_id');
+    $this->getJson("/api/v1/billings/{$this->visitTwo->id}/payments/{$officialPaymentId}/receipt")
+        ->assertOk()
+        ->assertJsonPath('data.amount', 10000)
+        ->assertJsonPath('data.remaining_after', 50000)
+        ->assertJsonPath('data.status', 'Dibayar Sebagian');
 });

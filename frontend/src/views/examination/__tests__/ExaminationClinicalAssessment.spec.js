@@ -192,6 +192,22 @@ describe('Examination Part 2: Asesmen Dokter, Perawat, Bidan, dan HAIS', () => {
     await wrapper.find('#bidan-date').setValue('2026-01-15')
     await wrapper.find('#bidan-hpht').setValue('2026-01-01')
     expect(wrapper.find('#bidan-hpl').element.value).toBe('2026-10-08')
+    expect(wrapper.find('#bidan-ga-weeks').element.value).toBe('2')
+    expect(wrapper.find('#bidan-ga-days').element.value).toBe('0')
+
+    // Jika tanggal asesmen diubah sebelum HPHT -> HPL tetap tampil, usia kehamilan dikosongkan
+    await wrapper.find('#bidan-date').setValue('2025-12-25')
+    expect(wrapper.find('#bidan-hpl').element.value).toBe('2026-10-08')
+    expect(wrapper.find('#bidan-ga-weeks').element.value).toBe('')
+    expect(wrapper.find('#bidan-ga-days').element.value).toBe('')
+
+    // Kembalikan ke tanggal valid lalu kosongkan HPHT -> HPL dan usia kehamilan dibersihkan
+    await wrapper.find('#bidan-date').setValue('2026-01-15')
+    expect(wrapper.find('#bidan-ga-weeks').element.value).toBe('2')
+    await wrapper.find('#bidan-hpht').setValue('')
+    expect(wrapper.find('#bidan-hpl').element.value).toBe('')
+    expect(wrapper.find('#bidan-ga-weeks').element.value).toBe('')
+    expect(wrapper.find('#bidan-ga-days').element.value).toBe('')
 
     await wrapper.find('#bidan-chief-complaint').setValue('Kontrol ANC trimester 3')
     await wrapper.find('#bidan-midwife').setValue('8')

@@ -215,4 +215,27 @@ final class ClinicalExamination extends Model implements MarksDeletedRows
     {
         return $this->belongsTo(Visit::class, 'id_visit');
     }
+
+    /**
+     * Mengembalikan waktu verifikasi DPJP yang sah (mengabaikan nilai kosong / zero-date SIMRS).
+     */
+    public function verifiedDpjpAt(): ?CarbonInterface
+    {
+        $raw = $this->getRawOriginal('waktu_verifikasi_dpjp');
+        if ($raw === null) {
+            return null;
+        }
+
+        $rawStr = trim((string) $raw);
+        if ($rawStr === '' || str_starts_with($rawStr, '0000-00-00') || str_starts_with($rawStr, '-0001-')) {
+            return null;
+        }
+
+        $dt = $this->getAttribute('waktu_verifikasi_dpjp');
+        if (! $dt instanceof CarbonInterface || $dt->year < 1970) {
+            return null;
+        }
+
+        return $dt;
+    }
 }

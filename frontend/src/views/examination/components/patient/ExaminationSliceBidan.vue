@@ -147,7 +147,12 @@ const todayLocalYmd = () => {
 
 const syncPregnancyDatesFromHpht = () => {
   const hphtUtc = parseIsoDateUtc(props.bidan.hpht);
-  if (hphtUtc === null) return;
+  if (hphtUtc === null) {
+    props.bidan.hpl = '';
+    props.bidan.gestational_weeks = '';
+    props.bidan.gestational_days = '';
+    return;
+  }
 
   // Taksiran Persalinan (Naegele: +280 hari kalender) tanpa pergeseran zona waktu
   const ONE_DAY_MS = 1000 * 60 * 60 * 24;
@@ -156,12 +161,19 @@ const syncPregnancyDatesFromHpht = () => {
   // Usia kehamilan dari HPHT ke tanggal asesmen lokal
   const refStr = props.bidan.date || todayLocalYmd();
   const refUtc = parseIsoDateUtc(refStr);
-  if (refUtc === null) return;
+  if (refUtc === null) {
+    props.bidan.gestational_weeks = '';
+    props.bidan.gestational_days = '';
+    return;
+  }
 
   const diffDays = Math.floor((refUtc - hphtUtc) / ONE_DAY_MS);
   if (diffDays >= 0) {
     props.bidan.gestational_weeks = String(Math.floor(diffDays / 7));
     props.bidan.gestational_days = String(diffDays % 7);
+  } else {
+    props.bidan.gestational_weeks = '';
+    props.bidan.gestational_days = '';
   }
 };
 </script>

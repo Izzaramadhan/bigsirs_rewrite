@@ -304,7 +304,27 @@ it('menampilkan daftar kunjungan aktif dan menolak ID salah atau kunjungan dari 
         ->assertJsonValidationErrors(['queue']);
     expect($this->queueOne->fresh()->status_panggil)->toBe('0');
 
-    // Pemanggilan antrean pada kunjungan yang memiliki antrean menyimpan status_panggil = 1 di server
+    // Antrean nonaktif (status = 0, deleted_at = null) tidak boleh dipanggil
+    $inactiveQueue = Queue::create([
+        'id_poliklinik' => $this->polyGigi->id,
+        'no_rm' => $this->patient->no_rm,
+        'id_dokter' => $this->doctor->id,
+        'no_antrian' => '009',
+        'tanggal' => '2026-12-09',
+        'id_admisi' => $this->visitOne->id_admisi,
+        'id_visit' => $visitSameAdmWithoutQueue->id,
+        'dilayani' => '0',
+        'status_panggil' => '0',
+        'status' => ActiveFlag::Inactive,
+        'created_at' => '2026-12-09 08:45:00',
+    ]);
+    $this->postJson("/api/v1/examinations/{$visitSameAdmWithoutQueue->id}/call")
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['queue']);
+    expect($this->queueOne->fresh()->status_panggil)->toBe('0')
+        ->and($inactiveQueue->fresh()->status_panggil)->toBe('0');
+
+    // Pemanggilan antrean pada kunjungan yang memiliki antrean aktif menyimpan status_panggil = 1 di server
     $this->postJson("/api/v1/examinations/{$this->visitOne->id}/call")
         ->assertOk()
         ->assertJsonPath('data.queue_called', true)
@@ -498,12 +518,35 @@ it('menyinkronkan catatan alergi ke pasien dan mengunci perubahan setelah pemeri
     ])->assertUnprocessable()
         ->assertJsonValidationErrors(['discharge_instruction', 'resume']);
 
-    ClinicalExamination::create([
+    // Tanggal verifikasi nol legacy ('0000-00-00 00:00:00') dianggap belum terverifikasi -> tetap ditolak 422
+    $legacyClinical = ClinicalExamination::create([
         'id_visit' => $this->visitOne->id,
         'instruksi_pulang' => 'Istirahat cukup & kontrol 7 hari',
-        'waktu_verifikasi_dpjp' => '2026-12-09 09:30:00',
         'status' => 1,
+    ]);
+
+    if (DB::getDriverName() === 'mysql') {
+        DB::statement('SET @prev_sql_mode = @@SESSION.sql_mode');
+        DB::statement("SET SESSION sql_mode = REPLACE(REPLACE(REPLACE(@@SESSION.sql_mode, 'STRICT_TRANS_TABLES', ''), 'NO_ZERO_IN_DATE', ''), 'NO_ZERO_DATE', '')");
+    }
+
+    DB::table('trx_pemeriksaan')->where('id', $legacyClinical->id)->update([
+        'id_user' => $this->clinician->id,
         'created_at' => '2026-12-09 09:30:00',
+        'waktu_verifikasi_dpjp' => '0000-00-00 00:00:00',
+    ]);
+
+    if (DB::getDriverName() === 'mysql') {
+        DB::statement('SET SESSION sql_mode = @prev_sql_mode');
+    }
+
+    $this->putJson("/api/v1/examinations/{$this->visitOne->id}/status", [
+        'status' => 'Selesai',
+    ])->assertUnprocessable()
+        ->assertJsonValidationErrors(['resume']);
+
+    DB::table('trx_pemeriksaan')->where('id', $legacyClinical->id)->update([
+        'waktu_verifikasi_dpjp' => '2026-12-09 09:30:00',
     ]);
 
     $this->putJson("/api/v1/examinations/{$this->visitOne->id}/status", [

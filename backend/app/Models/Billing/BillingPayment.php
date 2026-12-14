@@ -57,6 +57,13 @@ final class BillingPayment extends Model
 
     public const string STATUS_REVERSED = 'reversed';
 
+    public function isOpeningBalance(): bool
+    {
+        return str_starts_with((string) $this->payment_number, 'PAY-LGC-')
+            || str_starts_with((string) $this->receipt_number, 'KWT-LGC-')
+            || str_starts_with((string) $this->receipt_number, 'SALDO-LGC-');
+    }
+
     /** @var array<string, int> */
     public const array METHOD_CODES = [
         'Tunai' => 1,

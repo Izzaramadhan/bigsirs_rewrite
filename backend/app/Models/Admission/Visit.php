@@ -2,6 +2,7 @@
 
 namespace App\Models\Admission;
 
+use App\Enums\ActiveFlag;
 use App\Models\Billing\Billing;
 use App\Models\Billing\BillingAuditLog;
 use App\Models\Billing\BillingDetail;
@@ -196,7 +197,9 @@ final class Visit extends Model implements MarksDeletedRows
     /** @return HasOne<Queue, $this> */
     public function queue(): HasOne
     {
-        return $this->hasOne(Queue::class, 'id_visit')->latestOfMany('id');
+        return $this->hasOne(Queue::class, 'id_visit')
+            ->where('status', ActiveFlag::Active)
+            ->latestOfMany('id');
     }
 
     /** @return HasOne<VitalSign, $this> */

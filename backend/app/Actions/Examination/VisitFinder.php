@@ -159,8 +159,8 @@ final class VisitFinder
         }
 
         if ($requireVerifiedResume) {
-            $verifiedAt = $clinical instanceof ClinicalExamination ? $clinical->waktu_verifikasi_dpjp : null;
-            if ($verifiedAt === null || trim((string) $verifiedAt) === '') {
+            $verifiedAt = $clinical instanceof ClinicalExamination ? $clinical->verifiedDpjpAt() : null;
+            if ($verifiedAt === null) {
                 $missing[] = 'Resume Medis Terverifikasi';
                 $errors['resume'] = ['Resume medis wajib difinalisasi/diverifikasi DPJP sebelum kunjungan diselesaikan.'];
             }

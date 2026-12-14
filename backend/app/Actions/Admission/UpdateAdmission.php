@@ -183,6 +183,19 @@ final class UpdateAdmission
                     ]);
                 }
 
+                if ($dateChanged) {
+                    foreach ($admissionVisits as $admVisit) {
+                        if ($admVisit->id === $visit->id) {
+                            continue;
+                        }
+                        if ($this->allocator->hasActiveDuplicateVisit($patient->id, (int) $admVisit->id_poliklinik, $newDate, $admission->id)) {
+                            throw ValidationException::withMessages([
+                                'admission_datetime' => ['Pasien sudah memiliki kunjungan aktif lain pada poliklinik kunjungan terkait di tanggal tersebut.'],
+                            ]);
+                        }
+                    }
+                }
+
                 $isSelfPay = $guarantor->type === GuarantorType::Umum;
                 $insuranceNumber = $isSelfPay ? '' : (string) ($payload['insurance_number'] ?? '');
 
@@ -233,18 +246,23 @@ final class UpdateAdmission
                 $queue = Queue::query()
                     ->where('id_admisi', $admission->id)
                     ->where('id_visit', $visit->id)
+                    ->where('status', ActiveFlag::Active)
                     ->lockForUpdate()
                     ->first();
 
+                $sharedQueueUpdates = [
+                    'tanggal' => $newDate,
+                    'is_jkn' => $guarantor->type === GuarantorType::Bpjs ? 1 : 0,
+                    'kode_booking' => is_string($kodeBooking) && $kodeBooking !== '' ? mb_substr($kodeBooking, 0, 20) : null,
+                    'jenis_asuransi' => $guarantor->type !== null ? strtolower($guarantor->type->value) : 'umum',
+                    'no_bpjs' => $insuranceNumber !== '' ? mb_substr($insuranceNumber, 0, 15) : '',
+                ];
+
                 if ($queue instanceof Queue) {
                     $queueUpdates = [
+                        ...$sharedQueueUpdates,
                         'id_poliklinik' => $polyclinic->id,
                         'id_dokter' => $doctor->id,
-                        'tanggal' => $newDate,
-                        'is_jkn' => $guarantor->type === GuarantorType::Bpjs ? 1 : 0,
-                        'kode_booking' => is_string($kodeBooking) && $kodeBooking !== '' ? mb_substr($kodeBooking, 0, 20) : null,
-                        'jenis_asuransi' => $guarantor->type !== null ? strtolower($guarantor->type->value) : 'umum',
-                        'no_bpjs' => $insuranceNumber !== '' ? mb_substr($insuranceNumber, 0, 15) : '',
                     ];
 
                     if ($clinicOrDateChanged) {
@@ -252,6 +270,22 @@ final class UpdateAdmission
                     }
 
                     $queue->update($queueUpdates);
+                }
+
+                // Sinkronkan antrean dan atribut header kunjungan terbuka lain di admisi yang sama
+                $siblingQueues = Queue::query()
+                    ->where('id_admisi', $admission->id)
+                    ->where('id_visit', '!=', $visit->id)
+                    ->where('status', ActiveFlag::Active)
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($siblingQueues as $siblingQueue) {
+                    $siblingUpdates = $sharedQueueUpdates;
+                    if ($dateChanged) {
+                        $siblingUpdates['no_antrian'] = $this->allocator->nextNumber((int) $siblingQueue->id_poliklinik, $newDate, true);
+                    }
+                    $siblingQueue->update($siblingUpdates);
                 }
 
                 $changes = [];

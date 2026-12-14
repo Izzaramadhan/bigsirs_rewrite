@@ -358,7 +358,7 @@ final class ExaminationResource extends JsonResource
             'discharge_instruction' => $clinicalForResume !== null ? (string) ($clinicalForResume->instruksi_pulang ?? '') : '',
             'internal_referral_reason' => (string) ($visit->alasan_rujuk_internal ?? ''),
             'control_letter_consent' => (string) ($visit->persetujuan_surat_kontrol ?? 'tidak'),
-            'verified_at' => $clinicalForResume?->waktu_verifikasi_dpjp ? (string) $clinicalForResume->waktu_verifikasi_dpjp : null,
+            'verified_at' => $clinicalForResume?->verifiedDpjpAt()?->format('Y-m-d H:i:s'),
             'completed_at' => $visit->waktu_selesai_periksa?->format('Y-m-d H:i:s'),
             'is_finalized' => $visit->isServiceLocked(),
         ];

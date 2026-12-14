@@ -96,6 +96,20 @@ final class ProcessBillingPayment
                         throw new BusinessRuleException('Terdapat komponen klinis baru yang belum disinkronkan dan dikonfirmasi ulang sebelum pembayaran.');
                     }
 
+                    $verifiedSubtotal = 0;
+                    foreach ($activeDetails as $detail) {
+                        $qty = max(1, (int) ($detail->jumlah_item ?? 1));
+                        $price = $detail->harga !== null ? (int) round((float) $detail->harga) : null;
+                        if ($price === null || $price < 0) {
+                            throw new BusinessRuleException('Terdapat item tagihan yang belum memiliki tarif valid.');
+                        }
+                        $discount = max(0, (int) ($detail->diskon ?? 0));
+                        $verifiedSubtotal += max(0, ($price * $qty) - $discount);
+                    }
+
+                    $billDiscount = max(0, (int) ($billing->diskon ?? 0));
+                    $netTotal = max(0, $verifiedSubtotal - $billDiscount);
+
                     // Jika terdapat pembayaran historis legacy sebelum billing_payments dipakai, catat saldo awal historis agar tidak hilang.
                     $existingPayments = BillingPayment::query()
                         ->where('id_billing', $billing->id)
@@ -111,15 +125,15 @@ final class ProcessBillingPayment
                             'id_visit' => $visit->id,
                             'id_billing' => $billing->id,
                             'payment_number' => $this->support->nextPaymentSequenceNumber('PAY-LGC', 'payment_number', $now),
-                            'receipt_number' => $this->support->nextPaymentSequenceNumber('KWT-LGC', 'receipt_number', $now),
+                            'receipt_number' => $this->support->nextPaymentSequenceNumber('SALDO-LGC', 'receipt_number', $now),
                             'payment_method' => 'Tunai',
                             'payment_method_code' => BillingPayment::METHOD_CODES['Tunai'],
-                            'bill_total_snapshot' => 0,
-                            'remaining_before' => $legacyPaid,
+                            'bill_total_snapshot' => $netTotal,
+                            'remaining_before' => $netTotal,
                             'amount' => $legacyPaid,
                             'tendered_amount' => $legacyTendered,
                             'change_amount' => $legacyChange,
-                            'remaining_after' => 0,
+                            'remaining_after' => max(0, $netTotal - $legacyPaid),
                             'payment_date' => $billing->created_at,
                             'notes' => 'Saldo pembayaran historis sebelum migrasi buku kasir',
                             'status' => BillingPayment::STATUS_POSTED,
@@ -129,20 +143,6 @@ final class ProcessBillingPayment
                             'updated_at' => $now,
                         ]);
                     }
-
-                    $verifiedSubtotal = 0;
-                    foreach ($activeDetails as $detail) {
-                        $qty = max(1, (int) ($detail->jumlah_item ?? 1));
-                        $price = $detail->harga !== null ? (int) round((float) $detail->harga) : null;
-                        if ($price === null || $price < 0) {
-                            throw new BusinessRuleException('Terdapat item tagihan yang belum memiliki tarif valid.');
-                        }
-                        $discount = max(0, (int) ($detail->diskon ?? 0));
-                        $verifiedSubtotal += max(0, ($price * $qty) - $discount);
-                    }
-
-                    $billDiscount = max(0, (int) ($billing->diskon ?? 0));
-                    $netTotal = max(0, $verifiedSubtotal - $billDiscount);
 
                     $postedPaid = (int) BillingPayment::query()
                         ->where('id_billing', $billing->id)

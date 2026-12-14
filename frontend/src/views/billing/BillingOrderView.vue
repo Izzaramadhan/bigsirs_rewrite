@@ -527,16 +527,16 @@ function handleCallPatient() {
                 <td class="px-3 py-2">
                   <span
                     class="inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold"
-                    :class="getBillingBadgeClass(p.status === 'posted' ? 'success' : 'neutral')"
+                    :class="getBillingBadgeClass(p.is_opening_balance ? 'info' : (p.status === 'posted' ? 'success' : 'neutral'))"
                   >
-                    {{ p.status === 'posted' ? 'Sah' : 'Dibalikkan' }}
+                    {{ p.is_opening_balance ? 'Saldo Awal Historis' : (p.status === 'posted' ? 'Sah' : 'Dibalikkan') }}
                   </span>
                   <div v-if="p.reversal_reason" class="mt-0.5 text-[11px] text-fg-muted">
                     {{ p.reversal_reason }}
                   </div>
                 </td>
                 <td class="px-3 py-2 text-center">
-                  <div v-if="p.status === 'posted'" class="flex items-center justify-center gap-1">
+                  <div v-if="p.status === 'posted' && !p.is_opening_balance" class="flex items-center justify-center gap-1">
                     <BaseButton size="sm" variant="secondary" @click="handleOpenReceipt(p.id)">
                       <Printer class="size-3.5" aria-hidden="true" />
                       <span>Kuitansi</span>
@@ -552,6 +552,7 @@ function handleCallPatient() {
                       <span>Balikkan</span>
                     </BaseButton>
                   </div>
+                  <span v-else-if="p.is_opening_balance" class="text-fg-muted">Saldo awal historis</span>
                   <span v-else class="text-fg-muted">Tidak aktif</span>
                 </td>
               </tr>

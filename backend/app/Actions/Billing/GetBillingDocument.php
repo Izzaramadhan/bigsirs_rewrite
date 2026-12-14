@@ -100,6 +100,10 @@ final class GetBillingDocument
             throw new BusinessRuleException('Kuitansi resmi tidak dapat diterbitkan untuk transaksi pembayaran yang telah dibalikkan.');
         }
 
+        if ($payment->isOpeningBalance()) {
+            throw new BusinessRuleException('Catatan saldo awal historis bukan merupakan kuitansi pembayaran resmi.');
+        }
+
         $detail = $this->reconciler->reconcile($visit, includeItems: true, readOnlyContext: false);
 
         return [

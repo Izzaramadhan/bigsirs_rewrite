@@ -393,6 +393,8 @@ final class BillingReconciler
                 'payment_date' => $p->payment_date->format('Y-m-d H:i:s'),
                 'notes' => $p->notes,
                 'status' => $p->status,
+                'is_opening_balance' => $p->isOpeningBalance(),
+                'can_print_receipt' => ! $p->isOpeningBalance() && $p->status === BillingPayment::STATUS_POSTED,
                 'cashier_name' => $p->cashier_name,
                 'reversed_at' => $p->reversed_at?->format('Y-m-d H:i:s'),
                 'reversed_by_name' => $p->reversedByUser?->nama,
