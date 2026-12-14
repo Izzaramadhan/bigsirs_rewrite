@@ -59,10 +59,9 @@ final class BillingReconciler
             ? $visit->billingVisitState
             : null;
         $reconciliationReason = $headerResolution['reconciliation_reason'];
-        if (! $needsReconciliation && $this->support->hasAmbiguousLegacyCancellationExclusions($visit, $visitState)) {
-            $needsReconciliation = true;
-            $reconciliationReason = 'Pembatalan tagihan lama tidak memiliki penanda cakupan item yang jelas (`exclusion_scope` atau daftar ID audit pembatalan) sehingga memerlukan rekonsiliasi manual sebelum dibentuk ulang.';
-        }
+        $ambiguousCancellationItems = $needsReconciliation
+            ? $this->support->collectAmbiguousCancellationItems($visit, $visitState)
+            : [];
 
         $billingDetails = $this->support->collectActiveVisitDetails($visit, $billings, $needsReconciliation);
 
@@ -108,10 +107,10 @@ final class BillingReconciler
                     $recordedTenderedAmount += (int) $headerPosted->sum('tendered_amount');
                     $recordedChange += (int) $headerPosted->sum('change_amount');
                 } elseif ($headerPayments->where('status', BillingPayment::STATUS_REVERSED)->isNotEmpty()) {
-                    // Semua pembayaran Rewrite pada header ini sudah dibalik (reversed).
-                    $recordedPaidAmount += max(0, (int) ($b->bayar ?? 0));
-                    $recordedTenderedAmount += max(0, (int) ($b->total_bayar ?? 0));
-                    $recordedChange += max(0, (int) ($b->kembali ?? 0));
+                    // Semua pembayaran buku kasir pada header ini sudah dibalik (reversed).
+                    $recordedPaidAmount += 0;
+                    $recordedTenderedAmount += 0;
+                    $recordedChange += 0;
                 } else {
                     // Kompatibilitas data historis/seeder lama tanpa tabel billing_payments.
                     $legacy = BillingSupport::resolveLegacyHeaderAmounts($b);
@@ -120,6 +119,12 @@ final class BillingReconciler
                     $recordedChange += $legacy['change'];
                 }
             }
+        }
+
+        $orphanPaidAmount = BillingSupport::sumPaidOrphanDetails($billingDetails);
+        if ($orphanPaidAmount > 0) {
+            $recordedPaidAmount += $orphanPaidAmount;
+            $recordedTenderedAmount += $orphanPaidAmount;
         }
 
         $canMutateDetail = ! $readOnlyContext
@@ -273,6 +278,9 @@ final class BillingReconciler
             visitState: $visitState,
             needsReconciliation: $needsReconciliation,
             isCancelled: $isCancelledBill,
+            recordedPaidAmount: $recordedPaidAmount,
+            netTotal: $netTotal,
+            isSettledByDetails: $billedCount > 0 && $unpricedCount === 0 && $unbilledCount === 0,
         );
 
         $billLifecycleStatus = $isCancelledBill
@@ -377,6 +385,7 @@ final class BillingReconciler
                 'status_lunas' => $b->status_lunas,
                 'created_at' => $b->created_at->format('Y-m-d H:i:s'),
             ])->values()->all(),
+            'ambiguous_cancellation_items' => $ambiguousCancellationItems,
             'raw_visit_cek_billing' => $visit->cek_billing ?? 'Tidak',
             'raw_visit_cek_lunas_visit' => $visit->cek_lunas_visit ?? 'belum bayar',
             'raw_billing_status_lunas' => $primaryBilling?->status_lunas,
@@ -543,6 +552,9 @@ final class BillingReconciler
         ?BillingVisitState $visitState,
         bool $needsReconciliation,
         bool $isCancelled,
+        int $recordedPaidAmount = 0,
+        int $netTotal = 0,
+        bool $isSettledByDetails = false,
     ): string {
         if ($needsReconciliation) {
             return 'Perlu Rekonsiliasi';
@@ -552,6 +564,9 @@ final class BillingReconciler
         }
         if ($primaryBilling === null && $visitState?->guarantor_claim_status === BillingVisitState::CLAIM_PENDING) {
             return 'Menunggu Verifikasi';
+        }
+        if ($primaryBilling === null && $isSettledByDetails && $netTotal > 0 && $recordedPaidAmount >= $netTotal) {
+            return 'Lunas';
         }
 
         $raw = $primaryBilling !== null && trim($primaryBilling->status_lunas) !== ''

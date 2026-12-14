@@ -255,6 +255,9 @@ export function normalizeBillingRecord(raw = {}) {
     guarantor_claim_status: raw.guarantor_claim_status || 'not_required',
     needs_reconciliation: Boolean(raw.needs_reconciliation),
     ambiguous_billings: Array.isArray(raw.ambiguous_billings) ? raw.ambiguous_billings : [],
+    ambiguous_cancellation_items: Array.isArray(raw.ambiguous_cancellation_items)
+      ? raw.ambiguous_cancellation_items
+      : [],
     gross_subtotal: verifiedBillingPriceOrNull(raw.gross_subtotal) ?? verifiedSubtotal,
     detail_discount_total: verifiedBillingPriceOrNull(raw.detail_discount_total) ?? 0,
     verified_subtotal: verifiedSubtotal,

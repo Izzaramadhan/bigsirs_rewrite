@@ -72,6 +72,8 @@ final class ConfirmBilling
                         throw new BusinessRuleException('Tagihan tidak memiliki komponen biaya aktif untuk dikonfirmasi.');
                     }
 
+                    $this->support->attachBillableOrphanDetails($visit, $billing, $activeDetails);
+
                     foreach ($activeDetails as $detail) {
                         $pricing = BillingSupport::resolveDetailPricing($detail);
                         if ($pricing['unit_price'] === null || $pricing['unit_price'] < 0) {

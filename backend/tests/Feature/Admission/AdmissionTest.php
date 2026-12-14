@@ -1327,4 +1327,31 @@ it('mengecualikan tagihan dibatalkan dan klaim penjamin terverifikasi dari bloki
         'admission_date' => '2026-12-18',
         'admission_time' => '09:00:00',
     ]))->assertUnprocessable();
+
+    // 13. Seluruh pembayaran pada buku kasir dibalik (reversed), walau total_bayar header masih menyimpan nominal lama Rp100.000 -> tetap memblokir admisi
+    BillingPayment::query()->where('id_billing', $mismatchedHeader->id)->update([
+        'status' => BillingPayment::STATUS_REVERSED,
+        'reversed_at' => now('Asia/Jakarta'),
+        'reversed_by' => $this->staff->id,
+        'reversal_reason' => 'Seluruh pembayaran dibalikkan',
+    ]);
+    $mismatchedHeader->update([
+        'bayar' => 0,
+        'total_bayar' => 100000,
+        'kembali' => 0,
+        'status_lunas' => 'belum bayar',
+    ]);
+
+    $this->getJson(route('v1.patients.show', ['patient' => $this->patientB->id]))
+        ->assertOk()
+        ->assertJsonPath('data.has_unpaid_bills', true);
+
+    $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientB->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-18',
+        'admission_time' => '09:00:00',
+    ]))->assertUnprocessable();
 });

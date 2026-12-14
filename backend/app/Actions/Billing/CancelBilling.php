@@ -73,6 +73,10 @@ final class CancelBilling
 
             $cancelledBillLinkIds = [];
             foreach ($activeDetails as $detail) {
+                if (BillingSupport::isOrphanPaidDetail($detail)) {
+                    continue;
+                }
+
                 $detail->status = 0;
                 $detail->deleted_at = $now;
                 $detail->save();

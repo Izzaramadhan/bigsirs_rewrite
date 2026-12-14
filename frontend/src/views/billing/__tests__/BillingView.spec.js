@@ -21,6 +21,7 @@ vi.mock('@/services/billing/billing.service', () => ({
   billingService: {
     list: vi.fn(),
     get: vi.fn(),
+    reconcileLegacy: vi.fn(),
     generate: vi.fn(),
     confirm: vi.fn(),
     storePayment: vi.fn(),
@@ -241,5 +242,64 @@ describe('BillingView & BillingOrderView (Alur Kasir Operasional)', () => {
     await flushPromises()
     expect(unpricedWrapper.find('.btn-generate-bill').exists()).toBe(true)
     expect(unpricedWrapper.find('.btn-generate-bill').text()).toContain('Sinkronkan Order ke Tagihan')
+  })
+
+  it('menampilkan kandidat item pembatalan lama untuk direkonsiliasi dan memulihkan pilihan ke server', async () => {
+    mockRouteParams.id = '21'
+    billingService.get.mockResolvedValueOnce({
+      data: {
+        ...sampleBill,
+        status: 'Perlu Rekonsiliasi',
+        bill_status: 'cancelled',
+        billing_id: null,
+        paid_amount: 0,
+        needs_reconciliation: true,
+        reconciliation_reason: 'Pembatalan tagihan lama memerlukan rekonsiliasi item.',
+        ambiguous_billings: [],
+        ambiguous_cancellation_items: [
+          {
+            link_id: 901,
+            billing_id: 301,
+            detail_id: 701,
+            code: 'TDK-50K',
+            name: 'Tindakan Poliklinik 50k',
+            subtotal: 50000,
+            reason: 'Salah input',
+          },
+        ],
+      },
+    })
+
+    billingService.reconcileLegacy.mockResolvedValueOnce({
+      message: 'Rekonsiliasi komponen pembatalan tagihan lama berhasil disimpan.',
+      data: {
+        ...sampleBill,
+        status: 'Dibatalkan',
+        bill_status: 'cancelled',
+        billing_id: null,
+        paid_amount: 0,
+        needs_reconciliation: false,
+        ambiguous_billings: [],
+        ambiguous_cancellation_items: [],
+      },
+    })
+
+    const wrapper = mount(BillingOrderView)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Tindakan Poliklinik 50k')
+    expect(wrapper.text()).toContain('Rp 50.000')
+    expect(wrapper.find('.btn-reconcile-restore').exists()).toBe(true)
+    expect(wrapper.find('.btn-reconcile-keep-excluded').exists()).toBe(true)
+    expect(wrapper.find('.btn-add-charge').attributes('disabled')).toBeDefined()
+
+    await wrapper.find('.btn-reconcile-restore').trigger('click')
+    await flushPromises()
+
+    expect(billingService.reconcileLegacy).toHaveBeenCalledWith(21, {
+      resolution: 'restore',
+      restore_link_ids: [901],
+      reason: expect.any(String),
+    })
   })
 })

@@ -77,6 +77,7 @@ const receiptError = ref('')
 
 // Inline legacy reconciliation state
 const reconcileReason = ref('')
+const selectedRestoreLinkIds = ref([])
 
 const activeCategoryTabConfig = computed(() =>
   BILLING_ORDER_TABS.find((t) => t.key === activeTab.value && Array.isArray(t.jenisMatch)) || null,
@@ -94,6 +95,9 @@ function applyUpdatedBill(billData) {
   if (!billData) return
   activeBill.value = { ...billData }
   orderList.value = Array.isArray(billData.items) ? billData.items.map((item) => ({ ...item })) : []
+  selectedRestoreLinkIds.value = Array.isArray(billData.ambiguous_cancellation_items)
+    ? billData.ambiguous_cancellation_items.map((item) => item.link_id)
+    : []
 }
 
 async function loadBillData() {
@@ -335,6 +339,26 @@ async function handleReconcileLegacyHeader(billingId) {
   toast.success(res.message)
 }
 
+async function handleReconcileLegacyCancellation(resolution) {
+  if (!visitIdParam.value) return
+  const defaultReason = resolution === 'keep_excluded'
+    ? `Pertahankan pengecualian komponen pembatalan lama pada kunjungan ${activeBill.value?.visit_number}`
+    : `Pulihkan komponen tagihan lama pada kunjungan ${activeBill.value?.visit_number}`
+  const reason = reconcileReason.value.trim() || defaultReason
+  const res = await reconcileLegacy(visitIdParam.value, {
+    resolution,
+    restoreLinkIds: resolution === 'restore' ? selectedRestoreLinkIds.value : [],
+    reason,
+  })
+  if (!res.success) {
+    toast.error(res.message)
+    return
+  }
+  reconcileReason.value = ''
+  applyUpdatedBill(res.data)
+  toast.success(res.message)
+}
+
 function handleCallPatient() {
   if (!activeBill.value) return
   toast.success(
@@ -384,13 +408,33 @@ function handleCallPatient() {
       <BaseAlert v-if="activeBill.needs_reconciliation" tone="warning">
         <div class="space-y-3">
           <div>
-            <strong>Membutuhkan Rekonsiliasi Header Lama:</strong> {{ activeBill.reconciliation_reason }}
+            <strong>Membutuhkan Rekonsiliasi Tagihan Lama:</strong> {{ activeBill.reconciliation_reason }}
+          </div>
+          <div v-if="activeBill.ambiguous_cancellation_items?.length" class="space-y-2 rounded-lg border border-warning/30 bg-surface p-3">
+            <p class="text-xs font-semibold text-fg">Pilih komponen pembatalan lama yang akan dipulihkan atau tetap dikecualikan:</p>
+            <label
+              v-for="cand in activeBill.ambiguous_cancellation_items"
+              :key="cand.link_id"
+              class="flex items-center justify-between gap-3 text-xs text-fg"
+            >
+              <span class="flex items-center gap-2">
+                <input
+                  v-model="selectedRestoreLinkIds"
+                  type="checkbox"
+                  :value="cand.link_id"
+                  class="rounded border-line"
+                />
+                <span>{{ cand.name }}</span>
+                <span v-if="cand.code" class="font-mono text-fg-muted">({{ cand.code }})</span>
+              </span>
+              <span class="font-mono font-semibold">{{ formatRupiah(cand.subtotal ?? 0) }}</span>
+            </label>
           </div>
           <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
             <input
               v-model="reconcileReason"
               type="text"
-              placeholder="Catatan penautan header lama ke kunjungan ini..."
+              placeholder="Catatan alasan rekonsiliasi tagihan lama..."
               class="flex-1 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-fg"
             />
             <div class="flex flex-wrap gap-2">
@@ -404,6 +448,28 @@ function handleCallPatient() {
               >
                 Tautkan Header #{{ amb.id }} ({{ amb.no_invoice || 'Tanpa Invoice' }}) ke Visit Ini
               </BaseButton>
+              <template v-if="activeBill.ambiguous_cancellation_items?.length">
+                <BaseButton
+                  size="sm"
+                  variant="primary"
+                  class="btn-reconcile-restore"
+                  :disabled="selectedRestoreLinkIds.length === 0 || mutating"
+                  :loading="mutating"
+                  @click="handleReconcileLegacyCancellation('restore')"
+                >
+                  Pulihkan Item Terpilih
+                </BaseButton>
+                <BaseButton
+                  size="sm"
+                  variant="secondary"
+                  class="btn-reconcile-keep-excluded"
+                  :disabled="mutating"
+                  :loading="mutating"
+                  @click="handleReconcileLegacyCancellation('keep_excluded')"
+                >
+                  Tetap Kecualikan Semua
+                </BaseButton>
+              </template>
             </div>
           </div>
         </div>

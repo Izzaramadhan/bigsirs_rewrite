@@ -156,36 +156,56 @@ final class BillingSupport
                 ->where('status', 1)
                 ->count();
 
-        if ($unlinkedHeaders->isEmpty()) {
+        $ambiguousHeaders = false;
+        $ambiguousList = collect();
+        $resolvedBillings = $visitBillings;
+        $reconciliationReason = null;
+        $hasLegacySingleVisitHeader = false;
+
+        if ($unlinkedHeaders->isNotEmpty()) {
+            $isAmbiguous = $activeVisitCount > 1 || $unlinkedHeaders->count() > 1 || $visitBillings->isNotEmpty();
+
+            if ($isAmbiguous) {
+                $idsText = $unlinkedHeaders->pluck('id')->map(static fn ($id): string => '#'.$id)->implode(', ');
+                $ambiguousHeaders = true;
+                $ambiguousList = $unlinkedHeaders;
+                $reconciliationReason = "Ditemukan header tagihan lama ({$idsText}) tanpa id_visit pada admisi dengan {$activeVisitCount} kunjungan aktif atau header ganda. Lakukan rekonsiliasi kunjungan sebelum diproses.";
+            } else {
+                $resolvedBillings = $unlinkedHeaders;
+                $hasLegacySingleVisitHeader = true;
+            }
+        }
+
+        if ($ambiguousHeaders) {
             return [
                 'billings' => $visitBillings,
-                'ambiguous_billings' => collect(),
-                'needs_reconciliation' => false,
-                'reconciliation_reason' => null,
+                'ambiguous_billings' => $ambiguousList,
+                'needs_reconciliation' => true,
+                'reconciliation_reason' => $reconciliationReason,
                 'has_legacy_single_visit_header' => false,
             ];
         }
 
-        $isAmbiguous = $activeVisitCount > 1 || $unlinkedHeaders->count() > 1 || $visitBillings->isNotEmpty();
+        $visitState = $visit->relationLoaded('billingVisitState') && $visit->billingVisitState instanceof BillingVisitState
+            ? $visit->billingVisitState
+            : BillingVisitState::query()->where('id_visit', $visit->id)->first();
 
-        if ($isAmbiguous) {
-            $idsText = $unlinkedHeaders->pluck('id')->map(static fn ($id): string => '#'.$id)->implode(', ');
-
+        if ($resolvedBillings->isEmpty() && $this->hasAmbiguousLegacyCancellationExclusions($visit, $visitState)) {
             return [
-                'billings' => $visitBillings,
-                'ambiguous_billings' => $unlinkedHeaders,
+                'billings' => $resolvedBillings,
+                'ambiguous_billings' => collect(),
                 'needs_reconciliation' => true,
-                'reconciliation_reason' => "Ditemukan header tagihan lama ({$idsText}) tanpa id_visit pada admisi dengan {$activeVisitCount} kunjungan aktif atau header ganda. Lakukan rekonsiliasi kunjungan sebelum diproses.",
+                'reconciliation_reason' => 'Pembatalan tagihan lama tidak memiliki penanda cakupan item yang jelas (`exclusion_scope` atau daftar ID audit pembatalan) sehingga memerlukan rekonsiliasi manual sebelum diproses.',
                 'has_legacy_single_visit_header' => false,
             ];
         }
 
         return [
-            'billings' => $unlinkedHeaders,
+            'billings' => $resolvedBillings,
             'ambiguous_billings' => collect(),
             'needs_reconciliation' => false,
             'reconciliation_reason' => null,
-            'has_legacy_single_visit_header' => true,
+            'has_legacy_single_visit_header' => $hasLegacySingleVisitHeader,
         ];
     }
 
@@ -788,17 +808,20 @@ final class BillingSupport
             ];
         }
 
+        $orphanPaidAmount = self::sumPaidOrphanDetails($activeDetails);
+        $effectivePaidAmount = $paidAmount + $orphanPaidAmount;
+
         $state = $this->findOrCreateVisitState($visit, $primaryBilling, $now);
 
         if ($netTotal === 0 && $state->bill_status === BillingVisitState::STATUS_CONFIRMED && $state->guarantor_claim_status !== BillingVisitState::CLAIM_PENDING) {
             $newStatus = 'sudah bayar';
-        } elseif ($paidAmount === 0) {
+        } elseif ($effectivePaidAmount === 0) {
             $newStatus = $state->guarantor_claim_status === BillingVisitState::CLAIM_PENDING
                 ? 'menunggu bayar'
                 : 'belum bayar';
-        } elseif ($paidAmount >= $netTotal && $netTotal > 0) {
+        } elseif ($effectivePaidAmount >= $netTotal && $netTotal > 0) {
             $newStatus = 'sudah bayar';
-        } elseif ($paidAmount > 0) {
+        } elseif ($effectivePaidAmount > 0) {
             $newStatus = 'kurang bayar';
         } else {
             $newStatus = 'belum bayar';
@@ -864,6 +887,10 @@ final class BillingSupport
             default => 'belum bayar',
         };
         foreach ($activeDetails as $detail) {
+            if (self::isOrphanPaidDetail($detail)) {
+                continue;
+            }
+
             $detail->status_lunas = $detailStatus;
             $hasInactiveLink = $detail->id_billing_detail_diskon !== null
                 && in_array((int) $detail->id_billing_detail_diskon, $inactiveDiscountIds, true);
@@ -1306,6 +1333,123 @@ final class BillingSupport
         return $query->get();
     }
 
+    public static function isOrphanPaidDetail(BillingDetail $detail): bool
+    {
+        return $detail->id_billing === null
+            && (int) $detail->status === 1
+            && strtolower(trim((string) $detail->status_lunas)) === 'sudah bayar';
+    }
+
+    /** @param Collection<int, BillingDetail> $details */
+    public static function sumPaidOrphanDetails(Collection $details): int
+    {
+        $total = 0;
+        foreach ($details as $detail) {
+            if (self::isOrphanPaidDetail($detail)) {
+                $total += (int) (self::resolveDetailPricing($detail)['subtotal'] ?? 0);
+            }
+        }
+
+        return $total;
+    }
+
+    /**
+     * Menautkan rincian historis belum lunas tanpa `id_billing` (`id_billing = null`)
+     * milik kunjungan ke header `trx_billing` aktif tanpa mengubah rincian orphan yang sudah Lunas.
+     *
+     * @param  Collection<int, BillingDetail>  $activeDetails
+     * @return list<int>
+     */
+    public function attachBillableOrphanDetails(Visit $visit, Billing $billing, Collection $activeDetails): array
+    {
+        $orphanIds = $activeDetails
+            ->filter(static fn (BillingDetail $detail): bool => $detail->id_billing === null
+                && (int) $detail->id_visit === (int) $visit->id
+                && ! self::isOrphanPaidDetail($detail))
+            ->pluck('id')
+            ->map(static fn (mixed $id): int => (int) $id)
+            ->filter(static fn (int $id): bool => $id > 0)
+            ->values()
+            ->all();
+
+        if ($orphanIds !== []) {
+            BillingDetail::query()
+                ->whereIn('id', $orphanIds)
+                ->whereNull('id_billing')
+                ->update(['id_billing' => $billing->id]);
+
+            foreach ($activeDetails as $activeDetail) {
+                if (in_array((int) $activeDetail->id, $orphanIds, true)) {
+                    $activeDetail->id_billing = $billing->id;
+                }
+            }
+        }
+
+        return $orphanIds;
+    }
+
+    /** @return Builder<BillingItemLink> */
+    public function ambiguousLegacyCancellationLinksQuery(Visit $visit): Builder
+    {
+        return BillingItemLink::query()
+            ->where('id_visit', $visit->id)
+            ->where('excluded_from_bill', true)
+            ->whereNull('exclusion_scope')
+            ->where('source_table', '!=', 'manual_charge')
+            ->whereNotExists(static function ($sub): void {
+                $sub->selectRaw('1')
+                    ->from('billing_audit_logs as bal')
+                    ->whereColumn('bal.id_visit', 'billing_item_links.id_visit')
+                    ->where('bal.action', 'cancel_item')
+                    ->whereColumn('bal.entity_id', 'billing_item_links.id_billing_detail');
+            });
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function collectAmbiguousCancellationItems(Visit $visit, ?BillingVisitState $visitState): array
+    {
+        if (! $this->hasAmbiguousLegacyCancellationExclusions($visit, $visitState)) {
+            return [];
+        }
+
+        $links = $this->ambiguousLegacyCancellationLinksQuery($visit)
+            ->orderBy('id')
+            ->get();
+
+        if ($links->isEmpty()) {
+            return [];
+        }
+
+        $detailIds = $links->pluck('id_billing_detail')
+            ->map(static fn (mixed $id): int => (int) $id)
+            ->filter(static fn (int $id): bool => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        /** @var Collection<int, BillingDetail> $detailsById */
+        $detailsById = $detailIds !== []
+            ? BillingDetail::query()->withDeleted()->whereIn('id', $detailIds)->get()->keyBy('id')
+            : collect();
+
+        return $links->map(static function (BillingItemLink $link) use ($detailsById): array {
+            $detail = $detailsById->get((int) $link->id_billing_detail);
+            $pricing = $detail instanceof BillingDetail ? self::resolveDetailPricing($detail) : ['subtotal' => 0];
+
+            return [
+                'link_id' => (int) $link->id,
+                'billing_id' => (int) $link->id_billing,
+                'detail_id' => (int) $link->id_billing_detail,
+                'source_table' => (string) $link->source_table,
+                'source_id' => $link->source_id !== null ? (int) $link->source_id : null,
+                'code' => $detail instanceof BillingDetail ? (string) ($detail->kode ?? '') : '',
+                'name' => $detail instanceof BillingDetail ? (string) ($detail->nama ?? 'Komponen Klinis') : 'Komponen Klinis',
+                'subtotal' => (int) ($pricing['subtotal'] ?? 0),
+                'reason' => $link->charge_reason,
+            ];
+        })->values()->all();
+    }
+
     public function hasAmbiguousLegacyCancellationExclusions(Visit $visit, ?BillingVisitState $visitState): bool
     {
         if (! $visitState instanceof BillingVisitState || $visitState->bill_status !== BillingVisitState::STATUS_CANCELLED) {
@@ -1342,19 +1486,7 @@ final class BillingSupport
             return false;
         }
 
-        return BillingItemLink::query()
-            ->where('id_visit', $visit->id)
-            ->where('excluded_from_bill', true)
-            ->whereNull('exclusion_scope')
-            ->where('source_table', '!=', 'manual_charge')
-            ->whereNotExists(static function ($sub): void {
-                $sub->selectRaw('1')
-                    ->from('billing_audit_logs as bal')
-                    ->whereColumn('bal.id_visit', 'billing_item_links.id_visit')
-                    ->where('bal.action', 'cancel_item')
-                    ->whereColumn('bal.entity_id', 'billing_item_links.id_billing_detail');
-            })
-            ->exists();
+        return $this->ambiguousLegacyCancellationLinksQuery($visit)->exists();
     }
 
     public function clearCancellationExclusions(Visit $visit, BillingVisitState $state): void

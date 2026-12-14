@@ -82,10 +82,20 @@ final class GenerateBilling
                     $orphanActiveDetails = $activeDetails
                         ->filter(static fn (BillingDetail $detail): bool => $detail->id_billing === null && (int) $detail->id_visit === (int) $visit->id)
                         ->values();
+                    $billableOrphanDetails = $orphanActiveDetails
+                        ->reject(static fn (BillingDetail $detail): bool => BillingSupport::isOrphanPaidDetail($detail))
+                        ->values();
+                    $paidOrphanDetails = $orphanActiveDetails
+                        ->filter(static fn (BillingDetail $detail): bool => BillingSupport::isOrphanPaidDetail($detail))
+                        ->values();
                     $candidatesResult = $this->support->collectUnbilledOrderCandidates($visit, $activeDetails);
                     $unbilled = $candidatesResult['unbilled_items'];
 
-                    if (! $billing instanceof Billing && $unbilled === [] && ! $reopenedFromCancelled && $orphanActiveDetails->isEmpty()) {
+                    if (! $billing instanceof Billing && $unbilled === [] && ! $reopenedFromCancelled && $billableOrphanDetails->isEmpty()) {
+                        if ($paidOrphanDetails->isNotEmpty()) {
+                            throw new BusinessRuleException('Seluruh rincian historis pada kunjungan ini sudah berstatus Lunas dan tidak dapat dibentuk sebagai tagihan belum bayar.');
+                        }
+
                         throw new BusinessRuleException('Belum ada layanan atau order klinis yang dapat dibentuk menjadi tagihan kunjungan.');
                     }
 
@@ -115,13 +125,7 @@ final class GenerateBilling
                         $billing->save();
                     }
 
-                    $orphanIds = $orphanActiveDetails->pluck('id')->map(static fn (mixed $id): int => (int) $id)->filter(static fn (int $id): bool => $id > 0)->all();
-                    if ($orphanIds !== []) {
-                        BillingDetail::query()
-                            ->whereIn('id', $orphanIds)
-                            ->whereNull('id_billing')
-                            ->update(['id_billing' => $billing->id]);
-                    }
+                    $orphanIds = $this->support->attachBillableOrphanDetails($visit, $billing, $activeDetails);
 
                     $insertedIds = [];
                     $unpricedInsertedCount = 0;

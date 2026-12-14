@@ -76,15 +76,29 @@ final class BillingController
     ): JsonResponse {
         /** @var User $actor */
         $actor = $request->user();
+        $validated = $request->validated();
+        $billingId = isset($validated['billing_id']) ? (int) $validated['billing_id'] : null;
+        $resolution = isset($validated['resolution']) ? (string) $validated['resolution'] : null;
+        $restoreLinkIds = array_values(array_map(
+            static fn (mixed $id): int => (int) $id,
+            (array) ($validated['restore_link_ids'] ?? []),
+        ));
+
         $result = $action->handle(
             visitId: $visit,
-            billingId: $request->integer('billing_id'),
-            reason: (string) $request->validated('reason'),
+            billingId: $billingId,
+            resolution: $resolution,
+            restoreLinkIds: $restoreLinkIds,
+            reason: (string) $validated['reason'],
             actor: $actor,
         );
 
+        $message = ($result['mode'] ?? 'header') === 'cancellation'
+            ? 'Rekonsiliasi komponen pembatalan tagihan lama berhasil disimpan.'
+            : 'Header billing lama berhasil ditautkan ke kunjungan.';
+
         return response()->json([
-            'message' => 'Header billing lama berhasil ditautkan ke kunjungan.',
+            'message' => $message,
             'data' => BillingDetailResource::make($result['billing']),
         ]);
     }

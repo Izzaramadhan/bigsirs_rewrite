@@ -230,10 +230,16 @@ export function useBilling() {
     }
   }
 
-  const reconcileLegacy = (visitId, { billingId, reason }) =>
+  const reconcileLegacy = (visitId, { billingId = null, resolution = null, restoreLinkIds = [], reason }) =>
     runMutation(
-      () => billingService.reconcileLegacy(visitId, { billing_id: billingId, reason }),
-      'Gagal menautkan header billing lama ke kunjungan.',
+      () =>
+        billingService.reconcileLegacy(
+          visitId,
+          billingId !== null && billingId !== undefined
+            ? { billing_id: billingId, reason }
+            : { resolution, restore_link_ids: restoreLinkIds, reason },
+        ),
+      'Gagal menyelesaikan rekonsiliasi tagihan lama.',
     )
 
   const generateBill = (visitId, { idempotencyKey } = {}) =>

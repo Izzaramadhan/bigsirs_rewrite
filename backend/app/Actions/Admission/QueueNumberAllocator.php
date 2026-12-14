@@ -201,25 +201,7 @@ final class QueueNumberAllocator
                 )
                 OR (
                     (
-                        SELECT COALESCE(SUM(
-                            CASE
-                                WHEN COALESCE(tbd.harga, 0) > 0 THEN
-                                    CASE
-                                        WHEN (ROUND(tbd.harga, 0) * (CASE WHEN COALESCE(tbd.jumlah_item, 1) > 1 THEN tbd.jumlah_item ELSE 1 END)) > COALESCE(tbd.diskon, 0)
-                                            THEN (ROUND(tbd.harga, 0) * (CASE WHEN COALESCE(tbd.jumlah_item, 1) > 1 THEN tbd.jumlah_item ELSE 1 END)) - COALESCE(tbd.diskon, 0)
-                                        ELSE 0
-                                    END
-                                WHEN COALESCE(tbd.total, 0) > 0 AND COALESCE(tbd.jumlah_item, 0) = 0 THEN
-                                    CASE
-                                        WHEN ROUND(tbd.total, 0) > COALESCE(tbd.diskon, 0)
-                                            THEN ROUND(tbd.total, 0) - COALESCE(tbd.diskon, 0)
-                                        ELSE 0
-                                    END
-                                WHEN tbd.harga IS NOT NULL THEN 0
-                                WHEN COALESCE(tbd.sub_total, 0) > 0 THEN COALESCE(tbd.sub_total, 0)
-                                ELSE 0
-                            END
-                        ), 0)
+                        SELECT COALESCE(SUM('.$this->detailSubtotalSqlExpression('tbd').'), 0)
                         FROM trx_billing_detail AS tbd
                         WHERE tbd.status = 1
                           AND tbd.deleted_at IS NULL
@@ -266,7 +248,6 @@ final class QueueNumberAllocator
                                     SELECT 1
                                     FROM billing_payments AS bp_ex
                                     WHERE bp_ex.id_billing = tb_p.id
-                                      AND bp_ex.status = \'posted\'
                                 ) THEN (
                                     SELECT COALESCE(SUM(bp_sum.amount), 0)
                                     FROM billing_payments AS bp_sum
@@ -288,6 +269,15 @@ final class QueueNumberAllocator
                           AND tb_p.deleted_at IS NULL
                           AND (tb_p.id_visit = trx_visit.id OR (tb_p.id_visit IS NULL AND tb_p.id_admisi = trx_admisi.id))
                     )
+                    - (
+                        SELECT COALESCE(SUM('.$this->detailSubtotalSqlExpression('tbd_p').'), 0)
+                        FROM trx_billing_detail AS tbd_p
+                        WHERE tbd_p.id_billing IS NULL
+                          AND tbd_p.id_visit = trx_visit.id
+                          AND tbd_p.status = 1
+                          AND tbd_p.deleted_at IS NULL
+                          AND LOWER(TRIM(COALESCE(tbd_p.status_lunas, \'\'))) = \'sudah bayar\'
+                    )
                 ) > 0
             )');
 
@@ -300,6 +290,27 @@ final class QueueNumberAllocator
         }
 
         return $query->exists();
+    }
+
+    private function detailSubtotalSqlExpression(string $alias): string
+    {
+        return "CASE
+            WHEN COALESCE({$alias}.harga, 0) > 0 THEN
+                CASE
+                    WHEN (ROUND({$alias}.harga, 0) * (CASE WHEN COALESCE({$alias}.jumlah_item, 1) > 1 THEN {$alias}.jumlah_item ELSE 1 END)) > COALESCE({$alias}.diskon, 0)
+                        THEN (ROUND({$alias}.harga, 0) * (CASE WHEN COALESCE({$alias}.jumlah_item, 1) > 1 THEN {$alias}.jumlah_item ELSE 1 END)) - COALESCE({$alias}.diskon, 0)
+                    ELSE 0
+                END
+            WHEN COALESCE({$alias}.total, 0) > 0 AND COALESCE({$alias}.jumlah_item, 0) = 0 THEN
+                CASE
+                    WHEN ROUND({$alias}.total, 0) > COALESCE({$alias}.diskon, 0)
+                        THEN ROUND({$alias}.total, 0) - COALESCE({$alias}.diskon, 0)
+                    ELSE 0
+                END
+            WHEN {$alias}.harga IS NOT NULL THEN 0
+            WHEN COALESCE({$alias}.sub_total, 0) > 0 THEN COALESCE({$alias}.sub_total, 0)
+            ELSE 0
+        END";
     }
 
     /** @return array<int, string> */

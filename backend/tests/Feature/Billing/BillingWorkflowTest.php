@@ -1996,11 +1996,38 @@ it('mencegah penglipatan diskon historis saat cicilan, mempertahankan item yang 
     $detail7 = $this->getJson("/api/v1/billings/{$visitSeventh->id}")
         ->assertOk()
         ->assertJsonPath('data.needs_reconciliation', true)
-        ->assertJsonPath('data.status', 'Perlu Rekonsiliasi');
+        ->assertJsonPath('data.status', 'Perlu Rekonsiliasi')
+        ->assertJsonCount(2, 'data.ambiguous_cancellation_items');
     expect($detail7->json('data.reconciliation_reason'))->not->toBeEmpty();
 
     $this->postJson("/api/v1/billings/{$visitSeventh->id}/generate")
         ->assertUnprocessable();
+
+    $this->postJson("/api/v1/billings/{$visitSeventh->id}/items", [
+        'jenis' => 'ADM',
+        'name' => 'Biaya Manual Bypass Rekonsiliasi',
+        'price' => 20000,
+        'qty' => 1,
+        'idempotency_key' => 'blocked-manual-during-reconcile',
+    ])->assertUnprocessable();
+
+    $cand7_50k = collect($detail7->json('data.ambiguous_cancellation_items'))
+        ->firstWhere('code', 'TDK-EX-50');
+    expect($cand7_50k)->not->toBeNull();
+
+    $this->postJson("/api/v1/billings/{$visitSeventh->id}/reconcile-legacy", [
+        'resolution' => 'restore',
+        'restore_link_ids' => [$cand7_50k['link_id']],
+        'reason' => 'Pulihkan tindakan Rp50rb yang ikut terbawa saat pembatalan tagihan lama',
+    ])->assertOk()
+        ->assertJsonPath('data.needs_reconciliation', false)
+        ->assertJsonPath('data.status', 'Dibatalkan');
+
+    $this->postJson("/api/v1/billings/{$visitSeventh->id}/generate")
+        ->assertOk()
+        ->assertJsonPath('data.bill_status', 'open')
+        ->assertJsonPath('data.net_total', 50000)
+        ->assertJsonCount(1, 'data.items');
 
     // 8. Rincian historis tanpa header (id_billing = null, id_visit = visit) ikut dihitung dan dilunasi di ProcessBillingPayment
     $admEighth = Admission::create([
@@ -2159,6 +2186,88 @@ it('mencegah penglipatan diskon historis saat cicilan, mempertahankan item yang 
     ])->assertCreated()
         ->assertJsonPath('data.net_total', 60000)
         ->assertJsonPath('data.paid_amount', 60000)
+        ->assertJsonPath('data.remaining_balance', 0)
+        ->assertJsonPath('data.status', 'Lunas');
+
+    // 10. Rincian historis tanpa header bertanda 'sudah bayar' tetap Lunas, tidak dapat dibentuk ulang sebagai tagihan belum bayar, dan tidak tertagih ganda saat ada order baru
+    $admTenth = Admission::create([
+        'id_pasien' => $this->patientTwo->id,
+        'id_jenis_asuransi' => $this->umum->id,
+        'waktu_admisi' => '2026-12-12 16:00:00',
+        'cara_masuk' => 'poliklinik',
+        'status' => ActiveFlag::Active,
+        'created_at' => '2026-12-12 16:00:00',
+    ]);
+    $visitTenth = Visit::create([
+        'id_admisi' => $admTenth->id,
+        'id_poliklinik' => $this->polyUmum->id,
+        'id_dokter' => $this->doctor->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Ya',
+        'cek_farmasi' => 'Tidak',
+        'cek_lunas_visit' => 'sudah bayar',
+        'status' => 1,
+        'created_at' => '2026-12-12 16:00:00',
+    ]);
+    $paidOrphan10 = BillingDetail::create([
+        'id_billing' => null,
+        'id_visit' => $visitTenth->id,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-ORPH-PAID-60K',
+        'nama' => 'Tindakan Historis Tanpa Header Sudah Lunas',
+        'harga' => 60000,
+        'jumlah_item' => 1,
+        'total' => 60000,
+        'diskon' => 0,
+        'sub_total' => 60000,
+        'status_lunas' => 'sudah bayar',
+        'status' => 1,
+        'created_at' => '2026-12-12 16:05:00',
+    ]);
+
+    $this->getJson("/api/v1/billings/{$visitTenth->id}")
+        ->assertOk()
+        ->assertJsonPath('data.status', 'Lunas')
+        ->assertJsonPath('data.paid_amount', 60000)
+        ->assertJsonPath('data.remaining_balance', 0)
+        ->assertJsonPath('data.can_pay', false);
+
+    $this->postJson("/api/v1/billings/{$visitTenth->id}/generate")
+        ->assertUnprocessable();
+    expect($paidOrphan10->fresh()->status_lunas)->toBe('sudah bayar');
+
+    ProcedureOrder::create(['id_visit' => $visitTenth->id, 'id_tindakan' => $procEx2->id, 'qty' => 1, 'diskon' => 0, 'group' => 'umum']);
+
+    $this->postJson("/api/v1/billings/{$visitTenth->id}/generate")
+        ->assertOk()
+        ->assertJsonPath('data.net_total', 110000)
+        ->assertJsonPath('data.paid_amount', 60000)
+        ->assertJsonPath('data.remaining_balance', 50000);
+    expect($paidOrphan10->fresh()->status_lunas)->toBe('sudah bayar');
+    expect($paidOrphan10->fresh()->id_billing)->toBeNull();
+
+    $this->postJson("/api/v1/billings/{$visitTenth->id}/confirm")->assertOk();
+
+    $this->postJson("/api/v1/billings/{$visitTenth->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 60000,
+        'tendered_amount' => 60000,
+        'idempotency_key' => 'paid-orphan-overpay-check',
+    ])->assertUnprocessable();
+
+    $this->postJson("/api/v1/billings/{$visitTenth->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 50000,
+        'tendered_amount' => 50000,
+        'idempotency_key' => 'paid-orphan-remaining-50k',
+    ])->assertCreated()
+        ->assertJsonPath('data.net_total', 110000)
+        ->assertJsonPath('data.paid_amount', 110000)
         ->assertJsonPath('data.remaining_balance', 0)
         ->assertJsonPath('data.status', 'Lunas');
 });

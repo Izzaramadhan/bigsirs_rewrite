@@ -79,6 +79,8 @@ final class ProcessBillingPayment
                         throw new BusinessRuleException('Tagihan tidak memiliki item rincian aktif.');
                     }
 
+                    $this->support->attachBillableOrphanDetails($visit, $billing, $activeDetails);
+
                     $unbilledCheck = $this->support->collectUnbilledOrderCandidates($visit, $activeDetails);
                     if ($unbilledCheck['unbilled_items'] !== []) {
                         throw new BusinessRuleException('Terdapat komponen klinis baru yang belum disinkronkan dan dikonfirmasi ulang sebelum pembayaran.');
@@ -139,8 +141,9 @@ final class ProcessBillingPayment
                         ->where('status', BillingPayment::STATUS_POSTED)
                         ->lockForUpdate()
                         ->sum('amount');
+                    $orphanPaidAmount = BillingSupport::sumPaidOrphanDetails($activeDetails);
 
-                    $remainingBefore = max(0, $netTotal - $postedPaid);
+                    $remainingBefore = max(0, $netTotal - ($postedPaid + $orphanPaidAmount));
                     if ($remainingBefore <= 0) {
                         throw new BusinessRuleException('Tagihan kunjungan ini sudah lunas.');
                     }
@@ -257,6 +260,10 @@ final class ProcessBillingPayment
                     }
 
                     foreach ($activeDetails as $detail) {
+                        if (BillingSupport::isOrphanPaidDetail($detail)) {
+                            continue;
+                        }
+
                         if ($detail->id_billing_detail_diskon === null) {
                             $detail->id_billing_detail_diskon = $discountRecord->id;
                             $detail->save();
