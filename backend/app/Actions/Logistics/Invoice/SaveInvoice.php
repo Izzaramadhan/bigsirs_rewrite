@@ -172,22 +172,29 @@ final class SaveInvoice
                 ->get();
 
             $downstreamReason = $this->downstreamStockReason($existingDetails);
+            $currentTotal = round((float) $invoice->total, 2);
             $existingPaidAmount = $invoice->jumlah_bayar !== null
                 ? round((float) $invoice->jumlah_bayar, 2)
-                : ($invoice->isPaid() ? round((float) $invoice->total, 2) : 0.0);
+                : ($invoice->isPaid() ? $currentTotal : 0.0);
 
-            if ($downstreamReason !== null) {
-                if (! $this->itemsMatchExisting($invoice, $existingDetails, $warehouse->id, $columns['tax_type'], $prepared['items'])) {
-                    throw ValidationException::withMessages([
-                        'items' => [$downstreamReason.' Item, gudang, atau pajak faktur tidak dapat dikoreksi karena stok sudah bergerak.'],
-                    ]);
-                }
+            $receiptDateMatches = $invoice->formattedInvoiceDate() === $columns['tanggal'];
+            $taxTypeForComparison = $downstreamReason === null && $prepared['ppn'] === 0.0 && (float) $invoice->ppn === 0.0
+                ? 'non_tax'
+                : $columns['tax_type'];
+            $itemsMatch = ($downstreamReason !== null || $receiptDateMatches)
+                && $this->itemsMatchExisting($invoice, $existingDetails, $warehouse->id, $taxTypeForComparison, $prepared['items']);
 
-                $invoiceTotal = round((float) $invoice->total, 2);
+            if ($downstreamReason !== null && ! $itemsMatch) {
+                throw ValidationException::withMessages([
+                    'items' => [$downstreamReason.' Item, gudang, atau pajak faktur tidak dapat dikoreksi karena stok sudah bergerak.'],
+                ]);
+            }
+
+            if ($itemsMatch) {
                 $paymentState = $this->resolvePaymentStateAfterCorrection(
                     $invoice,
                     $existingPaidAmount,
-                    $invoiceTotal,
+                    $currentTotal,
                     $columns['tanggal'],
                     $columns['jatuh_tempo'],
                     $columns['due_date_provided'] ?? false,
@@ -204,7 +211,6 @@ final class SaveInvoice
                 return $invoice->load(self::DETAIL_RELATIONS);
             }
 
-            $currentTotal = round((float) $invoice->total, 2);
             if ($prepared['total_amount'] < $currentTotal && $existingPaidAmount > $prepared['total_amount']) {
                 throw ValidationException::withMessages([
                     'items' => ['Total faktur hasil koreksi lebih kecil dari jumlah pembayaran yang sudah tercatat.'],

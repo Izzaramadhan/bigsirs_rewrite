@@ -1243,6 +1243,8 @@ it('memperbarui pembayaran faktur belum lunas menjadi lunas serta mendukung kore
 
     $overpaidWithStockId = $overpaidWithStockRes->json('data.id');
     DB::table('lgs_faktur')->where('id', $overpaidWithStockId)->update(['jumlah_bayar' => 7000]);
+    $initialDetail = InvoiceDetail::query()->where('id_lgs_faktur', $overpaidWithStockId)->sole();
+    $initialLot = StockLog::query()->where('id_lgs_faktur_detail', $initialDetail->id)->sole();
 
     $this->putJson(route('v1.logistics.invoices.update', $overpaidWithStockId), [
         'invoice_number' => 'FKT-OVERPAY-EDIT',
@@ -1265,7 +1267,11 @@ it('memperbarui pembayaran faktur belum lunas menjadi lunas serta mendukung kore
         ->assertJsonPath('data.notes', 'Perbarui catatan tanpa ubah total')
         ->assertJsonPath('data.total_amount', 5000)
         ->assertJsonPath('data.paid_amount', 7000)
-        ->assertJsonPath('data.overpayment_amount', 2000);
+        ->assertJsonPath('data.overpayment_amount', 2000)
+        ->assertJsonPath('data.items.0.id', $initialDetail->id);
+
+    expect(InvoiceDetail::query()->where('id_lgs_faktur', $overpaidWithStockId)->sole()->id)->toBe($initialDetail->id)
+        ->and($initialLot->fresh()->getAttributes())->toBe($initialLot->getAttributes());
 
     // Penurunan total (5.000 -> 4.000) di bawah pembayaran tercatat tetap ditolak (422)
     $this->putJson(route('v1.logistics.invoices.update', $overpaidWithStockId), [
