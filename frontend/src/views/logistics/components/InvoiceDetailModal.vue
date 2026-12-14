@@ -123,6 +123,10 @@ const handlePaymentSubmit = () => {
       return;
     }
   } else {
+    if (paid >= total) {
+      localActionError.value = 'Gunakan status Lunas apabila jumlah pembayaran sudah melunasi total faktur.';
+      return;
+    }
     if (!paymentForm.dueDate) {
       localActionError.value = 'Tanggal jatuh tempo wajib diisi saat status pembayaran Belum Lunas.';
       return;

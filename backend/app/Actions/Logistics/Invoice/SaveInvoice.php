@@ -76,6 +76,12 @@ final class SaveInvoice
 
             $isPaid = $columns['lunas'] === 1;
             $invoiceDate = $columns['tanggal'];
+            if (! $isPaid && $prepared['total_amount'] <= 0.0) {
+                throw ValidationException::withMessages([
+                    'status' => ['Gunakan status Lunas apabila total faktur bernilai Rp0.'],
+                ]);
+            }
+
             $paidAt = null;
             if ($isPaid) {
                 $today = Carbon::today()->toDateString();
@@ -335,7 +341,7 @@ final class SaveInvoice
                 $invoice->tanggal_lunas = $paidAt;
                 $invoice->jatuh_tempo = null;
             } else {
-                if ($totalAmount > 0 && $paidAmount >= $totalAmount) {
+                if ($paidAmount >= $totalAmount) {
                     throw ValidationException::withMessages([
                         'status' => ['Gunakan status Lunas apabila jumlah pembayaran sudah melunasi total faktur.'],
                     ]);

@@ -465,6 +465,20 @@ it('memisahkan identitas pencatat dan penerap ketika pengguna kedua menerapkan o
         'created_at' => now(),
         'updated_at' => now(),
     ]);
+    $c6fded0TwoUserId = DB::table('lgs_stock_opname_counts')->insertGetId([
+        'id_lgs_log_stok' => $stock->id,
+        'system_quantity' => 11,
+        'counted_quantity' => 9,
+        'notes' => 'Upgrade dari c6fded0 dua petugas',
+        'version' => 2,
+        'id_user' => $applier->id,
+        'created_by' => $recorder->id,
+        'recorder_verified' => false,
+        'applied_by' => $applier->id,
+        'applied_at' => now(),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
 
     $migration0003 = require database_path('migrations/2026_12_14_000003_add_recorder_and_applier_to_stock_opname_counts.php');
     $migration0003->up();
@@ -474,6 +488,24 @@ it('memisahkan identitas pencatat dan penerap ketika pengguna kedua menerapkan o
 
     $migration0006 = require database_path('migrations/2026_12_14_000006_add_recorder_verified_to_stock_opname_counts.php');
     $migration0006->up();
+
+    // Historical created_by values stay preserved in DB for tracing even when recorder_verified is false.
+    $this->assertDatabaseHas('lgs_stock_opname_counts', [
+        'id' => $d332AppliedId,
+        'created_by' => $applier->id,
+        'recorder_verified' => 0,
+    ]);
+    $this->assertDatabaseHas('lgs_stock_opname_counts', [
+        'id' => $d332EditedDraftId,
+        'created_by' => $applier->id,
+        'recorder_verified' => 0,
+    ]);
+    $this->assertDatabaseHas('lgs_stock_opname_counts', [
+        'id' => $c6fded0TwoUserId,
+        'created_by' => $recorder->id,
+        'applied_by' => $applier->id,
+        'recorder_verified' => 0,
+    ]);
 
     $this->getJson($base.'/'.$legacyAppliedId)
         ->assertOk()
@@ -503,6 +535,12 @@ it('memisahkan identitas pencatat dan penerap ketika pengguna kedua menerapkan o
         ->assertOk()
         ->assertJsonPath('data.recorder_id', null)
         ->assertJsonPath('data.recorder_name', 'Tidak diketahui');
+
+    $this->getJson($base.'/'.$c6fded0TwoUserId)
+        ->assertOk()
+        ->assertJsonPath('data.recorder_id', null)
+        ->assertJsonPath('data.recorder_name', 'Tidak diketahui')
+        ->assertJsonPath('data.applied_by_id', $applier->id);
 
     // Catatan satu petugas & dua pengguna dengan penanda terverifikasi tetap dipertahankan setelah migrasi lanjutan
     $this->getJson($base.'/'.$sameUserCountId)

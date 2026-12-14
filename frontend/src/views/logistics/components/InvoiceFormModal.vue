@@ -520,6 +520,10 @@ const validateForm = () => {
   }
 
   if (finalStatus === 'Belum Lunas') {
+    if (!props.invoiceToEdit && summaryTotals.value.totalAmount <= 0) {
+      clientErrors.status = 'Gunakan status Lunas apabila total faktur bernilai Rp0.';
+      valid = false;
+    }
     if (!formData.dueDate) {
       clientErrors.due_date = 'Tanggal jatuh tempo wajib diisi saat status Belum Lunas.';
       valid = false;

@@ -989,4 +989,53 @@ it('memperbarui pembayaran faktur belum lunas menjadi lunas serta mendukung kore
         ->assertJsonPath('data.paid_amount', 4000)
         ->assertJsonPath('data.due_date', '2026-12-28')
         ->assertJsonPath('data.paid_at', null);
+
+    // 6f. Faktur Rp0 (diskon 100%) konsisten wajib berstatus Lunas pada jalur buat, koreksi, dan perbarui pembayaran
+    $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => 'FKT-ZERO-BAD',
+        'invoice_date' => '2026-12-14',
+        'due_date' => '2026-12-28',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Belum Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 5,
+            'price' => 1000,
+            'discount_type' => 'percentage',
+            'discount' => 100,
+            'margin' => 0.2,
+            'batch_number' => 'BATCH-Z1',
+            'expired_date' => '2028-12-31',
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['status']);
+
+    $zeroInvoiceRes = $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => 'FKT-ZERO-OK',
+        'invoice_date' => '2026-12-14',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 5,
+            'price' => 1000,
+            'discount_type' => 'percentage',
+            'discount' => 100,
+            'margin' => 0.2,
+            'batch_number' => 'BATCH-Z1',
+            'expired_date' => '2028-12-31',
+        ]],
+    ])->assertCreated()
+        ->assertJsonPath('data.total_amount', 0)
+        ->assertJsonPath('data.status', 'Lunas');
+
+    $zeroInvoiceId = $zeroInvoiceRes->json('data.id');
+    $this->patchJson(route('v1.logistics.invoices.payment', $zeroInvoiceId), [
+        'status' => 'Belum Lunas',
+        'paid_amount' => 0,
+        'due_date' => '2026-12-28',
+    ])->assertUnprocessable()->assertJsonValidationErrors(['status']);
 });

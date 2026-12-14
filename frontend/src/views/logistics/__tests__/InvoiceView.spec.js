@@ -421,6 +421,14 @@ describe('Logistics Faktur (Invoice) Module', () => {
       await wrapper.find('form').trigger('submit.prevent');
       expect(wrapper.emitted('submit')).toBeTruthy();
       expect(wrapper.emitted('submit')[0][0].payload.items[0].discount).toBe(200.02);
+
+      // Rp0 (100% discounted) invoice creation must reject Belum Lunas
+      wrapper.vm.formData.status = 'Belum Lunas';
+      wrapper.vm.formData.dueDate = '2026-12-31';
+      await wrapper.vm.$nextTick();
+      await wrapper.find('form').trigger('submit.prevent');
+      expect(wrapper.emitted('submit')).toHaveLength(1);
+      expect(wrapper.text()).toContain('Gunakan status Lunas apabila total faktur bernilai Rp0.');
     });
   });
 
@@ -501,6 +509,49 @@ describe('Logistics Faktur (Invoice) Module', () => {
       await wrapper.findAll('button').find((b) => b.text() === 'Batalkan Faktur').trigger('click');
       await wrapper.find('button.btn-danger-action').trigger('click');
       expect(wrapper.emitted('delete')).toBeTruthy();
+    });
+
+    it('rejects Belum Lunas on Rp0 invoice when updating payment', async () => {
+      const zeroInvoice = {
+        id: 22,
+        invoiceNumber: 'FKT-ZERO-001',
+        invoiceDate: '2026-12-01',
+        dueDate: null,
+        paidAt: '2026-12-01',
+        supplierId: 1,
+        supplierName: 'PT Kimia Farma',
+        warehouseId: 1,
+        warehouseName: 'Gudang Utama',
+        status: 'Lunas',
+        taxType: 'non_tax',
+        subtotalAmount: 5000,
+        discountAmount: 5000,
+        taxAmount: 0,
+        totalAmount: 0,
+        paidAmount: 0,
+        remainingAmount: 0,
+        items: [],
+      };
+
+      const wrapper = mount(InvoiceDetailModal, {
+        props: {
+          isOpen: true,
+          invoice: zeroInvoice,
+          formatRupiah: (v) => `Rp ${v}`,
+          formatDateIndo: (d) => d,
+          isOverdue: () => false,
+          getDueStatusText: () => '',
+        },
+        global: { stubs: { teleport: true } },
+      });
+
+      await wrapper.findAll('button').find((b) => b.text() === 'Perbarui Pembayaran').trigger('click');
+      await wrapper.get('#payment-status-select').setValue('Belum Lunas');
+      await wrapper.get('#payment-due-date').setValue('2026-12-28');
+      await wrapper.find('#invoice-payment-form').trigger('submit');
+
+      expect(wrapper.emitted('update-payment')).toBeFalsy();
+      expect(wrapper.text()).toContain('Gunakan status Lunas apabila jumlah pembayaran sudah melunasi total faktur.');
     });
   });
 
