@@ -1092,6 +1092,23 @@ it('memperbarui pembayaran faktur belum lunas menjadi lunas serta mendukung kore
         ->assertJsonPath('data.unpaid_amount', 0)
         ->assertJsonPath('data.overdue_count', 0);
 
+    $legacyZeroPaidId = DB::table('lgs_faktur')->insertGetId([
+        'nomor' => 'FKT-ZERO-WITH-PAID',
+        'id_supplier' => $supplier->id,
+        'tanggal' => '2026-12-14',
+        'jumlah' => 5000,
+        'diskon' => 5000,
+        'ppn' => 0,
+        'total' => 0,
+        'lunas' => 0,
+        'jatuh_tempo' => '2026-10-01',
+        'tanggal_lunas' => null,
+        'jumlah_bayar' => 2500,
+        'id_user' => $this->staff->id,
+        'status' => 1,
+        'deleted_at' => null,
+    ]);
+
     $archivedZeroId = DB::table('lgs_faktur')->insertGetId([
         'nomor' => 'FKT-ARCHIVED-ZERO',
         'id_supplier' => $supplier->id,
@@ -1131,6 +1148,13 @@ it('memperbarui pembayaran faktur belum lunas menjadi lunas serta mendukung kore
         'id' => $legacyZeroInvoice->id,
         'lunas' => 1,
         'jumlah_bayar' => 0,
+        'jatuh_tempo' => null,
+        'tanggal_lunas' => '2026-12-14',
+    ]);
+    $this->assertDatabaseHas('lgs_faktur', [
+        'id' => $legacyZeroPaidId,
+        'lunas' => 1,
+        'jumlah_bayar' => 2500,
         'jatuh_tempo' => null,
         'tanggal_lunas' => '2026-12-14',
     ]);
@@ -1196,4 +1220,69 @@ it('memperbarui pembayaran faktur belum lunas menjadi lunas serta mendukung kore
         ->assertJsonPath('data.unpaid_count', 0)
         ->assertJsonPath('data.unpaid_amount', 0)
         ->assertJsonPath('data.overpayment_amount', 2000);
+
+    // 6j. Koreksi catatan saja pada faktur kelebihan bayar ketika stok utuh berhasil mempertahankan pembayaran historis
+    $overpaidWithStockRes = $this->postJson(route('v1.logistics.invoices.store'), [
+        'invoice_number' => 'FKT-OVERPAY-EDIT',
+        'invoice_date' => '2026-12-14',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Lunas',
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 5,
+            'price' => 1000,
+            'discount_type' => 'nominal',
+            'discount' => 0,
+            'margin' => 0.2,
+            'batch_number' => 'BATCH-OP1',
+            'expired_date' => '2028-12-31',
+        ]],
+    ])->assertCreated();
+
+    $overpaidWithStockId = $overpaidWithStockRes->json('data.id');
+    DB::table('lgs_faktur')->where('id', $overpaidWithStockId)->update(['jumlah_bayar' => 7000]);
+
+    $this->putJson(route('v1.logistics.invoices.update', $overpaidWithStockId), [
+        'invoice_number' => 'FKT-OVERPAY-EDIT',
+        'invoice_date' => '2026-12-14',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'tax_type' => 'non_tax',
+        'notes' => 'Perbarui catatan tanpa ubah total',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 5,
+            'price' => 1000,
+            'discount_type' => 'nominal',
+            'discount' => 0,
+            'margin' => 0.2,
+            'batch_number' => 'BATCH-OP1',
+            'expired_date' => '2028-12-31',
+        ]],
+    ])->assertOk()
+        ->assertJsonPath('data.notes', 'Perbarui catatan tanpa ubah total')
+        ->assertJsonPath('data.total_amount', 5000)
+        ->assertJsonPath('data.paid_amount', 7000)
+        ->assertJsonPath('data.overpayment_amount', 2000);
+
+    // Penurunan total (5.000 -> 4.000) di bawah pembayaran tercatat tetap ditolak (422)
+    $this->putJson(route('v1.logistics.invoices.update', $overpaidWithStockId), [
+        'invoice_number' => 'FKT-OVERPAY-EDIT',
+        'invoice_date' => '2026-12-14',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'tax_type' => 'non_tax',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 4,
+            'price' => 1000,
+            'discount_type' => 'nominal',
+            'discount' => 0,
+            'margin' => 0.2,
+            'batch_number' => 'BATCH-OP1',
+            'expired_date' => '2028-12-31',
+        ]],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['items']);
 });

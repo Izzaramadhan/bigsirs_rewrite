@@ -21,7 +21,7 @@ return new class extends Migration
             })
             ->update([
                 'lunas' => 1,
-                'jumlah_bayar' => 0,
+                'jumlah_bayar' => DB::raw('COALESCE(jumlah_bayar, 0)'),
                 'jatuh_tempo' => null,
                 'tanggal_lunas' => DB::raw('COALESCE(tanggal_lunas, tanggal)'),
             ]);

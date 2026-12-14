@@ -204,7 +204,8 @@ final class SaveInvoice
                 return $invoice->load(self::DETAIL_RELATIONS);
             }
 
-            if ($existingPaidAmount > $prepared['total_amount']) {
+            $currentTotal = round((float) $invoice->total, 2);
+            if ($prepared['total_amount'] < $currentTotal && $existingPaidAmount > $prepared['total_amount']) {
                 throw ValidationException::withMessages([
                     'items' => ['Total faktur hasil koreksi lebih kecil dari jumlah pembayaran yang sudah tercatat.'],
                 ]);
