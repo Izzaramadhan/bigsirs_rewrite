@@ -11,6 +11,7 @@ use App\Models\Admission\Visit;
 use App\Models\Billing\Billing;
 use App\Models\Billing\BillingAuditLog;
 use App\Models\Billing\BillingDetail;
+use App\Models\Billing\BillingDetailDiscount;
 use App\Models\Billing\BillingIdempotency;
 use App\Models\Billing\BillingItemLink;
 use App\Models\Billing\BillingPayment;
@@ -710,12 +711,31 @@ final class BillingSupport
 
     /**
      * Menghitung ulang total bersih, total pembayaran aktif, sisa tagihan, serta menyelaraskan
-     * status di `trx_billing`, `trx_billing_detail`, `billing_visit_states`, dan `trx_visit`.
+     * status di `trx_billing`, `trx_billing_detail`, `billing_visit_states`, dan `trx_visit`
+     * lintas seluruh header aktif milik kunjungan.
      */
     public function recalculateAndSyncBalances(Billing $billing, Visit $visit, CarbonInterface $now): BillingVisitState
     {
+        $visitBillings = Billing::query()
+            ->where('status', '1')
+            ->where(static function (Builder $sub) use ($visit, $billing): void {
+                $sub->where('id_visit', $visit->id)
+                    ->orWhere('id', $billing->id);
+            })
+            ->orderByDesc('id')
+            ->lockForUpdate()
+            ->get();
+
+        if ($visitBillings->isEmpty()) {
+            $visitBillings = collect([$billing]);
+        }
+
+        /** @var Billing $primaryBilling */
+        $primaryBilling = $visitBillings->first();
+        $billingIds = $visitBillings->pluck('id')->map(static fn (mixed $id): int => (int) $id)->all();
+
         $activeDetails = BillingDetail::query()
-            ->where('id_billing', $billing->id)
+            ->whereIn('id_billing', $billingIds)
             ->where('status', 1)
             ->lockForUpdate()
             ->get();
@@ -728,36 +748,59 @@ final class BillingSupport
             $verifiedSubtotal += max(0, ($unitPrice * $qty) - $discount);
         }
 
-        $billDiscount = max(0, (int) ($billing->diskon ?? 0));
+        $headerDiscount = (int) $visitBillings->sum(static fn (Billing $header): int => max(0, (int) ($header->diskon ?? 0)));
+        $discountRecordsDiscount = (int) BillingDetailDiscount::query()
+            ->whereIn('id_billing', $billingIds)
+            ->where('status', '1')
+            ->lockForUpdate()
+            ->sum('diskon_total');
+        $billDiscount = $headerDiscount > 0 ? $headerDiscount : $discountRecordsDiscount;
         $netTotal = max(0, $verifiedSubtotal - $billDiscount);
 
         $allPayments = BillingPayment::query()
-            ->where('id_billing', $billing->id)
+            ->whereIn('id_billing', $billingIds)
             ->orderBy('id')
             ->lockForUpdate()
             ->get();
-        $postedPayments = $allPayments->where('status', BillingPayment::STATUS_POSTED)->values();
+        $paymentsByBilling = $allPayments->groupBy(static fn (BillingPayment $payment): int => (int) $payment->id_billing);
+        $postedAll = $allPayments->where('status', BillingPayment::STATUS_POSTED)->values();
+        $latestPayment = $postedAll->last();
 
-        if ($postedPayments->isNotEmpty()) {
-            $paidAmount = (int) $postedPayments->sum('amount');
-            $tenderedAmount = (int) $postedPayments->sum('tendered_amount');
-            $changeAmount = (int) $postedPayments->sum('change_amount');
-            $latestPayment = $postedPayments->last();
-        } elseif ($allPayments->where('status', BillingPayment::STATUS_REVERSED)->isNotEmpty()) {
-            $paidAmount = 0;
-            $tenderedAmount = 0;
-            $changeAmount = 0;
-            $latestPayment = null;
-        } else {
-            // Pertahankan pembayaran bersih historis header tanpa menghitung kembalian sebagai pembayaran.
-            $legacy = self::resolveLegacyHeaderAmounts($billing);
-            $paidAmount = $legacy['paid'];
-            $tenderedAmount = $legacy['tendered'];
-            $changeAmount = $legacy['change'];
-            $latestPayment = null;
+        $paidAmount = 0;
+        $headerAmounts = [];
+        foreach ($visitBillings as $header) {
+            $headerPayments = $paymentsByBilling->get((int) $header->id, collect());
+            $headerPosted = $headerPayments->where('status', BillingPayment::STATUS_POSTED)->values();
+
+            if ($headerPosted->isNotEmpty()) {
+                $hPaid = (int) $headerPosted->sum('amount');
+                $hTendered = (int) $headerPosted->sum('tendered_amount');
+                $hChange = (int) $headerPosted->sum('change_amount');
+                $hLatest = $headerPosted->last();
+            } elseif ($headerPayments->where('status', BillingPayment::STATUS_REVERSED)->isNotEmpty()) {
+                $hPaid = 0;
+                $hTendered = 0;
+                $hChange = 0;
+                $hLatest = null;
+            } else {
+                // Pertahankan pembayaran bersih historis header tanpa menghitung kembalian sebagai pembayaran.
+                $legacy = self::resolveLegacyHeaderAmounts($header);
+                $hPaid = $legacy['paid'];
+                $hTendered = $legacy['tendered'];
+                $hChange = $legacy['change'];
+                $hLatest = null;
+            }
+
+            $paidAmount += $hPaid;
+            $headerAmounts[(int) $header->id] = [
+                'paid' => $hPaid,
+                'tendered' => $hTendered,
+                'change' => $hChange,
+                'latest' => $hLatest,
+            ];
         }
 
-        $state = $this->findOrCreateVisitState($visit, $billing, $now);
+        $state = $this->findOrCreateVisitState($visit, $primaryBilling, $now);
 
         if ($paidAmount === 0) {
             $newStatus = $state->guarantor_claim_status === BillingVisitState::CLAIM_PENDING
@@ -771,18 +814,30 @@ final class BillingSupport
             $newStatus = 'belum bayar';
         }
 
-        $billing->bayar = $paidAmount;
-        $billing->total_bayar = $tenderedAmount;
-        $billing->kembali = $changeAmount;
-        $billing->status_lunas = $newStatus;
-        if ($latestPayment instanceof BillingPayment) {
-            $billing->cara_bayar = $latestPayment->payment_method_code;
-            $billing->tgl_transaksi = $latestPayment->payment_date;
-        } elseif ($paidAmount === 0) {
-            $billing->cara_bayar = null;
-            $billing->tgl_transaksi = null;
+        foreach ($visitBillings as $header) {
+            $amounts = $headerAmounts[(int) $header->id];
+            $header->bayar = $amounts['paid'];
+            $header->total_bayar = $amounts['tendered'];
+            $header->kembali = $amounts['change'];
+            $header->status_lunas = $newStatus;
+            $headerLatest = $amounts['latest'];
+            if ($headerLatest instanceof BillingPayment) {
+                $header->cara_bayar = $headerLatest->payment_method_code;
+                $header->tgl_transaksi = $headerLatest->payment_date;
+            } elseif ($amounts['paid'] === 0) {
+                $header->cara_bayar = null;
+                $header->tgl_transaksi = null;
+            }
+            $header->save();
         }
-        $billing->save();
+
+        if (isset($headerAmounts[(int) $billing->id])) {
+            $primaryAmounts = $headerAmounts[(int) $billing->id];
+            $billing->bayar = $primaryAmounts['paid'];
+            $billing->total_bayar = $primaryAmounts['tendered'];
+            $billing->kembali = $primaryAmounts['change'];
+            $billing->status_lunas = $newStatus;
+        }
 
         $detailStatus = match ($newStatus) {
             'sudah bayar' => 'sudah bayar',
@@ -811,7 +866,7 @@ final class BillingSupport
             : 'Tidak';
         $visit->save();
 
-        $state->id_billing = $billing->id;
+        $state->id_billing = $primaryBilling->id;
         $state->version = $state->version + 1;
         $state->updated_at = $now;
         $state->save();
@@ -1107,13 +1162,11 @@ final class BillingSupport
             ->where('id_visit', $visit->id)
             ->where('excluded_from_bill', true);
 
-        if ($state->id_billing !== null) {
-            $cancelLinkQuery->where('id_billing', $state->id_billing);
-        }
-
         $trimmedReason = trim((string) ($state->cancellation_reason ?? ''));
         if ($trimmedReason !== '') {
             $cancelLinkQuery->where('charge_reason', $trimmedReason);
+        } elseif ($state->id_billing !== null) {
+            $cancelLinkQuery->where('id_billing', $state->id_billing);
         }
 
         $cancelLinkQuery->delete();

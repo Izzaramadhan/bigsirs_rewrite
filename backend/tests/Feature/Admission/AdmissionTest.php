@@ -7,6 +7,7 @@ use App\Models\Admission\Admission;
 use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
 use App\Models\Billing\Billing;
+use App\Models\Billing\BillingDetail;
 use App\Models\Billing\BillingVisitState;
 use App\Models\Examination\VitalSign;
 use App\Models\MasterData\Doctor;
@@ -405,6 +406,21 @@ it('mencegah kunjungan ganda aktif, tagihan belum lunas, dokter di luar jadwal, 
         'no_invoice' => 'INV-UNPAID-01',
         'status_lunas' => 'belum bayar',
         'status' => '1',
+        'created_at' => now('Asia/Jakarta'),
+    ]);
+    BillingDetail::create([
+        'id_billing' => $unpaidBill->id,
+        'id_visit' => $visit1Id,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-01',
+        'nama' => 'Konsultasi Dokter',
+        'harga' => 50000,
+        'jumlah_item' => 1,
+        'total' => 50000,
+        'diskon' => 0,
+        'sub_total' => 50000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
         'created_at' => now('Asia/Jakarta'),
     ]);
 
@@ -907,12 +923,27 @@ it('mengecualikan tagihan dibatalkan dan klaim penjamin terverifikasi dari bloki
     ]))->assertCreated();
 
     $admLegacyBillId = (int) $admLegacyBill->json('data.id');
-    Billing::create([
+    $legacyAdmBill = Billing::create([
         'id_admisi' => $admLegacyBillId,
         'id_visit' => null,
         'no_invoice' => 'INV-LGC-ONLY-ADM',
         'status_lunas' => 'belum bayar',
         'status' => '1',
+        'created_at' => now('Asia/Jakarta'),
+    ]);
+    BillingDetail::create([
+        'id_billing' => $legacyAdmBill->id,
+        'id_visit' => null,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-LGC',
+        'nama' => 'Konsultasi Legacy',
+        'harga' => 100000,
+        'jumlah_item' => 1,
+        'total' => 100000,
+        'diskon' => 0,
+        'sub_total' => 100000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
         'created_at' => now('Asia/Jakarta'),
     ]);
 
@@ -971,7 +1002,7 @@ it('mengecualikan tagihan dibatalkan dan klaim penjamin terverifikasi dari bloki
         ->assertOk()
         ->assertJsonPath('data.has_unpaid_bills', false);
 
-    $this->postJson(route('v1.admissions.store'), admissionPayload([
+    $emptyVisitAdm = $this->postJson(route('v1.admissions.store'), admissionPayload([
         'patient_id' => $this->patientB->id,
         'polyclinic_id' => $this->polyGigi->id,
         'doctor_id' => $this->doctorB->id,
@@ -979,5 +1010,51 @@ it('mengecualikan tagihan dibatalkan dan klaim penjamin terverifikasi dari bloki
         'insurance_number' => '0009998887776',
         'admission_date' => '2026-12-16',
         'admission_time' => '10:00:00',
+    ]))->assertCreated();
+
+    // 6. Tagihan kosong hasil pembentukan ulang (0 item, total Rp0) dan tagihan diskon 100% (Rp0) TIDAK memblokir admisi baru
+    $emptyVisitId = (int) $emptyVisitAdm->json('data.visit_id');
+    $emptyBill = Billing::create([
+        'id_admisi' => (int) $emptyVisitAdm->json('data.id'),
+        'id_visit' => $emptyVisitId,
+        'no_invoice' => 'INV-EMPTY-REOPEN',
+        'status_lunas' => 'belum bayar',
+        'status' => '1',
+        'bayar' => 0,
+        'diskon' => 0,
+        'created_at' => now('Asia/Jakarta'),
+    ]);
+    BillingVisitState::create([
+        'id_visit' => $emptyVisitId,
+        'id_billing' => $emptyBill->id,
+        'bill_status' => BillingVisitState::STATUS_OPEN,
+        'guarantor_claim_status' => BillingVisitState::CLAIM_NOT_REQUIRED,
+        'version' => 1,
+        'created_at' => now('Asia/Jakarta'),
+        'updated_at' => now('Asia/Jakarta'),
+    ]);
+
+    DoctorSchedule::create([
+        'id_dokter' => $this->doctorA->id,
+        'id_poliklinik' => $this->polyUmum->id,
+        'hari_praktik' => 'Kamis',
+        'index_hari' => 4,
+        'jam_mulai' => '08:00:00',
+        'jam_selesai' => '12:00:00',
+        'libur' => false,
+        'status' => ActiveFlag::Active,
+    ]);
+
+    $this->getJson(route('v1.patients.show', ['patient' => $this->patientB->id]))
+        ->assertOk()
+        ->assertJsonPath('data.has_unpaid_bills', false);
+
+    $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientB->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-17',
+        'admission_time' => '09:00:00',
     ]))->assertCreated();
 });

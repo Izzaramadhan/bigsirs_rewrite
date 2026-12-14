@@ -9,6 +9,7 @@ use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
 use App\Models\Billing\Billing;
 use App\Models\Billing\BillingDetail;
+use App\Models\Billing\BillingItemLink;
 use App\Models\Billing\BillingPayment;
 use App\Models\Billing\BillingVisitState;
 use App\Models\Examination\ClinicalExamination;
@@ -1224,4 +1225,222 @@ it('melindungi item & multi-header berbayar historis serta mendukung bentuk ulan
         ->assertJsonPath('data.status', 'Belum Bayar')
         ->assertJsonPath('data.net_total', 75000)
         ->assertJsonPath('data.items.0.name', 'Biaya Ambulance Pengganti B');
+});
+
+it('menghitung pembayaran lintas beberapa header aktif dan memulihkan seluruh order lintas header saat dibentuk ulang', function () {
+    $tariffType = TariffType::create(['kode' => 'MH1', 'nama' => 'Tarif MH', 'deskripsi' => 'MH', 'status' => 1]);
+    $category = ProcedureCategory::create(['kode' => 'KMH', 'nama' => 'Kategori MH', 'deskripsi' => 'MH', 'status' => 1]);
+
+    $procA = MedicalProcedure::create([
+        'id_jenis_tarif' => $tariffType->id,
+        'id_kategori' => $category->id,
+        'kode' => 'TDK-MH-A',
+        'nama' => 'Tindakan Header Lama',
+        'harga' => 100000,
+        'status' => '1',
+    ]);
+    $procB = MedicalProcedure::create([
+        'id_jenis_tarif' => $tariffType->id,
+        'id_kategori' => $category->id,
+        'kode' => 'TDK-MH-B',
+        'nama' => 'Tindakan Header Baru',
+        'harga' => 50000,
+        'status' => '1',
+    ]);
+
+    $orderA = ProcedureOrder::create([
+        'id_visit' => $this->visitOne->id,
+        'id_tindakan' => $procA->id,
+        'qty' => 1,
+        'diskon' => 0,
+        'group' => 'umum',
+    ]);
+    $orderB = ProcedureOrder::create([
+        'id_visit' => $this->visitOne->id,
+        'id_tindakan' => $procB->id,
+        'qty' => 1,
+        'diskon' => 0,
+        'group' => 'umum',
+    ]);
+
+    // 1. Pembentukan ulang lintas dua header harus memulihkan kedua tindakan senilai Rp150.000
+    $oldHeader = Billing::create([
+        'id_admisi' => $this->admissionOne->id,
+        'id_visit' => $this->visitOne->id,
+        'no_invoice' => 'INV-MH-001',
+        'status_lunas' => 'belum bayar',
+        'status' => '1',
+        'created_at' => '2026-12-11 08:25:00',
+    ]);
+    $oldDetail = BillingDetail::create([
+        'id_billing' => $oldHeader->id,
+        'id_visit' => $this->visitOne->id,
+        'jenis' => 'TDK',
+        'ref_id' => $procA->id,
+        'ref_id_trx_tindakan' => $orderA->id,
+        'kode' => $procA->kode,
+        'nama' => $procA->nama,
+        'harga' => 100000,
+        'jumlah_item' => 1,
+        'total' => 100000,
+        'diskon' => 0,
+        'sub_total' => 100000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-11 08:25:00',
+    ]);
+    BillingItemLink::create([
+        'id_visit' => $this->visitOne->id,
+        'id_billing' => $oldHeader->id,
+        'id_billing_detail' => $oldDetail->id,
+        'source_table' => 'trx_tindakan',
+        'source_id' => $orderA->id,
+        'source_group_id' => null,
+        'excluded_from_bill' => false,
+        'created_by' => $this->cashier->id,
+        'created_at' => '2026-12-11 08:25:00',
+        'updated_at' => '2026-12-11 08:25:00',
+    ]);
+
+    $newHeader = Billing::create([
+        'id_admisi' => $this->admissionOne->id,
+        'id_visit' => $this->visitOne->id,
+        'no_invoice' => 'INV-MH-002',
+        'status_lunas' => 'belum bayar',
+        'status' => '1',
+        'created_at' => '2026-12-11 08:30:00',
+    ]);
+    $newDetail = BillingDetail::create([
+        'id_billing' => $newHeader->id,
+        'id_visit' => $this->visitOne->id,
+        'jenis' => 'TDK',
+        'ref_id' => $procB->id,
+        'ref_id_trx_tindakan' => $orderB->id,
+        'kode' => $procB->kode,
+        'nama' => $procB->nama,
+        'harga' => 50000,
+        'jumlah_item' => 1,
+        'total' => 50000,
+        'diskon' => 0,
+        'sub_total' => 50000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-11 08:30:00',
+    ]);
+    BillingItemLink::create([
+        'id_visit' => $this->visitOne->id,
+        'id_billing' => $newHeader->id,
+        'id_billing_detail' => $newDetail->id,
+        'source_table' => 'trx_tindakan',
+        'source_id' => $orderB->id,
+        'source_group_id' => null,
+        'excluded_from_bill' => false,
+        'created_by' => $this->cashier->id,
+        'created_at' => '2026-12-11 08:30:00',
+        'updated_at' => '2026-12-11 08:30:00',
+    ]);
+
+    Auth::signIn($this->cashier, [Billing::MENU_LINK]);
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/cancel", [
+        'reason' => 'Batal dua header untuk uji bentuk ulang penuh',
+    ])->assertOk()
+        ->assertJsonPath('data.bill_status', 'cancelled');
+
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/generate")
+        ->assertOk()
+        ->assertJsonPath('data.bill_status', 'open')
+        ->assertJsonPath('data.net_total', 150000)
+        ->assertJsonCount(2, 'data.items');
+
+    // 2. Pembayaran lintas beberapa header aktif (Rp60.000 + Rp50.000 = Rp110.000): parsial Rp50.000 harus Dibayar Sebagian dan sisa Rp60.000 bisa dilunasi
+    $this->visitTwo->update(['status_dilayani' => 'Ya']);
+    $hdrOld = Billing::create([
+        'id_admisi' => $this->admissionTwo->id,
+        'id_visit' => $this->visitTwo->id,
+        'no_invoice' => 'INV-PAY-MH-01',
+        'status_lunas' => 'belum bayar',
+        'status' => '1',
+        'created_at' => '2026-12-11 09:05:00',
+    ]);
+    BillingDetail::create([
+        'id_billing' => $hdrOld->id,
+        'id_visit' => $this->visitTwo->id,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-60',
+        'nama' => 'Tindakan Header 1',
+        'harga' => 60000,
+        'jumlah_item' => 1,
+        'total' => 60000,
+        'diskon' => 0,
+        'sub_total' => 60000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-11 09:05:00',
+    ]);
+    $hdrNew = Billing::create([
+        'id_admisi' => $this->admissionTwo->id,
+        'id_visit' => $this->visitTwo->id,
+        'no_invoice' => 'INV-PAY-MH-02',
+        'status_lunas' => 'belum bayar',
+        'status' => '1',
+        'created_at' => '2026-12-11 09:10:00',
+    ]);
+    BillingDetail::create([
+        'id_billing' => $hdrNew->id,
+        'id_visit' => $this->visitTwo->id,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-50',
+        'nama' => 'Tindakan Header 2',
+        'harga' => 50000,
+        'jumlah_item' => 1,
+        'total' => 50000,
+        'diskon' => 0,
+        'sub_total' => 50000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-11 09:10:00',
+    ]);
+
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/confirm")
+        ->assertOk()
+        ->assertJsonPath('data.net_total', 110000)
+        ->assertJsonPath('data.remaining_balance', 110000);
+
+    $payPartial = $this->postJson("/api/v1/billings/{$this->visitTwo->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 50000,
+        'tendered_amount' => 50000,
+        'idempotency_key' => 'mh-pay-partial-50k',
+    ])->assertCreated()
+        ->assertJsonPath('data.net_total', 110000)
+        ->assertJsonPath('data.paid_amount', 50000)
+        ->assertJsonPath('data.remaining_balance', 60000)
+        ->assertJsonPath('data.status', 'Dibayar Sebagian');
+
+    $partialPaymentId = (int) $payPartial->json('meta.payment_id');
+    $this->getJson("/api/v1/billings/{$this->visitTwo->id}/payments/{$partialPaymentId}/receipt")
+        ->assertOk()
+        ->assertJsonPath('data.bill_total_snapshot', 110000)
+        ->assertJsonPath('data.remaining_after', 60000)
+        ->assertJsonPath('data.status', 'Dibayar Sebagian');
+
+    $payRemain = $this->postJson("/api/v1/billings/{$this->visitTwo->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 60000,
+        'tendered_amount' => 60000,
+        'idempotency_key' => 'mh-pay-remain-60k',
+    ])->assertCreated()
+        ->assertJsonPath('data.net_total', 110000)
+        ->assertJsonPath('data.paid_amount', 110000)
+        ->assertJsonPath('data.remaining_balance', 0)
+        ->assertJsonPath('data.status', 'Lunas');
+
+    $finalPaymentId = (int) $payRemain->json('meta.payment_id');
+    $this->getJson("/api/v1/billings/{$this->visitTwo->id}/payments/{$finalPaymentId}/receipt")
+        ->assertOk()
+        ->assertJsonPath('data.remaining_after', 0)
+        ->assertJsonPath('data.status', 'Lunas');
+
+    expect((string) $hdrOld->fresh()->status_lunas)->toBe('sudah bayar')
+        ->and((string) $hdrNew->fresh()->status_lunas)->toBe('sudah bayar');
 });

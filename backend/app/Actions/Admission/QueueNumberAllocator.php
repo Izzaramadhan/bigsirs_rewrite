@@ -146,7 +146,49 @@ final class QueueNumberAllocator
             ->where(function (Builder $sub): void {
                 $sub->whereNull('bvs.guarantor_claim_status')
                     ->orWhere('bvs.guarantor_claim_status', '!=', BillingVisitState::CLAIM_VERIFIED);
-            });
+            })
+            ->whereRaw('EXISTS (
+                SELECT 1
+                FROM trx_billing_detail AS tbd
+                WHERE tbd.id_billing = tb.id
+                  AND tbd.status = 1
+                  AND tbd.deleted_at IS NULL
+            )')
+            ->whereRaw('(
+                EXISTS (
+                    SELECT 1
+                    FROM trx_billing_detail AS tbd
+                    WHERE tbd.id_billing = tb.id
+                      AND tbd.status = 1
+                      AND tbd.deleted_at IS NULL
+                      AND tbd.harga IS NULL
+                )
+                OR (
+                    (
+                        SELECT COALESCE(SUM(
+                            CASE
+                                WHEN COALESCE(tbd.sub_total, 0) > 0 THEN COALESCE(tbd.sub_total, 0)
+                                WHEN COALESCE(tbd.harga, 0) * (CASE WHEN COALESCE(tbd.jumlah_item, 1) > 1 THEN tbd.jumlah_item ELSE 1 END) > COALESCE(tbd.diskon, 0)
+                                    THEN (COALESCE(tbd.harga, 0) * (CASE WHEN COALESCE(tbd.jumlah_item, 1) > 1 THEN tbd.jumlah_item ELSE 1 END)) - COALESCE(tbd.diskon, 0)
+                                ELSE 0
+                            END
+                        ), 0)
+                        FROM trx_billing_detail AS tbd
+                        WHERE tbd.id_billing = tb.id
+                          AND tbd.status = 1
+                          AND tbd.deleted_at IS NULL
+                    )
+                    - COALESCE(tb.diskon, 0)
+                    - COALESCE(
+                        NULLIF(tb.bayar, 0),
+                        CASE
+                            WHEN COALESCE(tb.total_bayar, 0) > COALESCE(tb.kembali, 0)
+                                THEN COALESCE(tb.total_bayar, 0) - COALESCE(tb.kembali, 0)
+                            ELSE 0
+                        END
+                    )
+                ) > 0
+            )');
 
         if ($ignoreAdmissionId !== null) {
             $query->where('trx_admisi.id', '!=', $ignoreAdmissionId);

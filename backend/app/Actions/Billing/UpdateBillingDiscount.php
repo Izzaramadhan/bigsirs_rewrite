@@ -68,8 +68,9 @@ final class UpdateBillingDiscount
                 throw new BusinessRuleException('Tagihan yang sudah memiliki pembayaran tidak boleh diubah diskonnya secara langsung.');
             }
 
+            $billingIds = $lockedBillings->pluck('id')->map(static fn (mixed $id): int => (int) $id)->all();
             $activeDetails = BillingDetail::query()
-                ->where('id_billing', $billing->id)
+                ->whereIn('id_billing', $billingIds)
                 ->where('status', 1)
                 ->lockForUpdate()
                 ->get();
@@ -82,7 +83,11 @@ final class UpdateBillingDiscount
                 $verifiedSubtotal += max(0, ($unitPrice * $qty) - $itemDiscount);
             }
 
-            if ($discount < 0 || $discount > $verifiedSubtotal) {
+            $otherHeaderDiscounts = (int) $lockedBillings
+                ->reject(static fn (Billing $header): bool => (int) $header->id === (int) $billing->id)
+                ->sum(static fn (Billing $header): int => max(0, (int) ($header->diskon ?? 0)));
+
+            if ($discount < 0 || ($discount + $otherHeaderDiscounts) > $verifiedSubtotal) {
                 throw new BusinessRuleException('Diskon tagihan tidak boleh negatif atau melebihi subtotal item setelah diskon item.');
             }
 

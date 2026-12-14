@@ -54,17 +54,20 @@ final class ConfirmBilling
                         );
                     }
 
+                    $lockedBillings = $this->support->lockActiveBillings($headerResolution['billings']);
                     /** @var Billing|null $billing */
-                    $billing = $headerResolution['billings']->first();
+                    $billing = $lockedBillings->first();
                     if (! $billing instanceof Billing) {
                         throw new BusinessRuleException('Bentuk tagihan terlebih dahulu sebelum mengonfirmasi komponen biaya.');
                     }
+
+                    $billingIds = $lockedBillings->pluck('id')->map(static fn (mixed $id): int => (int) $id)->all();
 
                     if (strtolower((string) ($visit->status_dilayani ?? 'tidak')) !== 'ya') {
                         throw new BusinessRuleException('Tagihan hanya dapat dikonfirmasi setelah pemeriksaan kunjungan berstatus Selesai.');
                     }
 
-                    $activeDetails = $this->support->collectActiveVisitDetails($visit, $headerResolution['billings'], false);
+                    $activeDetails = $this->support->collectActiveVisitDetails($visit, $lockedBillings, false);
                     if ($activeDetails->isEmpty()) {
                         throw new BusinessRuleException('Tagihan tidak memiliki komponen biaya aktif untuk dikonfirmasi.');
                     }
@@ -96,7 +99,7 @@ final class ConfirmBilling
 
                     BillingItemLink::query()
                         ->where('id_visit', $visit->id)
-                        ->where('id_billing', $billing->id)
+                        ->whereIn('id_billing', $billingIds)
                         ->where('excluded_from_bill', false)
                         ->update(['confirmed_at' => $now, 'updated_at' => $now]);
 
@@ -110,12 +113,14 @@ final class ConfirmBilling
                         $disc = max(0, (int) ($detail->diskon ?? 0));
                         $verifiedSubtotal += max(0, ($price * $qty) - $disc);
                     }
-                    $netTotal = max(0, $verifiedSubtotal - max(0, (int) ($billing->diskon ?? 0)));
+                    $headerDiscount = (int) $lockedBillings->sum(static fn (Billing $header): int => max(0, (int) ($header->diskon ?? 0)));
+                    $netTotal = max(0, $verifiedSubtotal - $headerDiscount);
                     if ($netTotal === 0 && $state->guarantor_claim_status !== BillingVisitState::CLAIM_PENDING) {
-                        $billing->status_lunas = 'sudah bayar';
-                        $billing->tgl_transaksi = $now;
-                        $billing->save();
-                        BillingDetail::query()->where('id_billing', $billing->id)->where('status', 1)->update(['status_lunas' => 'sudah bayar']);
+                        Billing::query()->whereIn('id', $billingIds)->where('status', '1')->update([
+                            'status_lunas' => 'sudah bayar',
+                            'tgl_transaksi' => $now,
+                        ]);
+                        BillingDetail::query()->whereIn('id_billing', $billingIds)->where('status', 1)->update(['status_lunas' => 'sudah bayar']);
                         $visit->cek_lunas_visit = 'sudah bayar';
                         $visit->save();
                     }

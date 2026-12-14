@@ -57,22 +57,14 @@ final class ProcessBillingPayment
                         );
                     }
 
+                    $lockedBillings = $this->support->lockActiveBillings($headerResolution['billings']);
                     /** @var Billing|null $billing */
-                    $billing = $headerResolution['billings']->first();
+                    $billing = $lockedBillings->first();
                     if (! $billing instanceof Billing) {
                         throw new BusinessRuleException('Tagihan kunjungan belum terbentuk. Bentuk dan konfirmasi tagihan sebelum melakukan pembayaran.');
                     }
 
-                    // Kunci header billing secara eksplisit sebelum memeriksa saldo.
-                    $billing = Billing::query()
-                        ->whereKey($billing->id)
-                        ->where('status', '1')
-                        ->lockForUpdate()
-                        ->first();
-
-                    if (! $billing instanceof Billing) {
-                        throw new BusinessRuleException('Header tagihan tidak aktif.');
-                    }
+                    $billingIds = $lockedBillings->pluck('id')->map(static fn (mixed $id): int => (int) $id)->all();
 
                     $state = $this->support->findOrCreateVisitState($visit, $billing, $now);
                     if ($state->bill_status === BillingVisitState::STATUS_CANCELLED) {
@@ -83,7 +75,7 @@ final class ProcessBillingPayment
                     }
 
                     $activeDetails = BillingDetail::query()
-                        ->where('id_billing', $billing->id)
+                        ->whereIn('id_billing', $billingIds)
                         ->where('status', 1)
                         ->lockForUpdate()
                         ->get();
@@ -108,51 +100,61 @@ final class ProcessBillingPayment
                         $verifiedSubtotal += max(0, ($price * $qty) - $discount);
                     }
 
-                    $billDiscount = max(0, (int) ($billing->diskon ?? 0));
+                    $headerDiscount = (int) $lockedBillings->sum(static fn (Billing $header): int => max(0, (int) ($header->diskon ?? 0)));
+                    $discountRecordsDiscount = (int) BillingDetailDiscount::query()
+                        ->whereIn('id_billing', $billingIds)
+                        ->where('status', '1')
+                        ->lockForUpdate()
+                        ->sum('diskon_total');
+                    $billDiscount = $headerDiscount > 0 ? $headerDiscount : $discountRecordsDiscount;
                     $netTotal = max(0, $verifiedSubtotal - $billDiscount);
 
                     // Jika terdapat pembayaran historis legacy sebelum billing_payments dipakai, catat saldo awal historis agar tidak hilang.
                     $existingPayments = BillingPayment::query()
-                        ->where('id_billing', $billing->id)
+                        ->whereIn('id_billing', $billingIds)
                         ->lockForUpdate()
-                        ->get();
+                        ->get()
+                        ->groupBy(static fn (BillingPayment $payment): int => (int) $payment->id_billing);
 
-                    $legacyAmounts = $this->support->resolveLegacyHeaderAmounts($billing);
-                    if ($existingPayments->isEmpty() && $legacyAmounts['paid'] > 0) {
-                        $legacyPaid = $legacyAmounts['paid'];
-                        $legacyTendered = $legacyAmounts['tendered'];
-                        $legacyChange = $legacyAmounts['change'];
-                        BillingPayment::create([
-                            'id_visit' => $visit->id,
-                            'id_billing' => $billing->id,
-                            'payment_number' => $this->support->nextPaymentSequenceNumber('PAY-LGC', 'payment_number', $now),
-                            'receipt_number' => $this->support->nextPaymentSequenceNumber('SALDO-LGC', 'receipt_number', $now),
-                            'payment_method' => 'Tunai',
-                            'payment_method_code' => BillingPayment::METHOD_CODES['Tunai'],
-                            'bill_total_snapshot' => $netTotal,
-                            'remaining_before' => $netTotal,
-                            'amount' => $legacyPaid,
-                            'tendered_amount' => $legacyTendered,
-                            'change_amount' => $legacyChange,
-                            'remaining_after' => max(0, $netTotal - $legacyPaid),
-                            'payment_date' => $billing->created_at,
-                            'notes' => 'Saldo pembayaran historis sebelum migrasi buku kasir',
-                            'status' => BillingPayment::STATUS_POSTED,
-                            'id_user' => (int) ($billing->id_user ?? $actor->id),
-                            'cashier_name' => 'Kasir Historis',
-                            'created_at' => $now,
-                            'updated_at' => $now,
-                        ]);
+                    foreach ($lockedBillings->sortBy('id') as $header) {
+                        $headerPayments = $existingPayments->get((int) $header->id, collect());
+                        $legacyAmounts = BillingSupport::resolveLegacyHeaderAmounts($header);
+                        if ($headerPayments->isEmpty() && $legacyAmounts['paid'] > 0) {
+                            $legacyPaid = $legacyAmounts['paid'];
+                            $legacyTendered = $legacyAmounts['tendered'];
+                            $legacyChange = $legacyAmounts['change'];
+                            BillingPayment::create([
+                                'id_visit' => $visit->id,
+                                'id_billing' => $header->id,
+                                'payment_number' => $this->support->nextPaymentSequenceNumber('PAY-LGC', 'payment_number', $now),
+                                'receipt_number' => $this->support->nextPaymentSequenceNumber('SALDO-LGC', 'receipt_number', $now),
+                                'payment_method' => 'Tunai',
+                                'payment_method_code' => BillingPayment::METHOD_CODES['Tunai'],
+                                'bill_total_snapshot' => $netTotal,
+                                'remaining_before' => $netTotal,
+                                'amount' => $legacyPaid,
+                                'tendered_amount' => $legacyTendered,
+                                'change_amount' => $legacyChange,
+                                'remaining_after' => max(0, $netTotal - $legacyPaid),
+                                'payment_date' => $header->created_at,
+                                'notes' => 'Saldo pembayaran historis sebelum migrasi buku kasir',
+                                'status' => BillingPayment::STATUS_POSTED,
+                                'id_user' => (int) ($header->id_user ?? $actor->id),
+                                'cashier_name' => 'Kasir Historis',
+                                'created_at' => $now,
+                                'updated_at' => $now,
+                            ]);
+                        }
                     }
 
                     $postedPaid = (int) BillingPayment::query()
-                        ->where('id_billing', $billing->id)
+                        ->whereIn('id_billing', $billingIds)
                         ->where('status', BillingPayment::STATUS_POSTED)
                         ->lockForUpdate()
                         ->sum('amount');
 
                     $remainingBefore = max(0, $netTotal - $postedPaid);
-                    if ($remainingBefore <= 0 || strtolower((string) $billing->status_lunas) === 'sudah bayar') {
+                    if ($remainingBefore <= 0) {
                         throw new BusinessRuleException('Tagihan kunjungan ini sudah lunas.');
                     }
 
