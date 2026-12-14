@@ -162,14 +162,17 @@ final class QueueNumberAllocator
                       AND tbd.status = 1
                       AND tbd.deleted_at IS NULL
                       AND tbd.harga IS NULL
+                      AND (COALESCE(tbd.jumlah_item, 0) != 0 OR COALESCE(tbd.total, 0) <= 0)
                 )
                 OR (
                     (
                         SELECT COALESCE(SUM(
                             CASE
                                 WHEN COALESCE(tbd.sub_total, 0) > 0 THEN COALESCE(tbd.sub_total, 0)
-                                WHEN COALESCE(tbd.harga, 0) * (CASE WHEN COALESCE(tbd.jumlah_item, 1) > 1 THEN tbd.jumlah_item ELSE 1 END) > COALESCE(tbd.diskon, 0)
+                                WHEN COALESCE(tbd.harga, 0) > 0 AND (COALESCE(tbd.harga, 0) * (CASE WHEN COALESCE(tbd.jumlah_item, 1) > 1 THEN tbd.jumlah_item ELSE 1 END)) > COALESCE(tbd.diskon, 0)
                                     THEN (COALESCE(tbd.harga, 0) * (CASE WHEN COALESCE(tbd.jumlah_item, 1) > 1 THEN tbd.jumlah_item ELSE 1 END)) - COALESCE(tbd.diskon, 0)
+                                WHEN tbd.harga IS NULL AND COALESCE(tbd.jumlah_item, 0) = 0 AND COALESCE(tbd.total, 0) > COALESCE(tbd.diskon, 0)
+                                    THEN COALESCE(tbd.total, 0) - COALESCE(tbd.diskon, 0)
                                 ELSE 0
                             END
                         ), 0)

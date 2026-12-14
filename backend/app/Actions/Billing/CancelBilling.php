@@ -60,10 +60,8 @@ final class CancelBilling
 
             $verifiedSubtotal = 0;
             foreach ($activeDetails as $activeDetail) {
-                $qty = max(1, (int) ($activeDetail->jumlah_item ?? 1));
-                $unitPrice = (int) round((float) ($activeDetail->harga ?? 0));
-                $itemDiscount = max(0, (int) ($activeDetail->diskon ?? 0));
-                $verifiedSubtotal += max(0, ($unitPrice * $qty) - $itemDiscount);
+                $pricing = BillingSupport::resolveDetailPricing($activeDetail);
+                $verifiedSubtotal += (int) ($pricing['subtotal'] ?? 0);
             }
             $netTotal = max(0, $verifiedSubtotal - $this->support->resolveVisitBillDiscount($lockedBillings, true));
             $hasPayment = $this->support->hasAnyRecordedPayment($lockedBillings);
@@ -79,6 +77,7 @@ final class CancelBilling
                 throw new BusinessRuleException('Tagihan kunjungan ini sudah dibatalkan.');
             }
 
+            $cancelledBillLinkIds = [];
             foreach ($activeDetails as $detail) {
                 $detail->status = 0;
                 $detail->deleted_at = $now;
@@ -90,6 +89,7 @@ final class CancelBilling
                     $detail->itemLink->charge_reason = trim($reason);
                     $detail->itemLink->updated_at = $now;
                     $detail->itemLink->save();
+                    $cancelledBillLinkIds[] = (int) $detail->itemLink->id;
                 }
             }
 
@@ -127,6 +127,7 @@ final class CancelBilling
                 after: [
                     'bill_status' => BillingVisitState::STATUS_CANCELLED,
                     'status' => '0',
+                    'cancelled_bill_link_ids' => $cancelledBillLinkIds,
                 ],
             );
         });

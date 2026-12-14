@@ -91,13 +91,11 @@ final class ProcessBillingPayment
 
                     $verifiedSubtotal = 0;
                     foreach ($activeDetails as $detail) {
-                        $qty = max(1, (int) ($detail->jumlah_item ?? 1));
-                        $price = $detail->harga !== null ? (int) round((float) $detail->harga) : null;
-                        if ($price === null || $price < 0) {
+                        $pricing = BillingSupport::resolveDetailPricing($detail);
+                        if ($pricing['unit_price'] === null || $pricing['unit_price'] < 0) {
                             throw new BusinessRuleException('Terdapat item tagihan yang belum memiliki tarif valid.');
                         }
-                        $discount = max(0, (int) ($detail->diskon ?? 0));
-                        $verifiedSubtotal += max(0, ($price * $qty) - $discount);
+                        $verifiedSubtotal += (int) ($pricing['subtotal'] ?? 0);
                     }
 
                     $billDiscount = $this->support->resolveVisitBillDiscount($lockedBillings, true);

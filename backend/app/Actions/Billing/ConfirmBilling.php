@@ -73,7 +73,8 @@ final class ConfirmBilling
                     }
 
                     foreach ($activeDetails as $detail) {
-                        if ($detail->harga === null || (float) $detail->harga < 0) {
+                        $pricing = BillingSupport::resolveDetailPricing($detail);
+                        if ($pricing['unit_price'] === null || $pricing['unit_price'] < 0) {
                             throw new BusinessRuleException('Masih terdapat komponen tagihan yang belum memiliki tarif valid.');
                         }
                     }
@@ -108,10 +109,8 @@ final class ConfirmBilling
                     // Jika total tagihan bersih 0 (mis. diskon penuh/tarif 0) dan bukan klaim tertunda, tandai selesai.
                     $verifiedSubtotal = 0;
                     foreach ($activeDetails as $detail) {
-                        $qty = max(1, (int) ($detail->jumlah_item ?? 1));
-                        $price = (int) round((float) ($detail->harga ?? 0));
-                        $disc = max(0, (int) ($detail->diskon ?? 0));
-                        $verifiedSubtotal += max(0, ($price * $qty) - $disc);
+                        $pricing = BillingSupport::resolveDetailPricing($detail);
+                        $verifiedSubtotal += (int) ($pricing['subtotal'] ?? 0);
                     }
                     $billDiscount = $this->support->resolveVisitBillDiscount($lockedBillings, true);
                     $netTotal = max(0, $verifiedSubtotal - $billDiscount);

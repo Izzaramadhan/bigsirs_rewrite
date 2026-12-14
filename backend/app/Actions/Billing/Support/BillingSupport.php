@@ -742,10 +742,8 @@ final class BillingSupport
 
         $verifiedSubtotal = 0;
         foreach ($activeDetails as $detail) {
-            $qty = max(1, (int) ($detail->jumlah_item ?? 1));
-            $unitPrice = (int) round((float) ($detail->harga ?? 0));
-            $discount = max(0, (int) ($detail->diskon ?? 0));
-            $verifiedSubtotal += max(0, ($unitPrice * $qty) - $discount);
+            $pricing = self::resolveDetailPricing($detail);
+            $verifiedSubtotal += (int) ($pricing['subtotal'] ?? 0);
         }
 
         $billDiscount = $this->resolveVisitBillDiscount($visitBillings, true);
@@ -1194,41 +1192,104 @@ final class BillingSupport
         return $explicitHeaderDiscount + max(0, (int) $query->sum('diskon_total'));
     }
 
+    /**
+     * Menyamakan resolusi harga satuan, kuantitas, dan subtotal item antara tampilan rekonsiliasi
+     * dan seluruh aksi transaksi (termasuk data historis dengan `harga = null` dan nominal pada `total`).
+     *
+     * @return array{
+     *     qty: int,
+     *     unit_price: int|null,
+     *     discount: int,
+     *     gross: int|null,
+     *     subtotal: int|null
+     * }
+     */
+    public static function resolveDetailPricing(BillingDetail $detail): array
+    {
+        $qty = max(1, (int) ($detail->jumlah_item ?? 1));
+        $unitPrice = null;
+
+        if ($detail->harga !== null && (float) $detail->harga > 0) {
+            $unitPrice = (int) round((float) $detail->harga);
+        } elseif ($detail->total !== null && (float) $detail->total > 0 && ((int) ($detail->jumlah_item ?? 0)) === 0) {
+            $unitPrice = (int) round((float) $detail->total);
+            $qty = 1;
+        } elseif ($detail->harga !== null && (float) $detail->harga === 0.0) {
+            $unitPrice = 0;
+        }
+
+        $discount = max(0, (int) ($detail->diskon ?? 0));
+        $gross = $unitPrice !== null ? ($unitPrice * $qty) : null;
+        $subtotal = $gross !== null ? max(0, $gross - $discount) : null;
+
+        return [
+            'qty' => $qty,
+            'unit_price' => $unitPrice,
+            'discount' => $discount,
+            'gross' => $gross,
+            'subtotal' => $subtotal,
+        ];
+    }
+
     public function clearCancellationExclusions(Visit $visit, BillingVisitState $state): void
     {
         $cancelLinkQuery = BillingItemLink::query()
             ->where('id_visit', $visit->id)
             ->where('excluded_from_bill', true);
 
-        $trimmedReason = trim((string) ($state->cancellation_reason ?? ''));
-        $cancelLinkQuery->where(static function ($query) use ($state, $trimmedReason): void {
-            $query->where('exclusion_scope', BillingItemLink::EXCLUSION_BILL)
-                ->orWhere(static function ($legacy) use ($state, $trimmedReason): void {
-                    $legacy->whereNull('exclusion_scope')
-                        ->whereNotExists(static function ($sub): void {
-                            $sub->selectRaw('1')
-                                ->from('billing_audit_logs as bal')
-                                ->whereColumn('bal.id_visit', 'billing_item_links.id_visit')
-                                ->where('bal.action', 'cancel_item')
-                                ->whereColumn('bal.entity_id', 'billing_item_links.id_billing_detail');
-                        })
-                        ->whereNotExists(static function ($sub): void {
-                            $sub->selectRaw('1')
-                                ->from('trx_billing_detail as tbd')
-                                ->join('trx_billing as tb', 'tb.id', '=', 'tbd.id_billing')
-                                ->whereColumn('tbd.id', 'billing_item_links.id_billing_detail')
-                                ->whereNotNull('tb.deleted_at')
-                                ->whereNotNull('tbd.deleted_at')
-                                ->whereColumn('tbd.deleted_at', '<', 'tb.deleted_at');
-                        });
+        $latestCancelAudit = BillingAuditLog::query()
+            ->where('id_visit', $visit->id)
+            ->where('action', 'cancel_bill')
+            ->orderByDesc('id')
+            ->first();
 
-                    if ($trimmedReason !== '') {
-                        $legacy->where('charge_reason', $trimmedReason);
-                    } elseif ($state->id_billing !== null) {
-                        $legacy->where('id_billing', $state->id_billing);
-                    }
-                });
-        });
+        $afterValues = $latestCancelAudit instanceof BillingAuditLog && is_array($latestCancelAudit->after_values)
+            ? $latestCancelAudit->after_values
+            : null;
+
+        if ($afterValues !== null && array_key_exists('cancelled_bill_link_ids', $afterValues)) {
+            $recordedLinkIds = array_values(array_unique(array_filter(
+                array_map(static fn (mixed $id): int => (int) $id, (array) $afterValues['cancelled_bill_link_ids']),
+                static fn (int $id): bool => $id > 0,
+            )));
+
+            $cancelLinkQuery->where(static function ($query) use ($recordedLinkIds): void {
+                $query->where('exclusion_scope', BillingItemLink::EXCLUSION_BILL);
+                if ($recordedLinkIds !== []) {
+                    $query->orWhereIn('id', $recordedLinkIds);
+                }
+            });
+        } else {
+            $trimmedReason = trim((string) ($state->cancellation_reason ?? ''));
+            $cancelLinkQuery->where(static function ($query) use ($state, $trimmedReason): void {
+                $query->where('exclusion_scope', BillingItemLink::EXCLUSION_BILL)
+                    ->orWhere(static function ($legacy) use ($state, $trimmedReason): void {
+                        $legacy->whereNull('exclusion_scope')
+                            ->whereNotExists(static function ($sub): void {
+                                $sub->selectRaw('1')
+                                    ->from('billing_audit_logs as bal')
+                                    ->whereColumn('bal.id_visit', 'billing_item_links.id_visit')
+                                    ->where('bal.action', 'cancel_item')
+                                    ->whereColumn('bal.entity_id', 'billing_item_links.id_billing_detail');
+                            })
+                            ->whereNotExists(static function ($sub): void {
+                                $sub->selectRaw('1')
+                                    ->from('trx_billing_detail as tbd')
+                                    ->join('trx_billing as tb', 'tb.id', '=', 'tbd.id_billing')
+                                    ->whereColumn('tbd.id', 'billing_item_links.id_billing_detail')
+                                    ->whereNotNull('tb.deleted_at')
+                                    ->whereNotNull('tbd.deleted_at')
+                                    ->whereColumn('tbd.deleted_at', '<', 'tb.deleted_at');
+                            });
+
+                        if ($trimmedReason !== '') {
+                            $legacy->where('charge_reason', $trimmedReason);
+                        } elseif ($state->id_billing !== null) {
+                            $legacy->where('id_billing', $state->id_billing);
+                        }
+                    });
+            });
+        }
 
         $cancelLinkQuery->delete();
         $visit->unsetRelation('billingItemLinks');

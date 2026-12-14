@@ -8,6 +8,7 @@ use App\Models\Admission\Admission;
 use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
 use App\Models\Billing\Billing;
+use App\Models\Billing\BillingAuditLog;
 use App\Models\Billing\BillingDetail;
 use App\Models\Billing\BillingDetailDiscount;
 use App\Models\Billing\BillingItemLink;
@@ -1646,11 +1647,15 @@ it('mencegah penglipatan diskon historis saat cicilan, mempertahankan item yang 
     ])->assertOk()
         ->assertJsonPath('data.net_total', 50000);
 
-    // Simulasi catatan pra-migrasi (exclusion_scope = null) pada item yang sudah dikeluarkan dengan alasan 'Salah input'
+    // Simulasi catatan pra-migrasi (exclusion_scope = null) tanpa jejak audit cancel_item serta timestamp detik yang sama
     BillingItemLink::query()
         ->where('id_visit', $visitThird->id)
         ->where('id_billing_detail', (int) $item100k['billing_detail_id'])
         ->update(['exclusion_scope' => null]);
+    BillingAuditLog::query()
+        ->where('id_visit', $visitThird->id)
+        ->where('action', 'cancel_item')
+        ->delete();
 
     $this->postJson("/api/v1/billings/{$visitThird->id}/cancel", [
         'reason' => 'Salah input',
@@ -1750,6 +1755,19 @@ it('mencegah penglipatan diskon historis saat cicilan, mempertahankan item yang 
         'created_at' => '2026-12-12 10:10:00',
     ]);
 
+    // Simpan ulang nominal diskon gabungan Rp30.000 tidak boleh naik menjadi Rp50.000, dan diskon Rp160.000 (> Rp150.000) wajib ditolak
+    $this->putJson("/api/v1/billings/{$visitFourth->id}/discount", [
+        'discount' => 30000,
+        'reason' => 'Simpan ulang nominal diskon gabungan yang tampil di modal',
+    ])->assertOk()
+        ->assertJsonPath('data.bill_discount', 30000)
+        ->assertJsonPath('data.net_total', 120000);
+
+    $this->putJson("/api/v1/billings/{$visitFourth->id}/discount", [
+        'discount' => 160000,
+        'reason' => 'Percobaan melebihi subtotal layanan',
+    ])->assertUnprocessable();
+
     $this->postJson("/api/v1/billings/{$visitFourth->id}/confirm")
         ->assertOk()
         ->assertJsonPath('data.gross_subtotal', 150000)
@@ -1775,4 +1793,70 @@ it('mencegah penglipatan diskon historis saat cicilan, mempertahankan item yang 
         ->assertJsonPath('data.net_total', 120000)
         ->assertJsonPath('data.remaining_balance', 0)
         ->assertJsonPath('data.status', 'Lunas');
+
+    // 5. Data historis Lunas dengan harga null dan nominal Rp100.000 di kolom total wajib ditolak saat dibatalkan
+    $admFifth = Admission::create([
+        'id_pasien' => $this->patientTwo->id,
+        'id_jenis_asuransi' => $this->umum->id,
+        'waktu_admisi' => '2026-12-12 11:00:00',
+        'cara_masuk' => 'poliklinik',
+        'status' => ActiveFlag::Active,
+        'created_at' => '2026-12-12 11:00:00',
+    ]);
+    $visitFifth = Visit::create([
+        'id_admisi' => $admFifth->id,
+        'id_poliklinik' => $this->polyUmum->id,
+        'id_dokter' => $this->doctor->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Ya',
+        'cek_farmasi' => 'Tidak',
+        'cek_lunas_visit' => 'sudah bayar',
+        'status' => 1,
+        'created_at' => '2026-12-12 11:00:00',
+    ]);
+    $hdrLegacyTotalSettled = Billing::create([
+        'id_admisi' => $admFifth->id,
+        'id_visit' => $visitFifth->id,
+        'no_invoice' => 'INV-LGC-TOTAL-100K',
+        'status_lunas' => 'sudah bayar',
+        'bayar' => null,
+        'total_bayar' => null,
+        'kembali' => null,
+        'diskon' => 0,
+        'status' => '1',
+        'created_at' => '2026-12-12 11:05:00',
+    ]);
+    $detailLegacyTotalSettled = BillingDetail::create([
+        'id_billing' => $hdrLegacyTotalSettled->id,
+        'id_visit' => $visitFifth->id,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-LGC-TOT',
+        'nama' => 'Tindakan Legacy Kolom Total',
+        'harga' => null,
+        'jumlah_item' => 0,
+        'total' => 100000,
+        'diskon' => 0,
+        'sub_total' => 0,
+        'status_lunas' => 'sudah bayar',
+        'status' => 1,
+        'created_at' => '2026-12-12 11:05:00',
+    ]);
+
+    $this->getJson("/api/v1/billings/{$visitFifth->id}")
+        ->assertOk()
+        ->assertJsonPath('data.net_total', 100000)
+        ->assertJsonPath('data.status', 'Lunas')
+        ->assertJsonPath('data.can_cancel_bill', false);
+
+    $this->postJson("/api/v1/billings/{$visitFifth->id}/cancel", [
+        'reason' => 'Percobaan batalkan tagihan historis Lunas kolom total',
+    ])->assertUnprocessable();
+
+    expect((string) $hdrLegacyTotalSettled->fresh()->status)->toBe('1')
+        ->and((int) $detailLegacyTotalSettled->fresh()->status)->toBe(1);
 });

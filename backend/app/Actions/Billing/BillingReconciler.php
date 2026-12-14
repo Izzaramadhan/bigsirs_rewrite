@@ -132,22 +132,13 @@ final class BillingReconciler
         foreach ($billingDetails as $detail) {
             $billedCount++;
             $jenis = strtoupper((string) ($detail->jenis ?? 'TDK'));
-            $qty = max(1, (int) ($detail->jumlah_item ?? 1));
-            $unitPrice = null;
-
-            if ($detail->harga !== null && (float) $detail->harga > 0) {
-                $unitPrice = (int) round((float) $detail->harga);
-            } elseif ($detail->total !== null && (float) $detail->total > 0 && ((int) ($detail->jumlah_item ?? 0)) === 0) {
-                $unitPrice = (int) round((float) $detail->total);
-                $qty = 1;
-            } elseif ($detail->harga !== null && (float) $detail->harga === 0.0) {
-                $unitPrice = 0;
-            }
-
+            $pricing = BillingSupport::resolveDetailPricing($detail);
+            $qty = $pricing['qty'];
+            $unitPrice = $pricing['unit_price'];
             $hasValidPrice = $unitPrice !== null;
-            $discount = max(0, (int) ($detail->diskon ?? 0));
-            $gross = $hasValidPrice ? ($unitPrice * $qty) : null;
-            $subtotal = $gross !== null ? max(0, $gross - $discount) : null;
+            $discount = $pricing['discount'];
+            $gross = $pricing['gross'];
+            $subtotal = $pricing['subtotal'];
             $link = $detail->relationLoaded('itemLink') ? $detail->itemLink : null;
 
             if ($hasValidPrice) {

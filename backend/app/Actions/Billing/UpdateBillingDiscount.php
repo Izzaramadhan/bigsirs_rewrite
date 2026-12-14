@@ -78,35 +78,36 @@ final class UpdateBillingDiscount
 
             $verifiedSubtotal = 0;
             foreach ($activeDetails as $detail) {
-                $qty = max(1, (int) ($detail->jumlah_item ?? 1));
-                $unitPrice = (int) round((float) ($detail->harga ?? 0));
-                $itemDiscount = max(0, (int) ($detail->diskon ?? 0));
-                $verifiedSubtotal += max(0, ($unitPrice * $qty) - $itemDiscount);
+                $pricing = BillingSupport::resolveDetailPricing($detail);
+                $verifiedSubtotal += (int) ($pricing['subtotal'] ?? 0);
             }
 
-            $otherHeaderDiscounts = (int) $lockedBillings
-                ->reject(static fn (Billing $header): bool => (int) $header->id === (int) $billing->id)
-                ->sum(static fn (Billing $header): int => max(0, (int) ($header->diskon ?? 0)));
-
-            if ($discount < 0 || ($discount + $otherHeaderDiscounts) > $verifiedSubtotal) {
+            if ($discount < 0 || $discount > $verifiedSubtotal) {
                 throw new BusinessRuleException('Diskon tagihan tidak boleh negatif atau melebihi subtotal item setelah diskon item.');
             }
 
-            $beforeDiscount = max(0, (int) ($billing->diskon ?? 0));
+            // Diskon tingkat tagihan di UI/API merepresentasikan total diskon kunjungan;
+            // konsolidasikan pada header utama dan nolkan header/catatan diskon mandiri lainnya agar tidak terjumlah ganda.
+            $beforeDiscount = $this->support->resolveVisitBillDiscount($lockedBillings, true);
             $billing->diskon = $discount;
             $billing->save();
 
-            if ($discount === 0) {
-                BillingDetailDiscount::query()
-                    ->whereIn('id_billing', $billingIds)
-                    ->where('status', '1')
-                    ->whereNotExists(static function ($sub): void {
-                        $sub->selectRaw('1')
-                            ->from('billing_payments as bp')
-                            ->whereColumn('bp.id_discount_record', 'trx_billing_detail_diskon.id');
-                    })
-                    ->update(['status' => '0', 'deleted_at' => $now]);
+            foreach ($lockedBillings as $otherHeader) {
+                if ((int) $otherHeader->id !== (int) $billing->id && (int) ($otherHeader->diskon ?? 0) !== 0) {
+                    $otherHeader->diskon = 0;
+                    $otherHeader->save();
+                }
             }
+
+            BillingDetailDiscount::query()
+                ->whereIn('id_billing', $billingIds)
+                ->where('status', '1')
+                ->whereNotExists(static function ($sub): void {
+                    $sub->selectRaw('1')
+                        ->from('billing_payments as bp')
+                        ->whereColumn('bp.id_discount_record', 'trx_billing_detail_diskon.id');
+                })
+                ->update(['status' => '0', 'deleted_at' => $now]);
 
             $this->support->recalculateAndSyncBalances($billing, $visit, $now);
 
