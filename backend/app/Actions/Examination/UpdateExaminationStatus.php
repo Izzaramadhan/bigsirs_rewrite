@@ -2,6 +2,7 @@
 
 namespace App\Actions\Examination;
 
+use App\Enums\ActiveFlag;
 use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
 use Illuminate\Support\Facades\DB;
@@ -60,6 +61,8 @@ final class UpdateExaminationStatus
             if (in_array($targetServiceStatus, ['Proses', 'Ya'], true)) {
                 $queue = Queue::query()
                     ->where('id_visit', $visit->id)
+                    ->where('status', ActiveFlag::Active)
+                    ->orderByDesc('id')
                     ->lockForUpdate()
                     ->first();
 

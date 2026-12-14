@@ -214,12 +214,24 @@ export function useExaminations() {
     updatingId.value = visitId
     try {
       const response = await examinationService.callPatient(visitId)
-      const updated = normalizeExaminationListItem(
-        response?.data ?? response ?? { id: visitId, queue_called: true, queue_call_status: 'Dipanggil' },
-      )
+      const payload = response?.data ?? response
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        return {
+          ok: false,
+          error: 'Respons status panggilan antrean dari server tidak valid.',
+        }
+      }
+      const updated = normalizeExaminationListItem(payload)
       examinations.value = examinations.value.map((item) =>
-        String(item.id) === String(visitId) ? { ...item, ...updated, queue_called: true } : item,
+        String(item.id) === String(visitId) ? { ...item, ...updated } : item,
       )
+      if (!updated.queue_called) {
+        return {
+          ok: false,
+          error: 'Status panggilan antrean belum tercatat sebagai Dipanggil oleh server.',
+          data: updated,
+        }
+      }
       return { ok: true, data: updated }
     } catch (err) {
       return {

@@ -604,6 +604,17 @@ it('mengunci perubahan penjamin dan waktu admisi bersama ketika ada kunjungan la
 });
 
 it('mensinkronkan tanggal dan penjamin ke seluruh antrean kunjungan terbuka saat admisi memiliki dua kunjungan', function () {
+    DoctorSchedule::create([
+        'id_dokter' => $this->doctorB->id,
+        'id_poliklinik' => $this->polyGigi->id,
+        'hari_praktik' => 'Senin',
+        'index_hari' => 1,
+        'jam_mulai' => '08:00:00',
+        'jam_selesai' => '12:00:00',
+        'libur' => false,
+        'status' => ActiveFlag::Active,
+    ]);
+
     Auth::signIn($this->staff, menus: [Admission::MENU_LINK]);
 
     // Kunjungan pertama pada 14 Desember (Senin, jadwal Dokter A 08:00-12:00)
@@ -679,4 +690,85 @@ it('mensinkronkan tanggal dan penjamin ke seluruh antrean kunjungan terbuka saat
         ->and($secondQueueFresh->jenis_asuransi)->toBe('bpjs')
         ->and((int) $secondQueueFresh->is_jkn)->toBe(1)
         ->and($secondQueueFresh->no_bpjs)->toBe('0005556667778');
+});
+
+it('menolak perubahan tanggal admisi jika dokter kunjungan lain tidak memiliki jadwal pada tanggal tujuan', function () {
+    // Tambahkan jadwal Selasa untuk doctorA agar doctorA (Selasa+Senin) dan doctorB (Selasa saja) valid pada 2026-12-15
+    DoctorSchedule::create([
+        'id_dokter' => $this->doctorA->id,
+        'id_poliklinik' => $this->polyUmum->id,
+        'hari_praktik' => 'Selasa',
+        'index_hari' => 2,
+        'jam_mulai' => '09:00:00',
+        'jam_selesai' => '14:00:00',
+        'libur' => false,
+        'status' => ActiveFlag::Active,
+    ]);
+
+    Auth::signIn($this->staff, menus: [Admission::MENU_LINK]);
+
+    // Buat admisi hari Selasa 2026-12-15 untuk kunjungan pertama (doctorA)
+    $created = $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientB->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-15',
+        'admission_time' => '09:30:00',
+    ]))->assertCreated();
+
+    $admId = (int) $created->json('data.id');
+    $firstVisitId = (int) $created->json('data.visit_id');
+
+    $secondVisit = Visit::create([
+        'id_admisi' => $admId,
+        'id_poliklinik' => $this->polyGigi->id,
+        'id_dokter' => $this->doctorB->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Tidak',
+        'status_triase' => 'Tidak',
+        'status_janjian' => 'Tidak',
+        'status_surveilans' => 'Tidak',
+        'cek_farmasi' => 'Tidak',
+        'cek_billing' => 'Tidak',
+        'status' => 1,
+        'created_at' => '2026-12-15 09:35:00',
+    ]);
+    $secondQueue = Queue::create([
+        'id_poliklinik' => $this->polyGigi->id,
+        'no_rm' => $this->patientB->no_rm,
+        'id_dokter' => $this->doctorB->id,
+        'no_antrian' => '001',
+        'tanggal' => '2026-12-15',
+        'id_admisi' => $admId,
+        'id_visit' => $secondVisit->id,
+        'dilayani' => '0',
+        'status_panggil' => '0',
+        'status' => ActiveFlag::Active,
+        'is_jkn' => 0,
+        'id_pasien' => $this->patientB->id,
+        'jenis_asuransi' => 'umum',
+        'jenis_antrian' => 'Onsite',
+        'no_bpjs' => '',
+        'created_at' => '2026-12-15 09:35:00',
+    ]);
+
+    // Pindah admisi dari Selasa -> Senin (2026-12-14): doctorA praktik Senin, tetapi doctorB tidak praktik Senin -> harus ditolak 422
+    $this->putJson(route('v1.admissions.update', ['admission' => $admId]), admissionPayload([
+        'visit_id' => $firstVisitId,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-14',
+        'admission_time' => '09:30:00',
+    ]))->assertUnprocessable()
+        ->assertJsonValidationErrors(['admission_datetime']);
+
+    expect(Admission::findOrFail($admId)->waktu_admisi?->format('Y-m-d'))->toBe('2026-12-15')
+        ->and($secondQueue->fresh()->tanggal->format('Y-m-d'))->toBe('2026-12-15');
 });

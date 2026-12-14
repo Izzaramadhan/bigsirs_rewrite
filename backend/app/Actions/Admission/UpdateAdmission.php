@@ -176,6 +176,19 @@ final class UpdateAdmission
                     }
                 }
 
+                if ($datetimeChanged) {
+                    foreach ($admissionVisits as $admVisit) {
+                        if ($admVisit->id === $visit->id) {
+                            continue;
+                        }
+                        if (! $this->allocator->ensureScheduledDoctor((int) $admVisit->id_poliklinik, (int) $admVisit->id_dokter, $newDate, $newTime)) {
+                            throw ValidationException::withMessages([
+                                'admission_datetime' => ['Dokter pada kunjungan lain dalam admisi ini tidak memiliki jadwal praktik aktif pada tanggal dan jam tersebut.'],
+                            ]);
+                        }
+                    }
+                }
+
                 $clinicOrDateChanged = $newPolyclinicId !== $oldPolyclinicId || $dateChanged;
                 if ($clinicOrDateChanged && $this->allocator->hasActiveDuplicateVisit($patient->id, $polyclinic->id, $newDate, $admission->id)) {
                     throw ValidationException::withMessages([
@@ -247,6 +260,7 @@ final class UpdateAdmission
                     ->where('id_admisi', $admission->id)
                     ->where('id_visit', $visit->id)
                     ->where('status', ActiveFlag::Active)
+                    ->orderByDesc('id')
                     ->lockForUpdate()
                     ->first();
 

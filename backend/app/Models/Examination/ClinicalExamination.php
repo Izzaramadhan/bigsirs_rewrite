@@ -217,18 +217,45 @@ final class ClinicalExamination extends Model implements MarksDeletedRows
     }
 
     /**
-     * Mengembalikan waktu verifikasi DPJP yang sah (mengabaikan nilai kosong / zero-date SIMRS).
+     * Mengembalikan waktu verifikasi DPJP yang sah (mengabaikan nilai kosong / tanggal tidak valid SIMRS).
      */
     public function verifiedDpjpAt(): ?CarbonInterface
     {
-        $raw = $this->getRawOriginal('waktu_verifikasi_dpjp');
+        $raw = array_key_exists('waktu_verifikasi_dpjp', $this->attributes)
+            ? $this->attributes['waktu_verifikasi_dpjp']
+            : $this->getRawOriginal('waktu_verifikasi_dpjp');
+
         if ($raw === null) {
             return null;
         }
 
+        if ($raw instanceof CarbonInterface) {
+            return $raw->year >= 1970 ? $raw : null;
+        }
+
         $rawStr = trim((string) $raw);
-        if ($rawStr === '' || str_starts_with($rawStr, '0000-00-00') || str_starts_with($rawStr, '-0001-')) {
+        if ($rawStr === '') {
             return null;
+        }
+
+        if (! preg_match('/^(-?\d+)-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/', $rawStr, $matches)) {
+            return null;
+        }
+
+        $year = (int) $matches[1];
+        $month = (int) $matches[2];
+        $day = (int) $matches[3];
+        if ($year < 1970 || $month < 1 || $month > 12 || $day < 1 || ! checkdate($month, $day, $year)) {
+            return null;
+        }
+
+        if (isset($matches[4], $matches[5], $matches[6])) {
+            $hour = (int) $matches[4];
+            $minute = (int) $matches[5];
+            $second = (int) $matches[6];
+            if ($hour > 23 || $minute > 59 || $second > 59) {
+                return null;
+            }
         }
 
         $dt = $this->getAttribute('waktu_verifikasi_dpjp');

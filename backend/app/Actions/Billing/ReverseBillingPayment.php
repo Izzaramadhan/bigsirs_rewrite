@@ -58,6 +58,10 @@ final class ReverseBillingPayment
                         throw new BusinessRuleException('Pembayaran ini sudah pernah dibalikkan sebelumnya.');
                     }
 
+                    if ($payment->isOpeningBalance()) {
+                        throw new BusinessRuleException('Catatan saldo awal historis tidak dapat dibalikkan.');
+                    }
+
                     $billing = Billing::query()
                         ->whereKey($payment->id_billing)
                         ->where('status', '1')

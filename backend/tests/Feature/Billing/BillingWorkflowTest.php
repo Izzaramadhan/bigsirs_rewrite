@@ -879,6 +879,15 @@ it('tidak mengunci pemeriksaan berjalan saat tagihan dibuat dan mempertahankan s
         ->assertUnprocessable()
         ->assertJsonPath('message', 'Catatan saldo awal historis bukan merupakan kuitansi pembayaran resmi.');
 
+    // Pembalikan saldo awal historis juga harus ditolak 422 dan tidak mengubah sisa tagihan
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/payments/{$openingRecord->id}/reverse", [
+        'reason' => 'Uji tolak pembalikan saldo historis',
+    ])->assertUnprocessable()
+        ->assertJsonPath('message', 'Catatan saldo awal historis tidak dapat dibalikkan.');
+
+    expect($openingRecord->fresh()->status)->toBe(BillingPayment::STATUS_POSTED)
+        ->and((int) $this->getJson("/api/v1/billings/{$this->visitTwo->id}")->assertOk()->json('data.remaining_balance'))->toBe(50000);
+
     // Kuitansi pembayaran lanjutan resmi tetap sah dan menunjukkan sisa Rp50.000 (Dibayar Sebagian)
     $officialPaymentId = (int) $followUpPay->json('meta.payment_id');
     $this->getJson("/api/v1/billings/{$this->visitTwo->id}/payments/{$officialPaymentId}/receipt")

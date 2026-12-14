@@ -23,6 +23,7 @@ final class CallExaminationPatient
             $queue = Queue::query()
                 ->where('id_visit', $visit->id)
                 ->where('status', ActiveFlag::Active)
+                ->orderByDesc('id')
                 ->lockForUpdate()
                 ->first();
 

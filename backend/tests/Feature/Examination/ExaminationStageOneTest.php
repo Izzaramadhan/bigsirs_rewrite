@@ -324,12 +324,62 @@ it('menampilkan daftar kunjungan aktif dan menolak ID salah atau kunjungan dari 
     expect($this->queueOne->fresh()->status_panggil)->toBe('0')
         ->and($inactiveQueue->fresh()->status_panggil)->toBe('0');
 
-    // Pemanggilan antrean pada kunjungan yang memiliki antrean aktif menyimpan status_panggil = 1 di server
+    // Jika kunjungan memiliki dua antrean aktif, panggil harus menandai antrean terbaru sesuai yang tampil di daftar
+    $newerActiveQueue = Queue::create([
+        'id_poliklinik' => $this->polyUmum->id,
+        'no_rm' => $this->patient->no_rm,
+        'id_dokter' => $this->doctor->id,
+        'no_antrian' => '002',
+        'tanggal' => '2026-12-09',
+        'id_admisi' => $this->visitOne->id_admisi,
+        'id_visit' => $this->visitOne->id,
+        'dilayani' => '0',
+        'status_panggil' => '0',
+        'status' => ActiveFlag::Active,
+        'created_at' => '2026-12-09 08:50:00',
+    ]);
+
     $this->postJson("/api/v1/examinations/{$this->visitOne->id}/call")
         ->assertOk()
+        ->assertJsonPath('data.queue_number', '002')
         ->assertJsonPath('data.queue_called', true)
         ->assertJsonPath('data.queue_call_status', 'Dipanggil');
-    expect($this->queueOne->fresh()->status_panggil)->toBe('1');
+    expect($newerActiveQueue->fresh()->status_panggil)->toBe('1')
+        ->and($this->queueOne->fresh()->status_panggil)->toBe('0');
+
+    // Mulai Pemeriksaan hanya memperbarui antrean aktif terbaru dan tidak menyentuh antrean nonaktif lama
+    $visitOnlyInactiveQueue = Visit::create([
+        'id_admisi' => $this->visitOne->id_admisi,
+        'id_poliklinik' => $this->polyGigi->id,
+        'id_dokter' => $this->doctor->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Tidak',
+        'status' => 1,
+        'created_at' => '2026-12-09 08:55:00',
+    ]);
+    $staleInactiveQueue = Queue::create([
+        'id_poliklinik' => $this->polyGigi->id,
+        'no_rm' => $this->patient->no_rm,
+        'id_dokter' => $this->doctor->id,
+        'no_antrian' => '010',
+        'tanggal' => '2026-12-09',
+        'id_admisi' => $this->visitOne->id_admisi,
+        'id_visit' => $visitOnlyInactiveQueue->id,
+        'dilayani' => '0',
+        'status_panggil' => '0',
+        'status' => ActiveFlag::Inactive,
+        'created_at' => '2026-12-09 08:55:00',
+    ]);
+    $this->putJson("/api/v1/examinations/{$visitOnlyInactiveQueue->id}/status", [
+        'status' => 'Sedang Diperiksa',
+    ])->assertOk();
+    expect($staleInactiveQueue->fresh()->dilayani)->toBe('0')
+        ->and($staleInactiveQueue->fresh()->status_panggil)->toBe('0');
 });
 
 it('memisahkan catatan vital, klinis dokter, dan keperawatan antara dua kunjungan pasien yang sama', function () {
@@ -534,6 +584,25 @@ it('menyinkronkan catatan alergi ke pasien dan mengunci perubahan setelah pemeri
         'id_user' => $this->clinician->id,
         'created_at' => '2026-12-09 09:30:00',
         'waktu_verifikasi_dpjp' => '0000-00-00 00:00:00',
+    ]);
+
+    if (DB::getDriverName() === 'mysql') {
+        DB::statement('SET SESSION sql_mode = @prev_sql_mode');
+    }
+
+    $this->putJson("/api/v1/examinations/{$this->visitOne->id}/status", [
+        'status' => 'Selesai',
+    ])->assertUnprocessable()
+        ->assertJsonValidationErrors(['resume']);
+
+    // Tanggal verifikasi dengan hari tidak valid ('2026-12-00 09:30:00') harus ditolak sebelum rollover tanggal
+    if (DB::getDriverName() === 'mysql') {
+        DB::statement('SET @prev_sql_mode = @@SESSION.sql_mode');
+        DB::statement("SET SESSION sql_mode = REPLACE(REPLACE(REPLACE(@@SESSION.sql_mode, 'STRICT_TRANS_TABLES', ''), 'NO_ZERO_IN_DATE', ''), 'NO_ZERO_DATE', '')");
+    }
+
+    DB::table('trx_pemeriksaan')->where('id', $legacyClinical->id)->update([
+        'waktu_verifikasi_dpjp' => '2026-12-00 09:30:00',
     ]);
 
     if (DB::getDriverName() === 'mysql') {

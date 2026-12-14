@@ -7,6 +7,7 @@ vi.mock('@/services/examination/examination.service', () => ({
   default: {
     list: vi.fn(),
     updateStatus: vi.fn(),
+    callPatient: vi.fn(),
   },
 }))
 
@@ -92,5 +93,41 @@ describe('useExaminations composable (API Stage 1)', () => {
     expect(res.ok).toBe(false)
     expect(exam.paginatedExaminations.value).toEqual([])
     expect(exam.loadError.value).toContain('akses')
+  })
+
+  it('tidak memalsukan status Dipanggil jika respons server menyatakan antrean belum dipanggil', async () => {
+    examinationService.list.mockResolvedValue({
+      data: [
+        {
+          id: 21,
+          visit_id: 21,
+          queue_number: '002',
+          queue_called: false,
+          queue_call_status: 'Menunggu',
+          patient_name: 'Rina',
+          status: 'Menunggu',
+          service_status: 'Tidak',
+        },
+      ],
+      meta: { current_page: 1, last_page: 1, per_page: 10, total: 1, from: 1, to: 1 },
+    })
+    examinationService.callPatient.mockResolvedValue({
+      data: {
+        id: 21,
+        visit_id: 21,
+        queue_number: '002',
+        queue_called: false,
+        queue_call_status: 'Menunggu',
+        status: 'Menunggu',
+      },
+    })
+
+    const exam = useExaminations()
+    await exam.fetchExaminations()
+    const res = await exam.callPatientQueue(21)
+
+    expect(res.ok).toBe(false)
+    expect(exam.paginatedExaminations.value[0].queue_called).toBe(false)
+    expect(exam.paginatedExaminations.value[0].queue_call_status).toBe('Menunggu')
   })
 })
