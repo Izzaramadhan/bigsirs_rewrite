@@ -354,6 +354,29 @@ describe('Stock Opname Direct Logistics Tests', () => {
     expect(modal.text()).toContain('Petugas Pencatat 1');
     expect(modal.text()).toContain('Diterapkan oleh');
     expect(modal.text()).toContain('Petugas Penerap 2');
+
+    // Legacy applied count without recorded creator must show "Tidak diketahui" instead of applier name
+    const legacyModal = mount(StockOpnameCountModal, {
+      props: {
+        mode: 'detail',
+        record: {
+          system_quantity: 500,
+          counted_quantity: 495,
+          unit_name: 'Tablet',
+          status: 'applied',
+          recorder_id: null,
+          recorder_name: null,
+          applied_by_id: 102,
+          applied_by_name: 'Petugas Penerap 102',
+          editor_name: 'Petugas Penerap 102',
+          applied_at: '2026-12-01T10:00:00Z',
+          notes: 'Histori pra-migrasi'
+        }
+      },
+      global: { stubs: { Teleport: true } }
+    });
+    expect(legacyModal.text()).toContain('Tidak diketahui');
+    expect(legacyModal.text()).toContain('Petugas Penerap 102');
   });
 
   it('renders error retry banner in table', async () => {

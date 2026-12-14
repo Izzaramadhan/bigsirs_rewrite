@@ -466,7 +466,13 @@ const summaryTotals = computed(() => {
   const dpp = Math.max(0, roundMoney(subtotalGross - totalDiscount));
   const ppnAmount = formData.taxType === 'ppn_11' ? roundMoney(dpp * 0.11) : 0;
   const totalAmount = roundMoney(dpp + ppnAmount);
-  const remainingBill = formData.status === 'Lunas' ? 0 : totalAmount;
+  const existingPaid = props.invoiceToEdit ? Number(props.invoiceToEdit.paidAmount ?? 0) : 0;
+  const effectiveStatus = props.invoiceToEdit
+    ? (existingPaid >= totalAmount ? 'Lunas' : 'Belum Lunas')
+    : formData.status;
+  const remainingBill = props.invoiceToEdit
+    ? Math.max(0, roundMoney(totalAmount - existingPaid))
+    : (effectiveStatus === 'Lunas' ? 0 : totalAmount);
 
   return {
     subtotalGross,
@@ -474,6 +480,7 @@ const summaryTotals = computed(() => {
     ppnAmount,
     totalAmount,
     remainingBill,
+    effectiveStatus,
   };
 });
 
@@ -505,7 +512,12 @@ const validateForm = () => {
     valid = false;
   }
 
-  if (formData.status === 'Belum Lunas') {
+  if (props.invoiceToEdit) {
+    if (formData.dueDate && formData.invoiceDate && formData.dueDate < formData.invoiceDate) {
+      clientErrors.due_date = 'Tanggal jatuh tempo tidak boleh lebih awal dari tanggal faktur.';
+      valid = false;
+    }
+  } else if (formData.status === 'Belum Lunas') {
     if (!formData.dueDate) {
       clientErrors.due_date = 'Tanggal jatuh tempo wajib diisi saat status Belum Lunas.';
       valid = false;
@@ -573,15 +585,16 @@ const validateForm = () => {
 
 const handleSubmit = () => {
   if (!validateForm()) return;
+  const submittedStatus = props.invoiceToEdit ? summaryTotals.value.effectiveStatus : formData.status;
 
   emit('submit', {
     payload: {
       invoiceNumber: formData.invoiceNumber.trim(),
       invoiceDate: formData.invoiceDate,
-      dueDate: formData.status === 'Lunas' ? null : formData.dueDate,
+      dueDate: submittedStatus === 'Lunas' ? null : (formData.dueDate || null),
       supplierId: formData.supplierId,
       warehouseId: formData.warehouseId,
-      status: formData.status,
+      status: submittedStatus,
       taxType: formData.taxType,
       notes: formData.notes.trim() || null,
       items: formData.items.map((item) => ({
@@ -827,7 +840,15 @@ const handleConfirmDiscard = () => {
                 <!-- Status Pembayaran -->
                 <div class="form-group">
                   <label class="form-label">Status Pembayaran</label>
-                  <div class="radio-group-row">
+                  <template v-if="invoiceToEdit">
+                    <div class="edit-payment-summary">
+                      <span class="font-semibold">{{ summaryTotals.effectiveStatus }}</span>
+                      <span class="text-xs text-muted">
+                        Sudah dibayar: {{ formatRupiah(invoiceToEdit.paidAmount ?? 0) }} (diperbarui via menu Perbarui Pembayaran)
+                      </span>
+                    </div>
+                  </template>
+                  <div v-else class="radio-group-row">
                     <label class="radio-label">
                       <input v-model="formData.status" type="radio" name="invoice_status" value="Belum Lunas" />
                       <span>Belum Lunas</span>
@@ -841,7 +862,7 @@ const handleConfirmDiscard = () => {
                 </div>
 
                 <!-- Tanggal Jatuh Tempo -->
-                <div v-if="formData.status === 'Belum Lunas'" class="form-group">
+                <div v-if="(invoiceToEdit ? summaryTotals.effectiveStatus : formData.status) === 'Belum Lunas'" class="form-group">
                   <label class="form-label" for="form-due-date">
                     Jatuh Tempo <span class="required-mark">*</span>
                   </label>
@@ -1740,6 +1761,16 @@ const handleConfirmDiscard = () => {
   display: flex;
   justify-content: flex-end;
   gap: 0.65rem;
+}
+
+.edit-payment-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.5rem 0.65rem;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
 }
 
 .btn-danger-confirm {

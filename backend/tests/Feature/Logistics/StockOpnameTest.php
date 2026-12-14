@@ -379,4 +379,48 @@ it('memisahkan identitas pencatat dan penerap ketika pengguna kedua menerapkan o
         ->assertOk()
         ->assertJsonPath('data.recorder_id', $recorder->id)
         ->assertJsonPath('data.applied_by_id', $applier->id);
+
+    // Simulasi data historis pra-migrasi: catatan lama dibuat user 101 lalu diterapkan user 102 (id_user terisi 102)
+    $legacyAppliedId = DB::table('lgs_stock_opname_counts')->insertGetId([
+        'id_lgs_log_stok' => $stock->id,
+        'system_quantity' => 11,
+        'counted_quantity' => 10,
+        'notes' => 'Opname historis diterapkan',
+        'version' => 1,
+        'id_user' => $applier->id,
+        'created_by' => null,
+        'applied_by' => null,
+        'applied_at' => now(),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+    $legacyDraftId = DB::table('lgs_stock_opname_counts')->insertGetId([
+        'id_lgs_log_stok' => $stock->id,
+        'system_quantity' => 11,
+        'counted_quantity' => 11,
+        'notes' => 'Draf historis belum diterapkan',
+        'version' => 1,
+        'id_user' => $recorder->id,
+        'created_by' => null,
+        'applied_by' => null,
+        'applied_at' => null,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $migration = require database_path('migrations/2026_12_14_000003_add_recorder_and_applier_to_stock_opname_counts.php');
+    $migration->up();
+
+    $this->getJson($base.'/'.$legacyAppliedId)
+        ->assertOk()
+        ->assertJsonPath('data.recorder_id', null)
+        ->assertJsonPath('data.recorder_name', 'Tidak diketahui')
+        ->assertJsonPath('data.applied_by_id', $applier->id)
+        ->assertJsonPath('data.applied_by_name', 'Kepala Gudang');
+
+    $this->getJson($base.'/'.$legacyDraftId)
+        ->assertOk()
+        ->assertJsonPath('data.recorder_id', $recorder->id)
+        ->assertJsonPath('data.recorder_name', 'Petugas Pencatat')
+        ->assertJsonPath('data.applied_by_id', null);
 });

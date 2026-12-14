@@ -715,10 +715,12 @@ it('memperbarui pembayaran faktur belum lunas menjadi lunas serta mendukung kore
         ->assertJsonPath('data.paid_count', 1)
         ->assertJsonPath('data.unpaid_count', 0);
 
-    // 3. Koreksi faktur sebelum stok bergerak (ubah qty 10 -> 15 dan tambah PPN 11%)
+    // 3. Koreksi faktur sebelum stok bergerak (ubah qty 10 -> 15 dan tambah PPN 11% => total 166.500)
+    // Pembayaran tercatat (100.000) HARUS dipertahankan dan status dihitung ulang menjadi Belum Lunas (sisa 66.500)
     $this->putJson(route('v1.logistics.invoices.update', $invoiceId), [
         'invoice_number' => 'FKT-PAY-001-REV',
         'invoice_date' => '2026-12-01',
+        'due_date' => '2027-01-20',
         'supplier_id' => $supplier->id,
         'warehouse_id' => $warehouse->id,
         'status' => 'Lunas',
@@ -737,12 +739,48 @@ it('memperbarui pembayaran faktur belum lunas menjadi lunas serta mendukung kore
     ])->assertOk()
         ->assertJsonPath('data.invoice_number', 'FKT-PAY-001-REV')
         ->assertJsonPath('data.total_amount', 166500)
+        ->assertJsonPath('data.paid_amount', 100000)
+        ->assertJsonPath('data.remaining_amount', 66500)
+        ->assertJsonPath('data.status', 'Belum Lunas')
+        ->assertJsonPath('data.paid_at', null);
+
+    // Lunasi sisa pembayaran lalu uji edit berikutnya dengan status 'Belum Lunas' tidak mengubah faktur lunas menjadi Belum Lunas
+    $this->patchJson(route('v1.logistics.invoices.payment', $invoiceId), [
+        'status' => 'Lunas',
+        'paid_amount' => 166500,
+        'paid_at' => '2026-12-12',
+    ])->assertOk()
+        ->assertJsonPath('data.status', 'Lunas')
         ->assertJsonPath('data.paid_amount', 166500);
+
+    $this->putJson(route('v1.logistics.invoices.update', $invoiceId), [
+        'invoice_number' => 'FKT-PAY-001-REV',
+        'invoice_date' => '2026-12-01',
+        'supplier_id' => $supplier->id,
+        'warehouse_id' => $warehouse->id,
+        'status' => 'Belum Lunas',
+        'tax_type' => 'ppn_11',
+        'notes' => 'Catatan diperbarui',
+        'items' => [[
+            'medicine_id' => $medicine->id,
+            'quantity' => 15,
+            'price' => 10000,
+            'discount_type' => 'nominal',
+            'discount' => 0,
+            'margin' => 0.2,
+            'batch_number' => 'BATCH-PAY-1',
+            'expired_date' => '2028-12-31',
+        ]],
+    ])->assertOk()
+        ->assertJsonPath('data.status', 'Lunas')
+        ->assertJsonPath('data.paid_amount', 166500)
+        ->assertJsonPath('data.remaining_amount', 0)
+        ->assertJsonPath('data.paid_at', '2026-12-12');
 
     $activeStock = StockLog::query()->where('id_gudang', $warehouse->id)->where('status', 1)->sole();
     expect($activeStock->qty)->toBe(15);
 
-    // 4. Ketika sebagian stok sudah bergerak, koreksi item/pajak ditolak (422) & hapus ditolak (409), tetapi metadata boleh diperbarui
+    // 4. Ketika sebagian stok sudah bergerak, koreksi item/pajak ditolak (422) & hapus ditolak (409), tetapi metadata boleh diperbarui (status tetap mengikuti saldo bayar)
     $activeStock->update(['qty' => 12]);
     $this->putJson(route('v1.logistics.invoices.update', $invoiceId), [
         'invoice_number' => 'FKT-PAY-001-REV',

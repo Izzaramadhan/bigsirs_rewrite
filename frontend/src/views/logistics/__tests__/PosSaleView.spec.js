@@ -720,10 +720,17 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
         ]
       };
       posSalesService.getPosSale.mockResolvedValueOnce({ data: multiItemSale });
+      posSalesService.finalizePosSale.mockResolvedValueOnce({
+        data: { ...multiItemSale, status: 'completed', payment_method: 'tunai', paid_amount: 4000, change_amount: 500 }
+      });
       const wrapper = mount(PosSaleDetailView, {
         global: { stubs: { teleport: true, RouterLink: { template: '<a><slot /></a>' } } }
       });
       await flushPromises();
+
+      // Draft transaction must NOT render official print nota DOM (even via browser File > Print)
+      expect(wrapper.find('.print-only-nota').exists()).toBe(false);
+      expect(wrapper.find('.print-only-blocked').exists()).toBe(true);
 
       // Zero-price lot keeps form submit disabled & displays warning
       wrapper.getComponent(PosSaleStockSelect).vm.$emit('select', { stock_id: 99, available_stock: 10, selling_price: 0 });
@@ -737,6 +744,11 @@ describe('Penjualan Bebas (OTC) Module Tests', () => {
       await wrapper.get('#pos-paid-amount').setValue('2000');
       expect(wrapper.text()).toContain('Nominal bayar kurang dari total tagihan.');
       expect(wrapper.get('button[form="pos-sale-action-form"]').element.disabled).toBe(true);
+
+      // Completing payment renders full official nota DOM and keeps ALL items regardless of filter
+      await wrapper.get('#pos-paid-amount').setValue('4000');
+      await wrapper.get('#pos-sale-action-form').trigger('submit');
+      await flushPromises();
 
       // Filtering the on-screen detail table to only "Paracetamol" must STILL keep BOTH items in the print nota DOM
       await wrapper.get('#detail-search-input').setValue('Paracetamol');

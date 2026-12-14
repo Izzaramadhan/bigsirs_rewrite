@@ -108,7 +108,7 @@ const formatDate = (date) => date ? new Date(date).toLocaleString('id-ID') : '�
         <dl v-else class="grid grid-cols-2 gap-3 break-words text-sm">
           <div><dt class="text-fg-muted">Stok fisik</dt><dd>{{ record.counted_quantity }} {{ record.unit_name }}</dd></div>
           <div><dt class="text-fg-muted">Status</dt><dd>{{ record.status === 'applied' ? 'Diterapkan' : 'Draf' }}</dd></div>
-          <div><dt class="text-fg-muted">Pencatat</dt><dd>{{ record.recorder_name || record.editor_name || '—' }}</dd></div>
+          <div><dt class="text-fg-muted">Pencatat</dt><dd>{{ record.recorder_name || (record.status === 'applied' ? 'Tidak diketahui' : (record.editor_name || '—')) }}</dd></div>
           <div><dt class="text-fg-muted">Diterapkan oleh</dt><dd>{{ record.applied_by_name || '—' }}</dd></div>
           <div><dt class="text-fg-muted">Diterapkan pada</dt><dd>{{ formatDate(record.applied_at) }}</dd></div>
           <div class="col-span-2"><dt class="text-fg-muted">Catatan</dt><dd class="whitespace-pre-wrap">{{ record.notes }}</dd></div>

@@ -845,6 +845,8 @@ describe('Goods Issue (Pengeluaran Barang) Module Tests', () => {
       const button = (label) => wrapper.findAll('button').find((entry) => entry.text() === label);
       await flushPromises();
       expect(button('Finalisasi').attributes('disabled')).toBeDefined();
+      expect(wrapper.find('.print-only-bukti').exists()).toBe(false);
+      expect(wrapper.find('.print-only-blocked').exists()).toBe(true);
       await button('Edit Draf').trigger('click');
       const modal = wrapper.getComponent(GoodsIssueFormModal);
       await modal.get('#form-input-notes').setValue('Distribusi Internal');

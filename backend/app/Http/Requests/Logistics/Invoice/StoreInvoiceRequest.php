@@ -15,6 +15,11 @@ use Illuminate\Validation\Validator;
 
 class StoreInvoiceRequest extends FormRequest
 {
+    protected function shouldClearDueDateOnPaidStatus(): bool
+    {
+        return true;
+    }
+
     protected function prepareForValidation(): void
     {
         $merge = [];
@@ -29,7 +34,7 @@ class StoreInvoiceRequest extends FormRequest
             $merge['notes'] = $trimmed === '' ? null : $trimmed;
         }
 
-        if ($this->input('status') === 'Lunas') {
+        if ($this->shouldClearDueDateOnPaidStatus() && $this->input('status') === 'Lunas') {
             $merge['due_date'] = null;
         }
 
@@ -196,14 +201,17 @@ class StoreInvoiceRequest extends FormRequest
     public function toColumns(): array
     {
         $validated = $this->validated();
-        $isPaid = $validated['status'] === 'Lunas';
+        $isPaid = ($validated['status'] ?? null) === 'Lunas';
+        $dueDate = $validated['due_date'] ?? null;
 
         return [
             'nomor' => (string) $validated['invoice_number'],
             'id_supplier' => (int) $validated['supplier_id'],
             'warehouse_id' => (int) $validated['warehouse_id'],
             'tanggal' => (string) $validated['invoice_date'],
-            'jatuh_tempo' => $isPaid ? null : (string) $validated['due_date'],
+            'jatuh_tempo' => $this->shouldClearDueDateOnPaidStatus() && $isPaid
+                ? null
+                : ($dueDate !== null ? (string) $dueDate : null),
             'lunas' => $isPaid ? 1 : 0,
             'tax_type' => $validated['tax_type'],
             'keterangan' => $validated['notes'] ?? null,

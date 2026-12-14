@@ -1140,3 +1140,65 @@ it('mendukung edit dan hapus draf, penolakan, pembatalan dari status dikirim, tr
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.id', $cancelId);
 });
+
+it('mencegah stok negatif ketika satu lot dipilih dua kali melalui ID stok dan nomor batch atau agregasi pengiriman', function (): void {
+    $fixtures = seedMutationFixtures($this->staff->id);
+    Auth::signIn($this->staff, menus: [StockMutation::MENU_LINK]);
+
+    // 1. Pilihan ganda atas lot yang sama (10 unit lotA2): baris 1 via warehouse_stock_id (6), baris 2 via batch_number BATCH-A2 (6)
+    $this->postJson(route('v1.logistics.mutations.store'), [
+        'mutation_date' => '2026-12-10',
+        'source_warehouse_id' => $fixtures['sourceWarehouse']->id,
+        'target_warehouse_id' => $fixtures['targetWarehouse']->id,
+        'items' => [
+            [
+                'warehouse_stock_id' => $fixtures['lotA2']->id,
+                'medicine_id' => $fixtures['medicineA']->id,
+                'quantity' => 6,
+            ],
+            [
+                'medicine_id' => $fixtures['medicineA']->id,
+                'batch_number' => 'BATCH-A2',
+                'quantity' => 6,
+            ],
+        ],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['items.1.quantity']);
+
+    expect($fixtures['lotA2']->fresh()->qty)->toBe(10);
+
+    // 2. Pengamanan lapis kedua pada submit/ship: meski ada draf dengan 2 baris mengarah ke lotA2 total 12 > 10, ship menolak 422 & stok tetap 10
+    $staffId = $this->staff->id;
+    $brokenDraft = Editor::actAs($staffId, static function () use ($fixtures, $staffId): StockMutation {
+        $mut = StockMutation::create([
+            'id_gudang_asal' => $fixtures['sourceWarehouse']->id,
+            'id_gudang_tujuan' => $fixtures['targetWarehouse']->id,
+            'note' => 'Draf duplikat lot',
+            'tanggal' => '2026-12-10',
+            'status' => 1,
+        ]);
+        $mut->state()->create(['status' => 'approved', 'approved_at' => now(), 'approved_by' => $staffId]);
+        foreach ([6, 6] as $qty) {
+            $d = StockMutationDetail::create([
+                'id_mutasi' => $mut->id,
+                'id_lgs_faktur_detail' => $fixtures['lotA2']->id_lgs_faktur_detail,
+                'qty' => $qty,
+                'status' => 1,
+            ]);
+            StockMutationDetailLot::create([
+                'id_mutasi_detail' => $d->id,
+                'id_lgs_log_stok_asal' => $fixtures['lotA2']->id,
+                'harga_satuan' => 1800,
+                'created_at' => now(),
+            ]);
+        }
+
+        return $mut;
+    });
+
+    $this->postJson(route('v1.logistics.mutations.ship', $brokenDraft->id))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['items']);
+
+    expect($fixtures['lotA2']->fresh()->qty)->toBe(10)
+        ->and($brokenDraft->fresh()->state->status)->toBe('approved');
+});

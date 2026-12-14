@@ -962,8 +962,8 @@ const handlePrintBukti = () => {
         </div>
       </div>
 
-      <!-- Print Bukti (selalu merender seluruh item transaksi tanpa filter/paginasi) -->
-      <section v-if="issue" class="print-only-bukti" aria-label="Bukti Pengeluaran Barang">
+      <!-- Print Bukti (hanya dirender jika memenuhi canPrint dan selalu merender seluruh item) -->
+      <section v-if="issue && canPrint" class="print-only-bukti" aria-label="Bukti Pengeluaran Barang">
         <div class="print-bukti-header">
           <h2>BUKTI PENGELUARAN BARANG</h2>
           <p v-if="issue.issue_number">No. Dokumen: {{ issue.issue_number }}</p>
@@ -1012,6 +1012,9 @@ const handlePrintBukti = () => {
           </div>
         </div>
       </section>
+      <p v-else-if="issue" class="print-only-blocked">
+        Bukti pengeluaran resmi hanya tersedia untuk dokumen selesai dengan harga tercatat.
+      </p>
     </div>
 
     <GoodsIssueFormModal
@@ -2013,7 +2016,8 @@ const handlePrintBukti = () => {
 }
 
 /* Print styling */
-.print-only-bukti {
+.print-only-bukti,
+.print-only-blocked {
   display: none;
 }
 
@@ -2022,7 +2026,8 @@ const handlePrintBukti = () => {
     display: none !important;
   }
 
-  .print-only-bukti {
+  .print-only-bukti,
+  .print-only-blocked {
     display: block !important;
     color: #000;
     font-size: 12px;

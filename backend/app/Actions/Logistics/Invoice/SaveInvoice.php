@@ -138,7 +138,9 @@ final class SaveInvoice
                 ->get();
 
             $downstreamReason = $this->downstreamStockReason($existingDetails);
-            $isPaid = $columns['lunas'] === 1;
+            $existingPaidAmount = $invoice->jumlah_bayar !== null
+                ? round((float) $invoice->jumlah_bayar, 2)
+                : ($invoice->isPaid() ? round((float) $invoice->total, 2) : 0.0);
 
             if ($downstreamReason !== null) {
                 if (! $this->itemsMatchExisting($invoice, $existingDetails, $warehouse->id, $columns['tax_type'], $prepared['items'])) {
@@ -147,31 +149,37 @@ final class SaveInvoice
                     ]);
                 }
 
-                $existingPaidAmount = round((float) ($invoice->jumlah_bayar ?? 0.0), 2);
                 $invoiceTotal = round((float) $invoice->total, 2);
-                $paidAt = $isPaid ? ($invoice->formattedPaidAt() ?? Carbon::today()->toDateString()) : null;
-                $paidAmount = $isPaid ? $invoiceTotal : min($existingPaidAmount, $invoiceTotal);
+                $paymentState = $this->resolvePaymentStateAfterCorrection(
+                    $invoice,
+                    $existingPaidAmount,
+                    $invoiceTotal,
+                    $columns['jatuh_tempo'],
+                );
 
                 $invoice->update([
                     'nomor' => $columns['nomor'],
                     'id_supplier' => $supplier->id,
                     'tanggal' => $columns['tanggal'],
-                    'jatuh_tempo' => $isPaid ? null : $columns['jatuh_tempo'],
                     'keterangan' => $columns['keterangan'],
-                    'lunas' => $isPaid ? 1 : 0,
-                    'tanggal_lunas' => $paidAt,
-                    'jumlah_bayar' => $paidAmount,
+                    ...$paymentState,
                 ]);
 
                 return $invoice->load(self::DETAIL_RELATIONS);
             }
 
-            $existingPaidAmount = round((float) ($invoice->jumlah_bayar ?? 0.0), 2);
-            if (! $isPaid && $existingPaidAmount > $prepared['total_amount']) {
+            if ($existingPaidAmount > $prepared['total_amount']) {
                 throw ValidationException::withMessages([
                     'items' => ['Total faktur hasil koreksi lebih kecil dari jumlah pembayaran yang sudah tercatat.'],
                 ]);
             }
+
+            $paymentState = $this->resolvePaymentStateAfterCorrection(
+                $invoice,
+                $existingPaidAmount,
+                $prepared['total_amount'],
+                $columns['jatuh_tempo'],
+            );
 
             $this->archiveDetailsAndStock($existingDetails);
 
@@ -183,17 +191,35 @@ final class SaveInvoice
                 'diskon' => $prepared['total_discount'],
                 'ppn' => $prepared['ppn'],
                 'total' => $prepared['total_amount'],
-                'lunas' => $isPaid ? 1 : 0,
-                'jatuh_tempo' => $isPaid ? null : $columns['jatuh_tempo'],
                 'keterangan' => $columns['keterangan'],
-                'tanggal_lunas' => $isPaid ? ($invoice->formattedPaidAt() ?? Carbon::today()->toDateString()) : null,
-                'jumlah_bayar' => $isPaid ? $prepared['total_amount'] : $existingPaidAmount,
+                ...$paymentState,
             ]);
 
             $this->createDetailsAndStock($invoice, $warehouse->id, $columns['tanggal'], $prepared['items']);
 
             return $invoice->load(self::DETAIL_RELATIONS);
         });
+    }
+
+    /**
+     * Pertahankan pembayaran tercatat dan hitung ulang status pelunasan dari total faktur hasil koreksi.
+     *
+     * @return array{lunas: int, jumlah_bayar: float, tanggal_lunas: string|null, jatuh_tempo: string|null}
+     */
+    private function resolvePaymentStateAfterCorrection(
+        Invoice $invoice,
+        float $existingPaidAmount,
+        float $targetTotal,
+        ?string $dueDate,
+    ): array {
+        $isSettled = $existingPaidAmount >= $targetTotal;
+
+        return [
+            'lunas' => $isSettled ? 1 : 0,
+            'jumlah_bayar' => $existingPaidAmount,
+            'tanggal_lunas' => $isSettled ? ($invoice->formattedPaidAt() ?? Carbon::today()->toDateString()) : null,
+            'jatuh_tempo' => $isSettled ? null : ($dueDate ?? $invoice->formattedDueDate()),
+        ];
     }
 
     /**

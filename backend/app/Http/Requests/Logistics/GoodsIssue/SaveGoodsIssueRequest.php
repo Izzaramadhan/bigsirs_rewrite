@@ -24,7 +24,7 @@ final class SaveGoodsIssueRequest extends FormRequest
             'issue_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:1000-01-01'],
             'officer_id' => ['required', 'integer', SimrsRule::exists(Employee::class)->where('status', ActiveFlag::Active->value)],
             'purpose' => ['required', 'string', 'max:255', 'regex:/^[\r\n\x{0020}-\x{007E}\x{00A0}-\x{00FF}]+$/u'],
-            'recipient_name' => ['nullable', 'string', 'max:150'],
+            'recipient_name' => ['bail', 'required_without:recipient_employee_id', 'nullable', 'string', 'max:150'],
             'recipient_employee_id' => ['nullable', 'integer', SimrsRule::exists(Employee::class)->where('status', ActiveFlag::Active->value)],
         ];
     }
@@ -44,7 +44,10 @@ final class SaveGoodsIssueRequest extends FormRequest
     /** @return array<string, string> */
     public function messages(): array
     {
-        return ['purpose.regex' => 'Keperluan berisi karakter yang belum didukung oleh tabel SIMRS.'];
+        return [
+            'purpose.regex' => 'Keperluan berisi karakter yang belum didukung oleh tabel SIMRS.',
+            'recipient_name.required_without' => 'Penerima atau unit penerima wajib diisi.',
+        ];
     }
 
     /** @return array{tanggal: string, id_pegawai: int, keperluan: string} */

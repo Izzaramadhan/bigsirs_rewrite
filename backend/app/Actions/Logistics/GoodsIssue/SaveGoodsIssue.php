@@ -114,6 +114,12 @@ final class SaveGoodsIssue
             }
             abort_unless($state?->status === GoodsIssueState::DRAFT, 409, 'Hanya draf yang dapat difinalisasi.');
 
+            $hasRecipient = $state->recipient_employee_id !== null
+                || ($state->recipient_name !== null && trim($state->recipient_name) !== '');
+            if (! $hasRecipient) {
+                throw ValidationException::withMessages(['recipient_name' => 'Penerima atau unit penerima wajib diisi sebelum finalisasi.']);
+            }
+
             $items = $issue->items()->where('status', 1)->orderBy('id')->lockForUpdate()->get();
             if ($items->isEmpty()) {
                 throw ValidationException::withMessages(['items' => 'Tambahkan setidaknya satu sediaan sebelum finalisasi.']);

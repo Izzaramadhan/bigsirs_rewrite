@@ -999,8 +999,8 @@ const handlePrintNota = () => {
         </div>
       </div>
 
-      <!-- Print Nota (selalu merender seluruh item transaksi tanpa filter/paginasi) -->
-      <section v-if="sale" class="print-only-nota" aria-label="Nota Penjualan Bebas">
+      <!-- Print Nota (hanya dirender jika memenuhi canPrint dan selalu merender seluruh item) -->
+      <section v-if="sale && canPrint" class="print-only-nota" aria-label="Nota Penjualan Bebas">
         <div class="print-nota-header">
           <h2>NOTA PENJUALAN BEBAS</h2>
           <p v-if="sale.transaction_number">No. Transaksi: {{ sale.transaction_number }}</p>
@@ -1038,6 +1038,9 @@ const handlePrintNota = () => {
           <div v-if="sale.change_amount != null"><strong>Kembalian:</strong> {{ sale.formatted_change_amount || formatRupiah(sale.change_amount) }}</div>
         </div>
       </section>
+      <p v-else-if="sale" class="print-only-blocked">
+        Nota resmi hanya tersedia untuk transaksi selesai dengan harga tercatat.
+      </p>
     </div>
 
     <PosSaleFormModal
@@ -2094,7 +2097,8 @@ const handlePrintNota = () => {
 }
 
 /* Print styling */
-.print-only-nota {
+.print-only-nota,
+.print-only-blocked {
   display: none;
 }
 
@@ -2134,7 +2138,8 @@ const handlePrintNota = () => {
     display: none !important;
   }
 
-  .print-only-nota {
+  .print-only-nota,
+  .print-only-blocked {
     display: block !important;
     color: #000;
     font-size: 12px;

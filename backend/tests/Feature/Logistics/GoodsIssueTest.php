@@ -300,7 +300,7 @@ it('mengelola draf dan sediaan, memfinalisasi serta membatalkan pengeluaran tepa
     $fixtures = seedGoodsIssueFixtures($user);
     $stock = $fixtures['validStock'];
     $base = '/api/v1/logistics/goods-issues';
-    $payload = ['issue_date' => '2026-12-09', 'officer_id' => $fixtures['employee']->id, 'purpose' => 'Kebutuhan Internal'];
+    $payload = ['issue_date' => '2026-12-09', 'officer_id' => $fixtures['employee']->id, 'recipient_name' => 'Unit IGD', 'purpose' => 'Kebutuhan Internal'];
     $this->postJson($base, $payload)->assertUnauthorized();
     Auth::signIn(User::factory()->create(), menus: [GoodsIssue::POS_SALE_MENU_LINK]);
     $this->postJson($base, $payload)->assertForbidden();
@@ -352,7 +352,7 @@ it('menjaga saldo saat finalisasi gagal, menghapus draf, dan mengunci dokumen hi
     $this->postJson($base.'/'.$fixtures['posSale']->id.'/finalize')->assertNotFound();
 
     $id = $this->postJson($base, [
-        'issue_date' => '2026-12-09', 'officer_id' => $fixtures['employee']->id, 'purpose' => 'Kebutuhan Internal',
+        'issue_date' => '2026-12-09', 'officer_id' => $fixtures['employee']->id, 'recipient_name' => 'Unit Poli', 'purpose' => 'Kebutuhan Internal',
     ])->assertCreated()->json('data.id');
     $url = $base.'/'.$id;
     $this->postJson($url.'/items', ['warehouse_stock_id' => $stock->id, 'quantity' => 2])->assertCreated();
@@ -541,4 +541,47 @@ it('mencatat penerima terpisah dari petugas dan mengunci harga pengeluaran saat 
     expect($csv)->toContain('Penerima')
         ->and($csv)->toContain('Unit IGD / Ns. Sinta')
         ->and($csv)->toContain(',3,3600,');
+});
+
+it('menolak pembuatan dan finalisasi pengeluaran barang ketika penerima kosong termasuk draf lama', function () {
+    $user = User::factory()->create();
+    $fixtures = seedGoodsIssueFixtures($user);
+    Auth::signIn($user, menus: [GoodsIssue::MENU_LINK]);
+
+    // 1. Pembuatan melalui API tanpa penerima wajib ditolak 422
+    $this->postJson(route('v1.logistics.goods-issues.store'), [
+        'issue_date' => '2026-12-09',
+        'officer_id' => $fixtures['employee']->id,
+        'purpose' => 'Kebutuhan Internal',
+    ])->assertUnprocessable()->assertJsonValidationErrors(['recipient_name']);
+
+    // 2. Draf lama tanpa penerima di DB tetap tidak boleh difinalisasi dan stok tidak berkurang
+    $legacyDraft = Editor::actAs($user->id, static function () use ($fixtures): GoodsIssue {
+        $issue = GoodsIssue::create([
+            'tanggal' => '2026-12-09',
+            'id_pegawai' => $fixtures['employee']->id,
+            'keperluan' => 'Draf lama tanpa penerima',
+            'flag' => GoodsIssue::FLAG_PENGELUARAN,
+            'status' => 1,
+        ]);
+        $issue->goodsIssueState()->create([
+            'status' => 'draft',
+            'recipient_name' => null,
+            'recipient_employee_id' => null,
+        ]);
+        $issue->items()->create([
+            'id_lgs_log_stok' => $fixtures['validStock']->id,
+            'jumlah' => 4,
+            'status' => 1,
+        ]);
+
+        return $issue;
+    });
+
+    $this->postJson(route('v1.logistics.goods-issues.finalize', $legacyDraft->id))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['recipient_name']);
+
+    expect($fixtures['validStock']->fresh()->qty)->toBe(40)
+        ->and($legacyDraft->goodsIssueState()->firstOrFail()->status)->toBe('draft');
 });

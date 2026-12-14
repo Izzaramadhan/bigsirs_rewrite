@@ -813,6 +813,9 @@ final class SaveStockMutation
      */
     private function allocateDraftLots(StockMutation $mutation, int $sourceId, array $items, EloquentCollection $medicines): void
     {
+        /** @var array<int, int> $remainingByLotId */
+        $remainingByLotId = [];
+
         foreach ($items as $index => $item) {
             $medicine = $medicines->get($item['medicine_id']);
             if ($medicine === null || ! $medicine->isActive()) {
@@ -856,7 +859,15 @@ final class SaveStockMutation
                 ]);
             }
 
-            $totalAvailable = (int) $availableLots->sum('qty');
+            foreach ($availableLots as $lot) {
+                if (! array_key_exists($lot->id, $remainingByLotId)) {
+                    $remainingByLotId[$lot->id] = (int) $lot->qty;
+                }
+            }
+
+            $totalAvailable = (int) $availableLots->sum(
+                static fn (StockLog $lot): int => max(0, $remainingByLotId[$lot->id] ?? 0)
+            );
             if ($totalAvailable < $requestedQty) {
                 $medicineName = $medicine->nama ?? ('Obat #'.$medicine->id);
                 $batchNote = $specifiedBatch !== null ? " (Batch: {$specifiedBatch})" : '';
@@ -874,12 +885,13 @@ final class SaveStockMutation
                     break;
                 }
 
-                $lotAvailable = $sourceLog->qty;
+                $lotAvailable = $remainingByLotId[$sourceLog->id] ?? 0;
                 if ($lotAvailable <= 0) {
                     continue;
                 }
 
                 $deductQty = min($lotAvailable, $remaining);
+                $remainingByLotId[$sourceLog->id] = $lotAvailable - $deductQty;
                 $fakturDetailId = $sourceLog->id_lgs_faktur_detail;
 
                 $mutationDetail = StockMutationDetail::create([
@@ -960,6 +972,10 @@ final class SaveStockMutation
             ->get()
             ->keyBy('id');
 
+        /** @var array<int, int> $requiredByLotId */
+        $requiredByLotId = [];
+        /** @var array<int, string> $lotLabelById */
+        $lotLabelById = [];
         $validated = [];
         foreach ($details as $detail) {
             $medicine = $detail->fakturDetail?->medicine;
@@ -969,15 +985,28 @@ final class SaveStockMutation
 
             $sourceLogId = $detail->lotAllocation?->id_lgs_log_stok_asal;
             $sourceLog = $sourceLogId !== null ? $sourceLogs->get($sourceLogId) : null;
-            if ($sourceLog === null || $sourceLog->id_gudang !== $mutation->id_gudang_asal || $sourceLog->qty < $detail->qty) {
-                $medName = $medicine->nama !== '' ? $medicine->nama : ('Obat #'.$medicine->id);
-                $available = $sourceLog !== null ? $sourceLog->qty : 0;
+            $medName = $medicine->nama !== '' ? $medicine->nama : ('Obat #'.$medicine->id);
+            if ($sourceLog === null || $sourceLog->id_gudang !== $mutation->id_gudang_asal) {
                 throw ValidationException::withMessages([
-                    'items' => ["Stok lot asal {$medName} tidak mencukupi. Tersedia: {$available}, dibutuhkan: {$detail->qty}."],
+                    'items' => ["Stok lot asal {$medName} tidak ditemukan atau tidak berasal dari gudang asal."],
                 ]);
             }
 
+            $requiredByLotId[$sourceLog->id] = ($requiredByLotId[$sourceLog->id] ?? 0) + (int) $detail->qty;
+            $lotLabelById[$sourceLog->id] = $medName;
+
             $validated[] = ['detail' => $detail, 'source_log' => $sourceLog];
+        }
+
+        foreach ($requiredByLotId as $lotId => $totalNeeded) {
+            $sourceLog = $sourceLogs->get($lotId);
+            $available = $sourceLog !== null ? (int) $sourceLog->qty : 0;
+            if ($sourceLog === null || $available < $totalNeeded) {
+                $medName = $lotLabelById[$lotId] ?? ('Lot #'.$lotId);
+                throw ValidationException::withMessages([
+                    'items' => ["Stok lot asal {$medName} tidak mencukupi. Tersedia: {$available}, dibutuhkan: {$totalNeeded}."],
+                ]);
+            }
         }
 
         return $validated;
