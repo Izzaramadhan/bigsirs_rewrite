@@ -9,6 +9,7 @@ use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
 use App\Models\Billing\Billing;
 use App\Models\Billing\BillingDetail;
+use App\Models\Billing\BillingDetailDiscount;
 use App\Models\Billing\BillingItemLink;
 use App\Models\Billing\BillingPayment;
 use App\Models\Billing\BillingVisitState;
@@ -1443,4 +1444,210 @@ it('menghitung pembayaran lintas beberapa header aktif dan memulihkan seluruh or
 
     expect((string) $hdrOld->fresh()->status_lunas)->toBe('sudah bayar')
         ->and((string) $hdrNew->fresh()->status_lunas)->toBe('sudah bayar');
+});
+
+it('mencegah penglipatan diskon historis saat cicilan, mempertahankan item yang dikeluarkan dengan alasan sama, dan melunaskan diskon historis 100%', function () {
+    // 1. Tagihan Rp100.000 dengan diskon historis Rp20.000 pada trx_billing_detail_diskon (diskon header = 0)
+    $hdrInstallment = Billing::create([
+        'id_admisi' => $this->admissionOne->id,
+        'id_visit' => $this->visitOne->id,
+        'no_invoice' => 'INV-DISC-HIST-01',
+        'status_lunas' => 'belum bayar',
+        'diskon' => 0,
+        'status' => '1',
+        'created_at' => '2026-12-11 08:25:00',
+    ]);
+    BillingDetail::create([
+        'id_billing' => $hdrInstallment->id,
+        'id_visit' => $this->visitOne->id,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-D20',
+        'nama' => 'Tindakan Diskon Historis 20k',
+        'harga' => 100000,
+        'jumlah_item' => 1,
+        'total' => 100000,
+        'diskon' => 0,
+        'sub_total' => 100000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-11 08:25:00',
+    ]);
+    BillingDetailDiscount::create([
+        'id_billing' => $hdrInstallment->id,
+        'diskon_total' => 20000,
+        'harga_total' => 100000,
+        'total_bayar' => 0,
+        'sisa_bayar' => 80000,
+        'status' => '1',
+        'checklist_ke' => 1,
+        'no_invoice' => 'INV-DISC-HIST-01',
+        'created_at' => '2026-12-11 08:25:00',
+    ]);
+
+    Auth::signIn($this->cashier, [Billing::MENU_LINK]);
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/confirm")
+        ->assertOk()
+        ->assertJsonPath('data.net_total', 80000)
+        ->assertJsonPath('data.bill_discount', 20000)
+        ->assertJsonPath('data.remaining_balance', 80000);
+
+    // Cicilan ke-1 Rp30.000 -> diskon tidak berlipat, sisa harus tetap Rp50.000
+    $pay1 = $this->postJson("/api/v1/billings/{$this->visitOne->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 30000,
+        'tendered_amount' => 30000,
+        'idempotency_key' => 'hist-disc-cicil-1',
+    ])->assertCreated()
+        ->assertJsonPath('data.net_total', 80000)
+        ->assertJsonPath('data.bill_discount', 20000)
+        ->assertJsonPath('data.paid_amount', 30000)
+        ->assertJsonPath('data.remaining_balance', 50000)
+        ->assertJsonPath('data.status', 'Dibayar Sebagian');
+
+    $this->getJson("/api/v1/billings/{$this->visitOne->id}/payments/{$pay1->json('meta.payment_id')}/receipt")
+        ->assertOk()
+        ->assertJsonPath('data.remaining_after', 50000);
+
+    // Cicilan ke-2 Rp30.000 -> total bayar Rp60.000, sisa Rp20.000 (masih Dibayar Sebagian, bukan Lunas)
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 30000,
+        'tendered_amount' => 30000,
+        'idempotency_key' => 'hist-disc-cicil-2',
+    ])->assertCreated()
+        ->assertJsonPath('data.net_total', 80000)
+        ->assertJsonPath('data.bill_discount', 20000)
+        ->assertJsonPath('data.paid_amount', 60000)
+        ->assertJsonPath('data.remaining_balance', 20000)
+        ->assertJsonPath('data.status', 'Dibayar Sebagian');
+
+    // Pelunasan akhir Rp20.000 -> Lunas
+    $this->postJson("/api/v1/billings/{$this->visitOne->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 20000,
+        'tendered_amount' => 20000,
+        'idempotency_key' => 'hist-disc-cicil-3',
+    ])->assertCreated()
+        ->assertJsonPath('data.paid_amount', 80000)
+        ->assertJsonPath('data.remaining_balance', 0)
+        ->assertJsonPath('data.status', 'Lunas');
+
+    // 2. Diskon historis 100% pada trx_billing_detail_diskon saat konfirmasi langsung menandai Lunas
+    $this->visitTwo->update(['status_dilayani' => 'Ya']);
+    $hdrFullDisc = Billing::create([
+        'id_admisi' => $this->admissionTwo->id,
+        'id_visit' => $this->visitTwo->id,
+        'no_invoice' => 'INV-DISC-FULL-100',
+        'status_lunas' => 'belum bayar',
+        'diskon' => 0,
+        'status' => '1',
+        'created_at' => '2026-12-11 09:05:00',
+    ]);
+    BillingDetail::create([
+        'id_billing' => $hdrFullDisc->id,
+        'id_visit' => $this->visitTwo->id,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-F100',
+        'nama' => 'Tindakan Diskon 100%',
+        'harga' => 100000,
+        'jumlah_item' => 1,
+        'total' => 100000,
+        'diskon' => 0,
+        'sub_total' => 100000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-11 09:05:00',
+    ]);
+    BillingDetailDiscount::create([
+        'id_billing' => $hdrFullDisc->id,
+        'diskon_total' => 100000,
+        'harga_total' => 100000,
+        'total_bayar' => 0,
+        'sisa_bayar' => 0,
+        'status' => '1',
+        'checklist_ke' => 1,
+        'no_invoice' => 'INV-DISC-FULL-100',
+        'created_at' => '2026-12-11 09:05:00',
+    ]);
+
+    $this->postJson("/api/v1/billings/{$this->visitTwo->id}/confirm")
+        ->assertOk()
+        ->assertJsonPath('data.bill_status', 'confirmed')
+        ->assertJsonPath('data.net_total', 0)
+        ->assertJsonPath('data.remaining_balance', 0)
+        ->assertJsonPath('data.raw_billing_status_lunas', 'sudah bayar')
+        ->assertJsonPath('data.status', 'Lunas');
+
+    // 3. Item yang dikeluarkan dengan alasan 'Salah input' tetap dikeluarkan meski tagihan dibatalkan & dibentuk ulang dengan alasan yang sama
+    $admThird = Admission::create([
+        'id_pasien' => $this->patientTwo->id,
+        'id_jenis_asuransi' => $this->umum->id,
+        'waktu_admisi' => '2026-12-12 08:00:00',
+        'cara_masuk' => 'poliklinik',
+        'status' => ActiveFlag::Active,
+        'created_at' => '2026-12-12 08:00:00',
+    ]);
+    $visitThird = Visit::create([
+        'id_admisi' => $admThird->id,
+        'id_poliklinik' => $this->polyUmum->id,
+        'id_dokter' => $this->doctor->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Ya',
+        'cek_farmasi' => 'Tidak',
+        'cek_lunas_visit' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-12 08:00:00',
+    ]);
+
+    $tariffType = TariffType::create(['kode' => 'EX1', 'nama' => 'Tarif EX', 'deskripsi' => 'EX', 'status' => 1]);
+    $category = ProcedureCategory::create(['kode' => 'KEX', 'nama' => 'Kategori EX', 'deskripsi' => 'EX', 'status' => 1]);
+    $procEx1 = MedicalProcedure::create([
+        'id_jenis_tarif' => $tariffType->id,
+        'id_kategori' => $category->id,
+        'kode' => 'TDK-EX-100',
+        'nama' => 'Tindakan Dikeluarkan',
+        'harga' => 100000,
+        'status' => '1',
+    ]);
+    $procEx2 = MedicalProcedure::create([
+        'id_jenis_tarif' => $tariffType->id,
+        'id_kategori' => $category->id,
+        'kode' => 'TDK-EX-50',
+        'nama' => 'Tindakan Tetap',
+        'harga' => 50000,
+        'status' => '1',
+    ]);
+
+    ProcedureOrder::create(['id_visit' => $visitThird->id, 'id_tindakan' => $procEx1->id, 'qty' => 1, 'diskon' => 0, 'group' => 'umum']);
+    ProcedureOrder::create(['id_visit' => $visitThird->id, 'id_tindakan' => $procEx2->id, 'qty' => 1, 'diskon' => 0, 'group' => 'umum']);
+
+    $generatedThird = $this->postJson("/api/v1/billings/{$visitThird->id}/generate")
+        ->assertOk()
+        ->assertJsonPath('data.net_total', 150000);
+
+    $item100k = collect($generatedThird->json('data.items'))->firstWhere('code', 'TDK-EX-100');
+    expect($item100k)->not->toBeNull();
+
+    $this->deleteJson("/api/v1/billings/{$visitThird->id}/items/{$item100k['billing_detail_id']}", [
+        'reason' => 'Salah input',
+    ])->assertOk()
+        ->assertJsonPath('data.net_total', 50000);
+
+    $this->postJson("/api/v1/billings/{$visitThird->id}/cancel", [
+        'reason' => 'Salah input',
+    ])->assertOk()
+        ->assertJsonPath('data.bill_status', 'cancelled');
+
+    $rebuiltThird = $this->postJson("/api/v1/billings/{$visitThird->id}/generate")
+        ->assertOk()
+        ->assertJsonPath('data.bill_status', 'open')
+        ->assertJsonPath('data.net_total', 50000)
+        ->assertJsonCount(1, 'data.items');
+
+    expect($rebuiltThird->json('data.items.0.code'))->toBe('TDK-EX-50');
 });

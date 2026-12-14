@@ -7,6 +7,7 @@ use App\Actions\Billing\Support\BillingSupport;
 use App\Exceptions\BusinessRuleException;
 use App\Models\Billing\Billing;
 use App\Models\Billing\BillingDetail;
+use App\Models\Billing\BillingDetailDiscount;
 use App\Models\Billing\BillingVisitState;
 use App\Models\User;
 
@@ -94,6 +95,18 @@ final class UpdateBillingDiscount
             $beforeDiscount = max(0, (int) ($billing->diskon ?? 0));
             $billing->diskon = $discount;
             $billing->save();
+
+            if ($discount === 0) {
+                BillingDetailDiscount::query()
+                    ->whereIn('id_billing', $billingIds)
+                    ->where('status', '1')
+                    ->whereNotExists(static function ($sub): void {
+                        $sub->selectRaw('1')
+                            ->from('billing_payments as bp')
+                            ->whereColumn('bp.id_discount_record', 'trx_billing_detail_diskon.id');
+                    })
+                    ->update(['status' => '0', 'deleted_at' => $now]);
+            }
 
             $this->support->recalculateAndSyncBalances($billing, $visit, $now);
 

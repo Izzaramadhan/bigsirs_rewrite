@@ -8,6 +8,7 @@ use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
 use App\Models\Billing\Billing;
 use App\Models\Billing\BillingDetail;
+use App\Models\Billing\BillingDetailDiscount;
 use App\Models\Billing\BillingVisitState;
 use App\Models\Examination\VitalSign;
 use App\Models\MasterData\Doctor;
@@ -1043,6 +1044,38 @@ it('mengecualikan tagihan dibatalkan dan klaim penjamin terverifikasi dari bloki
         'jam_selesai' => '12:00:00',
         'libur' => false,
         'status' => ActiveFlag::Active,
+    ]);
+
+    $this->getJson(route('v1.patients.show', ['patient' => $this->patientB->id]))
+        ->assertOk()
+        ->assertJsonPath('data.has_unpaid_bills', false);
+
+    // 7. Tagihan dengan diskon historis 100% pada trx_billing_detail_diskon (meski trx_billing.diskon = 0) TIDAK memblokir admisi baru
+    BillingDetail::create([
+        'id_billing' => $emptyBill->id,
+        'id_visit' => $emptyVisitId,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-DISC-100',
+        'nama' => 'Tindakan Diskon Penuh Historis',
+        'harga' => 100000,
+        'jumlah_item' => 1,
+        'total' => 100000,
+        'diskon' => 0,
+        'sub_total' => 100000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
+        'created_at' => now('Asia/Jakarta'),
+    ]);
+    BillingDetailDiscount::create([
+        'id_billing' => $emptyBill->id,
+        'diskon_total' => 100000,
+        'harga_total' => 100000,
+        'total_bayar' => 0,
+        'sisa_bayar' => 0,
+        'status' => '1',
+        'checklist_ke' => 1,
+        'no_invoice' => 'INV-EMPTY-REOPEN',
+        'created_at' => now('Asia/Jakarta'),
     ]);
 
     $this->getJson(route('v1.patients.show', ['patient' => $this->patientB->id]))

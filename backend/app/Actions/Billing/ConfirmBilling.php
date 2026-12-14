@@ -113,8 +113,8 @@ final class ConfirmBilling
                         $disc = max(0, (int) ($detail->diskon ?? 0));
                         $verifiedSubtotal += max(0, ($price * $qty) - $disc);
                     }
-                    $headerDiscount = (int) $lockedBillings->sum(static fn (Billing $header): int => max(0, (int) ($header->diskon ?? 0)));
-                    $netTotal = max(0, $verifiedSubtotal - $headerDiscount);
+                    $billDiscount = $this->support->resolveVisitBillDiscount($lockedBillings, true);
+                    $netTotal = max(0, $verifiedSubtotal - $billDiscount);
                     if ($netTotal === 0 && $state->guarantor_claim_status !== BillingVisitState::CLAIM_PENDING) {
                         Billing::query()->whereIn('id', $billingIds)->where('status', '1')->update([
                             'status_lunas' => 'sudah bayar',

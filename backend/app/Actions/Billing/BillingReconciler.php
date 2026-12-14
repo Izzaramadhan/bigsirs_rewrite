@@ -222,11 +222,16 @@ final class BillingReconciler
             ->values();
 
         $headerDiscount = (int) $billings->sum(static fn (Billing $b): int => max(0, (int) ($b->diskon ?? 0)));
-        $discountRecordsDiscount = (int) $discountRecords->sum(
-            static fn (BillingDetailDiscount $d): int => max(0, (int) ($d->diskon_total ?? 0)),
-        );
+        $paymentLinkedDiscountIds = $allPayments
+            ->pluck('id_discount_record')
+            ->filter(static fn (mixed $id): bool => $id !== null)
+            ->map(static fn (mixed $id): int => (int) $id)
+            ->all();
+        $discountRecordsDiscount = (int) $discountRecords
+            ->reject(static fn (BillingDetailDiscount $d): bool => in_array((int) $d->id, $paymentLinkedDiscountIds, true))
+            ->sum(static fn (BillingDetailDiscount $d): int => max(0, (int) ($d->diskon_total ?? 0)));
         // Header diskon dan rincian trx_billing_detail_diskon tidak dijumlahkan ganda;
-        // diskon item sudah mengurangi masing-masing subtotal item.
+        // catatan checklist pembayaran yang tertaut billing_payments juga tidak dihitung sebagai diskon tagihan.
         $billDiscount = $headerDiscount > 0 ? $headerDiscount : $discountRecordsDiscount;
         $netTotal = max(0, $verifiedSubtotal - $billDiscount);
 

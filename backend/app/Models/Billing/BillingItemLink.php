@@ -19,6 +19,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int|null $source_id
  * @property int|null $source_group_id
  * @property bool $excluded_from_bill
+ * @property string|null $exclusion_scope
  * @property string|null $charge_reason
  * @property CarbonInterface|null $confirmed_at
  * @property int|null $created_by
@@ -29,11 +30,15 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 #[Table('billing_item_links', timestamps: false)]
 #[Fillable([
     'id_visit', 'id_billing', 'id_billing_detail', 'source_table', 'source_id',
-    'source_group_id', 'excluded_from_bill', 'charge_reason', 'confirmed_at',
-    'created_by', 'created_at', 'updated_at',
+    'source_group_id', 'excluded_from_bill', 'exclusion_scope', 'charge_reason',
+    'confirmed_at', 'created_by', 'created_at', 'updated_at',
 ])]
 final class BillingItemLink extends Model
 {
+    public const string EXCLUSION_ITEM = 'item';
+
+    public const string EXCLUSION_BILL = 'bill';
+
     /** @var array<string, mixed> */
     protected $attributes = [
         'excluded_from_bill' => false,

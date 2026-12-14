@@ -748,13 +748,7 @@ final class BillingSupport
             $verifiedSubtotal += max(0, ($unitPrice * $qty) - $discount);
         }
 
-        $headerDiscount = (int) $visitBillings->sum(static fn (Billing $header): int => max(0, (int) ($header->diskon ?? 0)));
-        $discountRecordsDiscount = (int) BillingDetailDiscount::query()
-            ->whereIn('id_billing', $billingIds)
-            ->where('status', '1')
-            ->lockForUpdate()
-            ->sum('diskon_total');
-        $billDiscount = $headerDiscount > 0 ? $headerDiscount : $discountRecordsDiscount;
+        $billDiscount = $this->resolveVisitBillDiscount($visitBillings, true);
         $netTotal = max(0, $verifiedSubtotal - $billDiscount);
 
         $allPayments = BillingPayment::query()
@@ -802,7 +796,9 @@ final class BillingSupport
 
         $state = $this->findOrCreateVisitState($visit, $primaryBilling, $now);
 
-        if ($paidAmount === 0) {
+        if ($netTotal === 0 && $state->bill_status === BillingVisitState::STATUS_CONFIRMED && $state->guarantor_claim_status !== BillingVisitState::CLAIM_PENDING) {
+            $newStatus = 'sudah bayar';
+        } elseif ($paidAmount === 0) {
             $newStatus = $state->guarantor_claim_status === BillingVisitState::CLAIM_PENDING
                 ? 'menunggu bayar'
                 : 'belum bayar';
@@ -1156,6 +1152,47 @@ final class BillingSupport
         return false;
     }
 
+    /**
+     * Menghitung diskon tagihan lintas header tanpa menghitung ganda catatan checklist pembayaran
+     * pada `trx_billing_detail_diskon` yang sudah tertaut ke `billing_payments`.
+     *
+     * @param  Collection<int, Billing>  $billings
+     */
+    public function resolveVisitBillDiscount(Collection $billings, bool $lock = false): int
+    {
+        $headerDiscount = (int) $billings->sum(static fn (Billing $header): int => max(0, (int) ($header->diskon ?? 0)));
+        if ($headerDiscount > 0) {
+            return $headerDiscount;
+        }
+
+        $billingIds = $billings
+            ->pluck('id')
+            ->map(static fn (mixed $id): int => (int) $id)
+            ->filter(static fn (int $id): bool => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($billingIds === []) {
+            return 0;
+        }
+
+        $query = BillingDetailDiscount::query()
+            ->whereIn('id_billing', $billingIds)
+            ->where('status', '1')
+            ->whereNotExists(static function ($sub): void {
+                $sub->selectRaw('1')
+                    ->from('billing_payments as bp')
+                    ->whereColumn('bp.id_discount_record', 'trx_billing_detail_diskon.id');
+            });
+
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return max(0, (int) $query->sum('diskon_total'));
+    }
+
     public function clearCancellationExclusions(Visit $visit, BillingVisitState $state): void
     {
         $cancelLinkQuery = BillingItemLink::query()
@@ -1163,11 +1200,17 @@ final class BillingSupport
             ->where('excluded_from_bill', true);
 
         $trimmedReason = trim((string) ($state->cancellation_reason ?? ''));
-        if ($trimmedReason !== '') {
-            $cancelLinkQuery->where('charge_reason', $trimmedReason);
-        } elseif ($state->id_billing !== null) {
-            $cancelLinkQuery->where('id_billing', $state->id_billing);
-        }
+        $cancelLinkQuery->where(static function ($query) use ($state, $trimmedReason): void {
+            $query->where('exclusion_scope', BillingItemLink::EXCLUSION_BILL)
+                ->orWhere(static function ($legacy) use ($state, $trimmedReason): void {
+                    $legacy->whereNull('exclusion_scope');
+                    if ($trimmedReason !== '') {
+                        $legacy->where('charge_reason', $trimmedReason);
+                    } elseif ($state->id_billing !== null) {
+                        $legacy->where('id_billing', $state->id_billing);
+                    }
+                });
+        });
 
         $cancelLinkQuery->delete();
         $visit->unsetRelation('billingItemLinks');

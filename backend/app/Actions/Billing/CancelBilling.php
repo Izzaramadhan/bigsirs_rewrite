@@ -77,6 +77,7 @@ final class CancelBilling
 
                 if ($detail->itemLink instanceof BillingItemLink) {
                     $detail->itemLink->excluded_from_bill = true;
+                    $detail->itemLink->exclusion_scope = BillingItemLink::EXCLUSION_BILL;
                     $detail->itemLink->charge_reason = trim($reason);
                     $detail->itemLink->updated_at = $now;
                     $detail->itemLink->save();

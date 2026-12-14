@@ -113,6 +113,7 @@ final class CancelBillingItem
             $link = $detail->itemLink;
             if ($link instanceof BillingItemLink) {
                 $link->excluded_from_bill = true;
+                $link->exclusion_scope = BillingItemLink::EXCLUSION_ITEM;
                 $link->charge_reason = trim($reason);
                 $link->updated_at = $now;
                 $link->save();
@@ -126,6 +127,7 @@ final class CancelBillingItem
                     'source_id' => $srcId,
                     'source_group_id' => $srcGroup,
                     'excluded_from_bill' => true,
+                    'exclusion_scope' => BillingItemLink::EXCLUSION_ITEM,
                     'charge_reason' => trim($reason),
                     'created_by' => $actor->id,
                     'created_at' => $now,

@@ -101,12 +101,7 @@ final class ProcessBillingPayment
                     }
 
                     $headerDiscount = (int) $lockedBillings->sum(static fn (Billing $header): int => max(0, (int) ($header->diskon ?? 0)));
-                    $discountRecordsDiscount = (int) BillingDetailDiscount::query()
-                        ->whereIn('id_billing', $billingIds)
-                        ->where('status', '1')
-                        ->lockForUpdate()
-                        ->sum('diskon_total');
-                    $billDiscount = $headerDiscount > 0 ? $headerDiscount : $discountRecordsDiscount;
+                    $billDiscount = $this->support->resolveVisitBillDiscount($lockedBillings, true);
                     $netTotal = max(0, $verifiedSubtotal - $billDiscount);
 
                     // Jika terdapat pembayaran historis legacy sebelum billing_payments dipakai, catat saldo awal historis agar tidak hilang.
@@ -244,9 +239,12 @@ final class ProcessBillingPayment
                         'updated_at' => $now,
                     ]);
 
-                    // Pastikan $billing->id_visit selalu terisi pada header yang diproses Rewrite.
+                    // Pastikan $billing->id_visit & diskon historis selalu tersimpan pada header yang diproses Rewrite.
                     if ($billing->id_visit === null) {
                         $billing->id_visit = $visit->id;
+                    }
+                    if ($headerDiscount === 0 && $billDiscount > 0) {
+                        $billing->diskon = $billDiscount;
                     }
                     $billing->save();
 

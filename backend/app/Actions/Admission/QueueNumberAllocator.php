@@ -178,7 +178,23 @@ final class QueueNumberAllocator
                           AND tbd.status = 1
                           AND tbd.deleted_at IS NULL
                     )
-                    - COALESCE(tb.diskon, 0)
+                    - (
+                        CASE
+                            WHEN COALESCE(tb.diskon, 0) > 0 THEN COALESCE(tb.diskon, 0)
+                            ELSE (
+                                SELECT COALESCE(SUM(tdd.diskon_total), 0)
+                                FROM trx_billing_detail_diskon AS tdd
+                                WHERE tdd.id_billing = tb.id
+                                  AND tdd.status = \'1\'
+                                  AND tdd.deleted_at IS NULL
+                                  AND NOT EXISTS (
+                                      SELECT 1
+                                      FROM billing_payments AS bp
+                                      WHERE bp.id_discount_record = tdd.id
+                                  )
+                            )
+                        END
+                    )
                     - COALESCE(
                         NULLIF(tb.bayar, 0),
                         CASE
