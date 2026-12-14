@@ -205,13 +205,15 @@ final class BillingReconciler
             $recordedChange = (int) $billings->sum(static fn (Billing $b): int => max(0, (int) ($b->kembali ?? 0)));
         } else {
             // Kompatibilitas data historis/seeder lama tanpa tabel billing_payments.
-            $recordedPaidAmount = (int) $billings->sum(
-                static fn (Billing $b): int => max(0, (int) ($b->bayar ?? $b->total_bayar ?? 0)),
-            );
-            $recordedTenderedAmount = (int) $billings->sum(
-                static fn (Billing $b): int => max(0, (int) ($b->total_bayar ?? $b->bayar ?? 0)),
-            );
-            $recordedChange = (int) $billings->sum(static fn (Billing $b): int => max(0, (int) ($b->kembali ?? 0)));
+            $recordedPaidAmount = 0;
+            $recordedTenderedAmount = 0;
+            $recordedChange = 0;
+            foreach ($billings as $b) {
+                $legacy = BillingSupport::resolveLegacyHeaderAmounts($b);
+                $recordedPaidAmount += $legacy['paid'];
+                $recordedTenderedAmount += $legacy['tendered'];
+                $recordedChange += $legacy['change'];
+            }
         }
 
         $remainingBalance = max(0, $netTotal - $recordedPaidAmount);

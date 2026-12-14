@@ -387,6 +387,14 @@ it('menyimpan draf resume medis dan memfinalisasi kunjungan bersama ref_penangan
         'status' => 1,
     ]);
 
+    // Finalisasi resume ditolak bila kondisi akhir pasien & instruksi pulang kosong
+    $this->putJson("/api/v1/examinations/{$this->visitOne->id}/resume", [
+        'follow_up_handling_id' => $this->followUpActive->id,
+        'doctor_id' => $this->doctor->id,
+        'finalize' => true,
+    ])->assertStatus(422)
+        ->assertJsonValidationErrors(['final_condition', 'discharge_instruction', 'status']);
+
     // Finalisasi resume -> status_dilayani = Ya + kunci edit
     $this->putJson("/api/v1/examinations/{$this->visitOne->id}/resume", [
         'follow_up_handling_id' => $this->followUpActive->id,

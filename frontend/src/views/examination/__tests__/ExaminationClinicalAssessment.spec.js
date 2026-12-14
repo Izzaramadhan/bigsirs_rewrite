@@ -189,6 +189,10 @@ describe('Examination Part 2: Asesmen Dokter, Perawat, Bidan, dan HAIS', () => {
     await flushPromises()
 
     expect(wrapper.find('.btn-save-bidan').attributes('disabled')).toBeUndefined()
+    await wrapper.find('#bidan-date').setValue('2026-01-15')
+    await wrapper.find('#bidan-hpht').setValue('2026-01-01')
+    expect(wrapper.find('#bidan-hpl').element.value).toBe('2026-10-08')
+
     await wrapper.find('#bidan-chief-complaint').setValue('Kontrol ANC trimester 3')
     await wrapper.find('#bidan-midwife').setValue('8')
     await wrapper.find('.btn-save-bidan').trigger('click')

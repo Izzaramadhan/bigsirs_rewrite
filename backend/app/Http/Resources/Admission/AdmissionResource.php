@@ -71,6 +71,11 @@ final class AdmissionResource extends JsonResource
 
         $guarantorName = $guarantorModel !== null ? $guarantorModel->jenis_asuransi : 'UMUM';
         $isServiceLocked = $visitModel?->isServiceLocked() ?? false;
+        $hasLockedVisitInAdmission = $isServiceLocked || (
+            $admission->relationLoaded('visits') && $admission->visits->contains(
+                static fn (Visit $v): bool => (int) $v->status === 1 && $v->isServiceLocked(),
+            )
+        );
         $canChangeClinic = $visitModel !== null ? $visitModel->canChangePolyclinic() : true;
         $canCancel = $visitModel !== null ? $visitModel->canCancel() : true;
 
@@ -165,6 +170,7 @@ final class AdmissionResource extends JsonResource
             'billing_checked' => $visitModel !== null ? ($visitModel->cek_billing ?? 'Tidak') : 'Tidak',
             'payment_status' => $visitModel !== null ? ($visitModel->cek_lunas_visit ?? 'belum bayar') : 'belum bayar',
             'is_service_locked' => $isServiceLocked,
+            'is_header_locked' => $hasLockedVisitInAdmission,
             'can_change_clinic' => $canChangeClinic,
             'cannot_change_reason' => $visitModel?->cannotChangeReason(),
             'can_cancel' => $canCancel,

@@ -35,6 +35,7 @@ const loadError = ref('')
 const submitError = ref('')
 const canChangeClinic = ref(true)
 const isServiceLocked = ref(false)
+const isHeaderLocked = ref(false)
 const cannotChangeReason = ref('')
 const originalPolyclinicId = ref('')
 
@@ -211,6 +212,7 @@ async function loadRecord() {
 
     canChangeClinic.value = record.can_change_clinic !== false && !record.is_service_locked
     isServiceLocked.value = Boolean(record.is_service_locked)
+    isHeaderLocked.value = Boolean(record.is_header_locked ?? record.is_service_locked)
     cannotChangeReason.value = record.cannot_change_reason || ''
     originalPolyclinicId.value = record.polyclinic_id ? String(record.polyclinic_id) : ''
 
@@ -472,11 +474,11 @@ const handleCancel = () => {
 
         <form autocomplete="off" class="edit-admission-form" @submit.prevent="handleUpdate">
           <div
-            v-if="!canChangeClinic || isServiceLocked"
+            v-if="!canChangeClinic || isServiceLocked || isHeaderLocked"
             style="margin: 1rem 1.5rem 0; padding: 0.75rem 1rem; border-radius: 8px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: 0.84rem;"
           >
             <strong>Pembatasan Perubahan Pelayanan:</strong>
-            {{ cannotChangeReason || 'Pelayanan pasien sudah berjalan/selesai.' }}
+            {{ cannotChangeReason || 'Kunjungan pada admisi ini sudah diproses. Data penjamin dan waktu admisi dikunci.' }}
           </div>
 
           <div
@@ -506,7 +508,7 @@ const handleCancel = () => {
                       type="text"
                       class="form-input font-mono"
                       placeholder="DD-MM-YYYY HH:mm:ss"
-                      :disabled="isSubmitting || isServiceLocked"
+                      :disabled="isSubmitting || isServiceLocked || isHeaderLocked"
                       autocomplete="off"
                       @change="handleDateTimeChange"
                     />
@@ -524,7 +526,7 @@ const handleCancel = () => {
                         id="edit-guarantor"
                         v-model="form.guarantor_id"
                         class="form-select custom-select"
-                        :disabled="isSubmitting || isServiceLocked"
+                        :disabled="isSubmitting || isServiceLocked || isHeaderLocked"
                         @change="handleGuarantorChange"
                       >
                         <option value="">-- Pilih Jenis Asuransi --</option>
@@ -551,7 +553,7 @@ const handleCancel = () => {
                       type="text"
                       maxlength="30"
                       class="form-input font-mono"
-                      :disabled="isSubmitting || isSelfPay"
+                      :disabled="isSubmitting || isSelfPay || isServiceLocked || isHeaderLocked"
                       :placeholder="isSelfPay ? 'Tidak diperlukan untuk UMUM' : 'Masukkan Nomor Kartu Asuransi / BPJS'"
                       autocomplete="off"
                     />

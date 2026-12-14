@@ -327,7 +327,17 @@ it('mengelola CRUD prosedur ICD-9 dengan id_odontogram, duplikasi, kepemilikan v
         'case_type' => 'Kasus Baru',
         'category' => 'Diagnosis Kerja',
     ])->assertCreated();
-    $this->visitTwo->update(['id_penanganan_lanjutan' => $followUp->id]);
+    $this->visitTwo->update([
+        'id_penanganan_lanjutan' => $followUp->id,
+        'kondisi_akhir_pasien' => 'Membaik',
+    ]);
+    ClinicalExamination::create([
+        'id_visit' => $this->visitTwo->id,
+        'instruksi_pulang' => 'Kontrol bila nyeri berlanjut',
+        'waktu_verifikasi_dpjp' => '2026-12-11 10:30:00',
+        'status' => 1,
+        'created_at' => '2026-12-11 10:30:00',
+    ]);
 
     $this->putJson("/api/v1/examinations/{$this->visitTwo->id}/status", ['status' => 'Selesai'])->assertOk();
     $this->postJson("/api/v1/examinations/{$this->visitTwo->id}/icd9", ['icd9_id' => $this->icd9A->id])->assertUnprocessable();

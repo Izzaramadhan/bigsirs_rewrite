@@ -231,4 +231,64 @@ describe('NewPatientView', () => {
     )
     expect(wrapper.text()).toContain('Data Pasien Berhasil Diperbarui!')
   })
+
+  it('preserves unknow allergy status when editing unrelated patient contact fields', async () => {
+    mockRoute.params = { id: '43' }
+    patientService.show.mockResolvedValue({
+      data: {
+        id: 43,
+        medical_record_number: '000043',
+        nik: '3471011205860099',
+        name: 'Pasien Alergi Unknow',
+        birth_place: 'Yogyakarta',
+        birth_date: '2000-01-01',
+        gender: 'P',
+        nationality: 'WNI',
+        address: 'Jl. Magelang No. 9',
+        region: {
+          province: { id: '02', name: 'DI Yogyakarta' },
+          regency: { id: '0201', name: 'Kota Yogyakarta' },
+          district: { id: '0201001', name: 'Gedongtengen' },
+          village: { id: '10', name: 'Sosromenduran' },
+        },
+        phone: '081200000001',
+        guarantor: { id: 1, name: 'UMUM', type: 'UMUM' },
+        allergies: { status: 'unknow', notes: null },
+        fast_track: false,
+        patient_category: 'pasien_rs',
+        emergency_contact: { name: '', relationship: '', phone: '', address: '' },
+      },
+    })
+    patientService.update.mockResolvedValue({
+      data: {
+        id: 43,
+        medical_record_number: '000043',
+        nik: '3471011205860099',
+        name: 'Pasien Alergi Unknow',
+        phone: '081200009999',
+        guarantor: { id: 1, name: 'UMUM', type: 'UMUM' },
+        allergies: { status: 'unknow', notes: null },
+      },
+    })
+
+    const wrapper = mount(NewPatientView, {
+      global: {
+        stubs: { MasterDataPageHeader: true, Teleport: true },
+      },
+    })
+    await flushPromises()
+
+    await wrapper.find('input#phone').setValue('081200009999')
+    await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(patientService.update).toHaveBeenCalledWith(
+      '43',
+      expect.objectContaining({
+        phone: '081200009999',
+        has_allergy: 'unknow',
+        allergy_notes: '',
+      }),
+    )
+  })
 })

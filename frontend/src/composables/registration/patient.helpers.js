@@ -237,7 +237,12 @@ export function mapPatientDetailToForm(detail = {}) {
     phone: detail.phone || '',
     email: detail.email || '',
     education_id: detail.education?.id ? String(detail.education.id) : '',
-    has_allergy: detail.allergies?.status === 'ada' ? 'ada' : 'tidak',
+    has_allergy: (() => {
+      const rawStatus = String(detail.allergies?.status || '').trim().toLowerCase()
+      if (rawStatus === 'ada') return 'ada'
+      if (rawStatus === 'unknow' || rawStatus === 'unknown') return 'unknow'
+      return 'tidak'
+    })(),
     allergy_notes: detail.allergies?.notes || '',
     is_fast_track: detail.fast_track ? 'ya' : 'tidak',
     blood_type: detail.blood_type || '-',
@@ -319,7 +324,8 @@ export function validatePatientForm(
 
 export function buildPatientPayload(form, { selectedGuarantor = null } = {}) {
   const selfPay = isSelfPayGuarantor(selectedGuarantor)
-  const hasAllergy = form.has_allergy === 'ada'
+  const rawAllergy = String(form.has_allergy || '').trim().toLowerCase()
+  const allergyStatus = rawAllergy === 'ada' ? 'ada' : (rawAllergy === 'unknow' || rawAllergy === 'unknown' ? 'unknow' : 'tidak')
 
   return {
     nik: String(form.nik || '').trim(),
@@ -345,8 +351,8 @@ export function buildPatientPayload(form, { selectedGuarantor = null } = {}) {
     guarantor_id: Number(form.guarantor_id),
     insurance_number: selfPay ? null : (form.insurance_number ? String(form.insurance_number).trim() : null),
     hak_kelas: selfPay ? null : (form.hak_kelas ? String(form.hak_kelas).trim() : null),
-    has_allergy: hasAllergy ? 'ada' : 'tidak',
-    allergy_notes: hasAllergy ? (form.allergy_notes ? String(form.allergy_notes).trim() : '') : '',
+    has_allergy: allergyStatus,
+    allergy_notes: allergyStatus === 'ada' ? (form.allergy_notes ? String(form.allergy_notes).trim() : '') : '',
     is_fast_track: form.is_fast_track === 'ya' ? 'ya' : 'tidak',
     patient_category: form.patient_category || 'pasien_rs',
     emergency_contact: {

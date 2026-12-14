@@ -102,10 +102,11 @@ final class ProcessBillingPayment
                         ->lockForUpdate()
                         ->get();
 
-                    if ($existingPayments->isEmpty() && (int) ($billing->bayar ?? 0) > 0) {
-                        $legacyPaid = (int) $billing->bayar;
-                        $legacyTendered = max($legacyPaid, (int) ($billing->total_bayar ?? $legacyPaid));
-                        $legacyChange = max(0, $legacyTendered - $legacyPaid);
+                    $legacyAmounts = $this->support->resolveLegacyHeaderAmounts($billing);
+                    if ($existingPayments->isEmpty() && $legacyAmounts['paid'] > 0) {
+                        $legacyPaid = $legacyAmounts['paid'];
+                        $legacyTendered = $legacyAmounts['tendered'];
+                        $legacyChange = $legacyAmounts['change'];
                         BillingPayment::create([
                             'id_visit' => $visit->id,
                             'id_billing' => $billing->id,

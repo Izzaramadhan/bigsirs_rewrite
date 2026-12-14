@@ -397,4 +397,36 @@ it('memperbarui data pasien lama tanpa mengubah nomor rekam medis dan menolak du
         'name' => 'Tidak Ada',
         'guarantor_id' => $this->umum->id,
     ]))->assertNotFound();
+
+    // Pasien dengan status alergi unknow mempertahankan statusnya saat mengedit kontak
+    $unknowPatient = $this->postJson(route('v1.patients.store'), patientPayload([
+        'nik' => '3471011205860030',
+        'name' => 'Pasien Alergi Unknow',
+        'guarantor_id' => $this->umum->id,
+        'has_allergy' => 'unknow',
+    ]))->assertCreated()
+        ->assertJsonPath('data.allergies.status', 'unknow');
+
+    $unknowId = (int) $unknowPatient->json('data.id');
+    $this->putJson(route('v1.patients.update', ['patient' => $unknowId]), patientPayload([
+        'nik' => '3471011205860030',
+        'name' => 'Pasien Alergi Unknow',
+        'phone' => '081777888999',
+        'guarantor_id' => $this->umum->id,
+        'has_allergy' => 'unknow',
+    ]))->assertOk()
+        ->assertJsonPath('data.phone', '081777888999')
+        ->assertJsonPath('data.allergies.status', 'unknow');
+
+    $omittedAllergyPayload = patientPayload([
+        'nik' => '3471011205860030',
+        'name' => 'Pasien Alergi Unknow',
+        'phone' => '081777888000',
+        'guarantor_id' => $this->umum->id,
+    ]);
+    unset($omittedAllergyPayload['has_allergy'], $omittedAllergyPayload['allergy_notes']);
+
+    $this->putJson(route('v1.patients.update', ['patient' => $unknowId]), $omittedAllergyPayload)
+        ->assertOk()
+        ->assertJsonPath('data.allergies.status', 'unknow');
 });

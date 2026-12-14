@@ -748,10 +748,11 @@ final class BillingSupport
             $changeAmount = 0;
             $latestPayment = null;
         } else {
-            // Pertahankan pembayaran historis di header trx_billing bila belum ada baris billing_payments.
-            $paidAmount = max(0, (int) ($billing->bayar ?? $billing->total_bayar ?? 0));
-            $tenderedAmount = max($paidAmount, (int) ($billing->total_bayar ?? $billing->bayar ?? 0));
-            $changeAmount = max(0, (int) ($billing->kembali ?? ($tenderedAmount - $paidAmount)));
+            // Pertahankan pembayaran bersih historis header tanpa menghitung kembalian sebagai pembayaran.
+            $legacy = self::resolveLegacyHeaderAmounts($billing);
+            $paidAmount = $legacy['paid'];
+            $tenderedAmount = $legacy['tendered'];
+            $changeAmount = $legacy['change'];
             $latestPayment = null;
         }
 
@@ -989,5 +990,39 @@ final class BillingSupport
             'trx_admisi.deleted_at',
             DeletedMarker::Null,
         );
+    }
+
+    /**
+     * Hitung nominal pembayaran bersih historis header `trx_billing` ketika `billing_payments` kosong.
+     * Ketika `bayar` kosong/nol sementara `total_bayar` (uang diterima) & `kembali` tercatat,
+     * pembayaran bersih adalah `total_bayar - kembali`, bukan `total_bayar` mentah.
+     *
+     * @return array{paid: int, tendered: int, change: int}
+     */
+    public static function resolveLegacyHeaderAmounts(Billing $billing): array
+    {
+        $rawBayar = $billing->bayar;
+        $rawTotalBayar = max(0, (int) ($billing->total_bayar ?? 0));
+        $rawChange = max(0, (int) ($billing->kembali ?? 0));
+
+        if ($rawBayar !== null && (int) $rawBayar > 0) {
+            $paid = (int) $rawBayar;
+            $tendered = max($paid, $rawTotalBayar > 0 ? $rawTotalBayar : $paid);
+            $change = $billing->kembali !== null ? $rawChange : max(0, $tendered - $paid);
+        } elseif ($rawTotalBayar > 0) {
+            $tendered = $rawTotalBayar;
+            $change = min($tendered, $rawChange);
+            $paid = max(0, $tendered - $change);
+        } else {
+            $paid = 0;
+            $tendered = 0;
+            $change = $rawChange;
+        }
+
+        return [
+            'paid' => $paid,
+            'tendered' => $tendered,
+            'change' => $change,
+        ];
     }
 }

@@ -284,7 +284,27 @@ it('menampilkan daftar kunjungan aktif dan menolak ID salah atau kunjungan dari 
         ->and($detailRes->json('data.visit_history'))->toHaveCount(1)
         ->and($detailRes->json('data.visit_history.0.visit_id'))->toBe($this->visitOne->id);
 
-    // Pemanggilan antrean menyimpan status_panggil = 1 di server
+    // Pemanggilan antrean pada kunjungan tanpa antrean sendiri tidak boleh menandai antrean kunjungan lain dalam admisi yang sama
+    $visitSameAdmWithoutQueue = Visit::create([
+        'id_admisi' => $this->visitOne->id_admisi,
+        'id_poliklinik' => $this->polyGigi->id,
+        'id_dokter' => $this->doctor->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Tidak',
+        'status' => 1,
+        'created_at' => '2026-12-09 08:45:00',
+    ]);
+    $this->postJson("/api/v1/examinations/{$visitSameAdmWithoutQueue->id}/call")
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['queue']);
+    expect($this->queueOne->fresh()->status_panggil)->toBe('0');
+
+    // Pemanggilan antrean pada kunjungan yang memiliki antrean menyimpan status_panggil = 1 di server
     $this->postJson("/api/v1/examinations/{$this->visitOne->id}/call")
         ->assertOk()
         ->assertJsonPath('data.queue_called', true)
@@ -451,11 +471,11 @@ it('menyinkronkan catatan alergi ke pasien dan mengunci perubahan setelah pemeri
         ->and($this->patient->fresh()->ket_alergi)->toBe('Amoxicillin (ruam merah)')
         ->and($this->patientPerson->fresh()->alergi_lainnya)->toBe('Amoxicillin (ruam merah)');
 
-    // BR-18 & AC-PRK-06: Tolak Selesai jika diagnosis utama dan penanganan lanjutan belum ada
+    // BR-18 & AC-PRK-06: Tolak Selesai jika diagnosis utama, penanganan lanjutan, dan resume belum lengkap
     $this->putJson("/api/v1/examinations/{$this->visitOne->id}/status", [
         'status' => 'Selesai',
     ])->assertUnprocessable()
-        ->assertJsonValidationErrors(['status', 'diagnosis', 'follow_up_handling_id']);
+        ->assertJsonValidationErrors(['status', 'diagnosis', 'follow_up_handling_id', 'final_condition', 'discharge_instruction', 'resume']);
 
     $icd10 = Icd10Code::create(['code' => 'J06.9', 'nama' => 'ISPA Akut', 'status' => ActiveFlag::Active]);
     $followUp = FollowUpHandling::create(['nama' => 'Kontrol Poli', 'status' => ActiveFlag::Active]);
@@ -467,7 +487,24 @@ it('menyinkronkan catatan alergi ke pasien dan mengunci perubahan setelah pemeri
         'catatan' => '',
         'status' => 1,
     ]);
-    $this->visitOne->update(['id_penanganan_lanjutan' => $followUp->id]);
+    $this->visitOne->update([
+        'id_penanganan_lanjutan' => $followUp->id,
+        'kondisi_akhir_pasien' => 'Membaik',
+    ]);
+
+    // Masih ditolak sebelum instruksi pulang & verifikasi DPJP resume tercatat
+    $this->putJson("/api/v1/examinations/{$this->visitOne->id}/status", [
+        'status' => 'Selesai',
+    ])->assertUnprocessable()
+        ->assertJsonValidationErrors(['discharge_instruction', 'resume']);
+
+    ClinicalExamination::create([
+        'id_visit' => $this->visitOne->id,
+        'instruksi_pulang' => 'Istirahat cukup & kontrol 7 hari',
+        'waktu_verifikasi_dpjp' => '2026-12-09 09:30:00',
+        'status' => 1,
+        'created_at' => '2026-12-09 09:30:00',
+    ]);
 
     $this->putJson("/api/v1/examinations/{$this->visitOne->id}/status", [
         'status' => 'Selesai',

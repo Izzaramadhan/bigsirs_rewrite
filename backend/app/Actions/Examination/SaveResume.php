@@ -37,7 +37,11 @@ final class SaveResume
             }
 
             if ($finalize) {
-                $this->finder->assertReadyToComplete($visit);
+                $this->finder->assertReadyToComplete(
+                    $visit,
+                    (string) ($payload['discharge_instruction'] ?? ''),
+                    requireVerifiedResume: false,
+                );
                 $visit->status_dilayani = 'Ya';
                 $visit->waktu_selesai_periksa = $now;
             } elseif (strtolower((string) ($visit->status_dilayani ?? 'tidak')) === 'tidak') {

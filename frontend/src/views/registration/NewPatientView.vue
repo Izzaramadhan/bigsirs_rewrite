@@ -584,6 +584,14 @@ function goToAdmission() {
                       <input v-model="form.has_allergy" type="radio" value="ada" name="has_allergy" />
                       <span>Ada</span>
                     </label>
+                    <label
+                      v-if="isEditMode || form.has_allergy === 'unknow'"
+                      class="radio-item"
+                      :class="{ active: form.has_allergy === 'unknow' }"
+                    >
+                      <input v-model="form.has_allergy" type="radio" value="unknow" name="has_allergy" />
+                      <span>Belum Diketahui</span>
+                    </label>
                   </div>
                 </div>
 

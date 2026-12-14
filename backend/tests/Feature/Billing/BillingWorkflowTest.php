@@ -809,6 +809,8 @@ it('tidak mengunci pemeriksaan berjalan saat tagihan dibuat dan mempertahankan s
     $this->putJson("/api/v1/examinations/{$this->visitTwo->id}/resume", [
         'follow_up_handling_id' => $followUp->id,
         'doctor_id' => $this->doctor->id,
+        'final_condition' => 'Membaik',
+        'discharge_instruction' => 'Minum obat sesuai anjuran dokter',
         'finalize' => true,
     ])->assertOk()
         ->assertJsonPath('data.status', 'Selesai');
@@ -820,23 +822,28 @@ it('tidak mengunci pemeriksaan berjalan saat tagihan dibuat dan mempertahankan s
         ->assertJsonPath('data.bill_status', 'confirmed');
     expect($this->visitTwo->fresh()->cek_billing)->toBe('Ya');
 
-    // 2. Pembayaran historis di header trx_billing tanpa baris billing_payments dipertahankan saat verify-claim
+    // 2. Pembayaran historis header dengan bayar kosong, uang diterima Rp50.000, kembalian Rp10.000 -> bersih Rp40.000
     $billingHeader = Billing::query()->where('id_visit', $this->visitTwo->id)->firstOrFail();
     $legacyTotal = (int) ($billingHeader->total ?? 100000);
-    $billingHeader->update([
-        'bayar' => 40000,
-        'total_bayar' => 40000,
+    Billing::whereKey($billingHeader->id)->update([
+        'bayar' => null,
+        'total_bayar' => 50000,
+        'kembali' => 10000,
     ]);
 
     $verified = $this->postJson("/api/v1/billings/{$this->visitTwo->id}/verify-claim", [
         'claim_status' => 'verified',
-        'notes' => 'Verifikasi klaim menjaga pembayaran historis',
+        'notes' => 'Verifikasi klaim menghitung pembayaran bersih historis',
     ])->assertOk()
         ->assertJsonPath('data.guarantor_claim_status', 'verified')
         ->assertJsonPath('data.paid_amount', 40000)
+        ->assertJsonPath('data.tendered_amount', 50000)
+        ->assertJsonPath('data.change_amount', 10000)
         ->assertJsonPath('data.remaining_balance', $legacyTotal - 40000)
         ->assertJsonPath('data.status', 'Dibayar Sebagian');
 
     expect((int) $billingHeader->fresh()->bayar)->toBe(40000)
+        ->and((int) $billingHeader->fresh()->total_bayar)->toBe(50000)
+        ->and((int) $billingHeader->fresh()->kembali)->toBe(10000)
         ->and($verified->json('data.paid_amount'))->toBe(40000);
 });

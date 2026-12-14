@@ -217,6 +217,12 @@ const handleSaveResume = (finalize = false) => {
     if (!resumeDraft.doctor_id) {
       missing.push('Dokter Pemeriksa (DPJP)')
     }
+    if (!String(resumeDraft.final_condition || '').trim()) {
+      missing.push('Kondisi Akhir Pasien')
+    }
+    if (!String(resumeDraft.discharge_advice || '').trim()) {
+      missing.push('Instruksi Pulang')
+    }
     if (missing.length > 0) {
       validationError.value = `Pemeriksaan belum dapat diselesaikan. Data wajib belum lengkap: ${missing.join(', ')}.`
       return
@@ -638,7 +644,9 @@ const handleSaveResume = (finalize = false) => {
         </div>
 
         <div class="rf-row">
-          <label class="cw-label" for="res-condition">Kondisi Akhir Pasien</label>
+          <label class="cw-label" for="res-condition">
+            Kondisi Akhir Pasien <span class="cw-req">*</span>
+          </label>
           <div class="rf-control">
             <input
               id="res-condition"
@@ -653,7 +661,9 @@ const handleSaveResume = (finalize = false) => {
         </div>
 
         <div class="rf-row">
-          <label class="cw-label" for="res-instruction">Instruksi Pulang</label>
+          <label class="cw-label" for="res-instruction">
+            Instruksi Pulang <span class="cw-req">*</span>
+          </label>
           <div class="rf-control">
             <textarea
               id="res-instruction"

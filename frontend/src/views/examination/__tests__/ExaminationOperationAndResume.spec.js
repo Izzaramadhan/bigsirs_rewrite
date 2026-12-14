@@ -236,6 +236,7 @@ describe('Examination Part 6: Operasi dan Resume Medis', () => {
 
     await wrapper.find('#res-disposition').trigger('click')
     await wrapper.findAll('.clinical-select-popover button').find((o) => o.text().includes('Kontrol Rawat Jalan')).trigger('click')
+    await wrapper.find('#res-condition').setValue('Membaik')
     await wrapper.find('#res-instruction').setValue('Kontrol 7 hari lagi')
     await wrapper.find('.btn-complete-exam').trigger('click')
     await flushPromises()
@@ -245,6 +246,7 @@ describe('Examination Part 6: Operasi dan Resume Medis', () => {
       expect.objectContaining({
         follow_up_handling_id: 2,
         doctor_id: 1,
+        final_condition: 'Membaik',
         discharge_instruction: 'Kontrol 7 hari lagi',
         finalize: true,
       }),
@@ -274,5 +276,20 @@ describe('Examination Part 6: Operasi dan Resume Medis', () => {
 
     expect(examinationService.saveResume).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('Diagnosis Utama (ICD-10 Primer)')
+
+    // Setelah diagnosis utama ada namun kondisi akhir & instruksi pulang kosong tetap ditolak
+    examinationService.get.mockResolvedValueOnce({ data: baseData })
+    const wrapperWithDx = mount(ExaminationPatientView)
+    await flushPromises()
+    await wrapperWithDx.findAll('button').find((b) => b.text().includes('RESUME')).trigger('click')
+    await flushPromises()
+    await wrapperWithDx.find('#res-disposition').trigger('click')
+    await wrapperWithDx.findAll('.clinical-select-popover button').find((o) => o.text().includes('Kontrol Rawat Jalan')).trigger('click')
+    await wrapperWithDx.find('.btn-complete-exam').trigger('click')
+    await flushPromises()
+
+    expect(examinationService.saveResume).not.toHaveBeenCalled()
+    expect(wrapperWithDx.text()).toContain('Kondisi Akhir Pasien')
+    expect(wrapperWithDx.text()).toContain('Instruksi Pulang')
   })
 })

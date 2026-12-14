@@ -65,6 +65,14 @@ final class UpdateAdmission
                     throw new NotFoundHttpException('Data kunjungan untuk admisi ini tidak ditemukan.');
                 }
 
+                $admissionVisits = Visit::query()
+                    ->where('id_admisi', $admission->id)
+                    ->where('status', 1)
+                    ->lockForUpdate()
+                    ->get();
+                $hasLockedVisitInAdmission = $visit->isServiceLocked()
+                    || $admissionVisits->contains(static fn (Visit $v): bool => $v->isServiceLocked());
+
                 $newPolyclinicId = (int) $payload['polyclinic_id'];
                 $newDoctorId = (int) $payload['doctor_id'];
                 $oldPolyclinicId = (int) $visit->id_poliklinik;
@@ -88,26 +96,33 @@ final class UpdateAdmission
                             'polyclinic_id' => ['Pelayanan, farmasi, atau billing pasien sudah diproses. Data poliklinik dan dokter dikunci.'],
                         ]);
                     }
-                    if ($newGuarantorId !== $oldGuarantorId) {
-                        throw ValidationException::withMessages([
-                            'guarantor_id' => ['Pelayanan, farmasi, atau billing pasien sudah diproses. Penjamin/asuransi dikunci.'],
-                        ]);
-                    }
-                    if ($datetimeChanged) {
-                        throw ValidationException::withMessages([
-                            'admission_datetime' => ['Pelayanan, farmasi, atau billing pasien sudah diproses. Waktu admisi dikunci.'],
-                        ]);
-                    }
                 } elseif ($visit->isInProgress() && $newPolyclinicId !== $oldPolyclinicId) {
                     throw ValidationException::withMessages([
                         'polyclinic_id' => ['Pasien sedang dalam proses pemeriksaan klinis di poliklinik. Perubahan poliklinik dibatasi.'],
                     ]);
                 }
 
-                if ($datetimeChanged && $visit->waktu_selesai_periksa !== null && $newDatetime > $visit->waktu_selesai_periksa->format('Y-m-d H:i:s')) {
-                    throw ValidationException::withMessages([
-                        'admission_datetime' => ['Waktu admisi tidak boleh melebihi waktu selesai pemeriksaan.'],
-                    ]);
+                if ($hasLockedVisitInAdmission) {
+                    if ($newGuarantorId !== $oldGuarantorId) {
+                        throw ValidationException::withMessages([
+                            'guarantor_id' => ['Pelayanan, farmasi, atau billing pada kunjungan admisi ini sudah diproses. Penjamin/asuransi dikunci.'],
+                        ]);
+                    }
+                    if ($datetimeChanged) {
+                        throw ValidationException::withMessages([
+                            'admission_datetime' => ['Pelayanan, farmasi, atau billing pada kunjungan admisi ini sudah diproses. Waktu admisi dikunci.'],
+                        ]);
+                    }
+                }
+
+                if ($datetimeChanged) {
+                    foreach ($admissionVisits as $admVisit) {
+                        if ($admVisit->waktu_selesai_periksa !== null && $newDatetime > $admVisit->waktu_selesai_periksa->format('Y-m-d H:i:s')) {
+                            throw ValidationException::withMessages([
+                                'admission_datetime' => ['Waktu admisi tidak boleh melebihi waktu selesai pemeriksaan pada kunjungan admisi ini.'],
+                            ]);
+                        }
+                    }
                 }
 
                 if ($newPolyclinicId !== $oldPolyclinicId && mb_strlen($reason) < 3) {
@@ -170,6 +185,12 @@ final class UpdateAdmission
 
                 $isSelfPay = $guarantor->type === GuarantorType::Umum;
                 $insuranceNumber = $isSelfPay ? '' : (string) ($payload['insurance_number'] ?? '');
+
+                if ($hasLockedVisitInAdmission && $insuranceNumber !== (string) ($admission->no_bpjs ?? '')) {
+                    throw ValidationException::withMessages([
+                        'insurance_number' => ['Pelayanan, farmasi, atau billing pada kunjungan admisi ini sudah diproses. Nomor asuransi dikunci.'],
+                    ]);
+                }
 
                 $referralName = $payload['referral_name'] ?? null;
                 if ($referralSource !== null && $this->isSelfReferral($referralSource)) {

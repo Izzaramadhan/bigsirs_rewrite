@@ -111,22 +111,54 @@ const handleRemovePastBirth = (id) => {
   props.bidan.past_pregnancies = props.bidan.past_pregnancies.filter((r) => r.id !== id);
 };
 
+const parseIsoDateUtc = (dateStr) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || '').trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const ms = Date.UTC(year, month - 1, day);
+  const check = new Date(ms);
+  if (
+    check.getUTCFullYear() !== year
+    || check.getUTCMonth() !== month - 1
+    || check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return ms;
+};
+
+const formatUtcMsToYmd = (ms) => {
+  const dt = new Date(ms);
+  const year = dt.getUTCFullYear();
+  const month = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(dt.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const todayLocalYmd = () => {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 const syncPregnancyDatesFromHpht = () => {
-  const hphtStr = props.bidan.hpht;
-  if (!hphtStr) return;
+  const hphtUtc = parseIsoDateUtc(props.bidan.hpht);
+  if (hphtUtc === null) return;
 
-  const hphtDate = new Date(`${hphtStr}T00:00:00`);
-  if (Number.isNaN(hphtDate.getTime())) return;
+  // Taksiran Persalinan (Naegele: +280 hari kalender) tanpa pergeseran zona waktu
+  const ONE_DAY_MS = 1000 * 60 * 60 * 24;
+  props.bidan.hpl = formatUtcMsToYmd(hphtUtc + (280 * ONE_DAY_MS));
 
-  // Taksiran Persalinan (Naegele: +280 days)
-  const hplDate = new Date(hphtDate);
-  hplDate.setDate(hplDate.getDate() + 280);
-  props.bidan.hpl = hplDate.toISOString().split('T')[0];
+  // Usia kehamilan dari HPHT ke tanggal asesmen lokal
+  const refStr = props.bidan.date || todayLocalYmd();
+  const refUtc = parseIsoDateUtc(refStr);
+  if (refUtc === null) return;
 
-  // Usia kehamilan dari HPHT ke tanggal asesmen
-  const refStr = props.bidan.date || new Date().toISOString().split('T')[0];
-  const refDate = new Date(`${refStr}T00:00:00`);
-  const diffDays = Math.floor((refDate - hphtDate) / (1000 * 60 * 60 * 24));
+  const diffDays = Math.floor((refUtc - hphtUtc) / ONE_DAY_MS);
   if (diffDays >= 0) {
     props.bidan.gestational_weeks = String(Math.floor(diffDays / 7));
     props.bidan.gestational_days = String(diffDays % 7);

@@ -356,17 +356,26 @@ final class SavePatientRequest extends FormRequest
     public function toPatientColumns(): array
     {
         $validated = $this->validated();
-        $hasAllergy = $validated['has_allergy'] ?? 'tidak';
+        $isUpdate = $this->route('patient') !== null;
 
-        return [
+        $columns = [
             'id_jenis_asuransi' => (int) $validated['guarantor_id'],
             'no_bpjs' => $this->isSelfPayGuarantor() ? '' : (string) ($validated['insurance_number'] ?? ''),
-            'alergi' => $hasAllergy,
-            'ket_alergi' => $hasAllergy === 'ada' ? (string) ($validated['allergy_notes'] ?? '') : '',
             'fast_track' => $validated['is_fast_track'] ?? 'tidak',
             'ket_fast_track' => '',
             'type' => $validated['patient_category'] ?? 'pasien_rs',
         ];
+
+        if (array_key_exists('has_allergy', $validated) && $validated['has_allergy'] !== null) {
+            $hasAllergy = (string) $validated['has_allergy'];
+            $columns['alergi'] = $hasAllergy;
+            $columns['ket_alergi'] = $hasAllergy === 'ada' ? (string) ($validated['allergy_notes'] ?? '') : '';
+        } elseif (! $isUpdate) {
+            $columns['alergi'] = 'tidak';
+            $columns['ket_alergi'] = '';
+        }
+
+        return $columns;
     }
 
     private function isSelfPayGuarantor(): bool

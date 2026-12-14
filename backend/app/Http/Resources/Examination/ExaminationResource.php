@@ -65,7 +65,13 @@ final class ExaminationResource extends JsonResource
 
         $queueLoaded = $this->whenLoaded('queue');
         $queue = $queueLoaded instanceof Queue ? $queueLoaded : null;
-        if ($queue === null && $admission !== null && $admission->relationLoaded('queue') && $admission->queue instanceof Queue) {
+        if (
+            $queue === null
+            && $admission !== null
+            && $admission->relationLoaded('queue')
+            && $admission->queue instanceof Queue
+            && ((int) $admission->queue->id_visit === (int) $visit->id || (int) $admission->queue->id_visit === 0)
+        ) {
             $queue = $admission->queue;
         }
 

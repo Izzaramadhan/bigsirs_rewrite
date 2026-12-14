@@ -267,6 +267,24 @@ describe('AdmissionView & AdmissionEditView (API Integration)', () => {
     expect(lockedWrapper.find('#edit-guarantor').element.disabled).toBe(true)
     expect(lockedWrapper.find('#edit-admission-datetime').element.disabled).toBe(true)
 
+    // Sibling visit locked (is_header_locked: true on open visit) also locks shared guarantor/insurance/datetime
+    admissionService.get.mockResolvedValueOnce({
+      data: {
+        ...sampleAdmission,
+        is_service_locked: false,
+        is_header_locked: true,
+        can_change_clinic: true,
+      },
+    })
+    const headerLockedWrapper = mount(AdmissionEditView, {
+      global: { stubs: { AppToast: true, Teleport: true } },
+    })
+    await flushPromises()
+    expect(headerLockedWrapper.find('#edit-guarantor').element.disabled).toBe(true)
+    expect(headerLockedWrapper.find('#edit-insurance-number').element.disabled).toBe(true)
+    expect(headerLockedWrapper.find('#edit-admission-datetime').element.disabled).toBe(true)
+    expect(headerLockedWrapper.find('#edit-clinic').element.disabled).toBe(false)
+
     // Unlocked transfer without reason is blocked client-side before API call
     admissionService.get.mockResolvedValueOnce({ data: { ...sampleAdmission, is_service_locked: false } })
     const wrapper = mount(AdmissionEditView, {

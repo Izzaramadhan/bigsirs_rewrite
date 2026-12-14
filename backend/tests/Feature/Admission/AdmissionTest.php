@@ -537,3 +537,68 @@ it('memperbarui admisi dan visit yang sama tanpa membuat kunjungan baru serta me
     // Antrian tidak mendaur ulang nomor antrian yang pernah dibatalkan pada tanggal & poli sama ('002')
     $recreated->assertJsonPath('data.queue_number', '002');
 });
+
+it('mengunci perubahan penjamin dan waktu admisi bersama ketika ada kunjungan lain dalam admisi yang sama sudah terkunci', function () {
+    Auth::signIn($this->staff, menus: [Admission::MENU_LINK]);
+
+    $created = $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientB->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-14',
+        'admission_time' => '08:30:00',
+    ]))->assertCreated();
+
+    $admId = (int) $created->json('data.id');
+    $lockedVisitId = (int) $created->json('data.visit_id');
+
+    DB::table('trx_visit')->where('id', $lockedVisitId)->update([
+        'status_dilayani' => 'Ya',
+        'waktu_selesai_periksa' => '2026-12-14 10:00:00',
+    ]);
+
+    // Tambah kunjungan kedua yang masih terbuka (status_dilayani = 'Tidak') di admisi yang sama
+    $openVisit = Visit::create([
+        'id_admisi' => $admId,
+        'id_poliklinik' => $this->polyGigi->id,
+        'id_dokter' => $this->doctorB->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Tidak',
+        'status_triase' => 'Tidak',
+        'status_janjian' => 'Tidak',
+        'status_surveilans' => 'Tidak',
+        'cek_farmasi' => 'Tidak',
+        'cek_billing' => 'Tidak',
+        'status' => 1,
+        'created_at' => '2026-12-14 08:35:00',
+    ]);
+
+    // Mengedit kunjungan terbuka tidak boleh mengubah penjamin bersama atau menggeser waktu admisi melewati waktu selesai kunjungan terkunci
+    $this->putJson(route('v1.admissions.update', ['admission' => $admId]), admissionPayload([
+        'visit_id' => $openVisit->id,
+        'polyclinic_id' => $this->polyGigi->id,
+        'doctor_id' => $this->doctorB->id,
+        'guarantor_id' => $this->bpjs->id,
+        'insurance_number' => '0001234567890',
+        'admission_date' => '2026-12-14',
+        'admission_time' => '08:30:00',
+    ]))->assertUnprocessable()->assertJsonValidationErrors(['guarantor_id']);
+
+    $this->putJson(route('v1.admissions.update', ['admission' => $admId]), admissionPayload([
+        'visit_id' => $openVisit->id,
+        'polyclinic_id' => $this->polyGigi->id,
+        'doctor_id' => $this->doctorB->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-14',
+        'admission_time' => '11:00:00',
+    ]))->assertUnprocessable()->assertJsonValidationErrors(['admission_datetime']);
+
+    expect(Admission::findOrFail($admId)->id_jenis_asuransi)->toBe($this->umum->id)
+        ->and(Admission::findOrFail($admId)->waktu_admisi?->format('Y-m-d H:i:s'))->toBe('2026-12-14 08:30:00');
+});

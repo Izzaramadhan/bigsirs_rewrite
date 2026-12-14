@@ -4,6 +4,7 @@ namespace App\Actions\Examination;
 
 use App\Enums\ActiveFlag;
 use App\Models\Admission\Visit;
+use App\Models\Examination\ClinicalExamination;
 use App\Models\Examination\PatientDiagnosis;
 use App\Models\MasterData\Employee;
 use Illuminate\Database\Eloquent\Builder;
@@ -106,10 +107,13 @@ final class VisitFinder
     }
 
     /**
-     * Pastikan data wajib klinis sebelum kunjungan diselesaikan (BR-18, AC-PRK-06, AC-RSM-02).
+     * Pastikan data wajib klinis & resume medis sebelum kunjungan diselesaikan (BR-18, AC-PRK-06, AC-RSM-02).
      */
-    public function assertReadyToComplete(Visit $visit): void
-    {
+    public function assertReadyToComplete(
+        Visit $visit,
+        ?string $pendingDischargeInstruction = null,
+        bool $requireVerifiedResume = true,
+    ): void {
         $missing = [];
         $errors = [];
 
@@ -132,6 +136,34 @@ final class VisitFinder
         if ((int) ($visit->id_dokter ?? 0) <= 0) {
             $missing[] = 'Dokter Pemeriksa (DPJP)';
             $errors['doctor_id'] = ['Dokter pemeriksa (DPJP) wajib diisi sebelum pemeriksaan diselesaikan.'];
+        }
+
+        if (trim((string) ($visit->kondisi_akhir_pasien ?? '')) === '') {
+            $missing[] = 'Kondisi Akhir Pasien';
+            $errors['final_condition'] = ['Kondisi akhir pasien pada resume medis wajib diisi sebelum pemeriksaan diselesaikan.'];
+        }
+
+        $clinical = ClinicalExamination::query()
+            ->where('id_visit', $visit->id)
+            ->where('status', 1)
+            ->latest('id')
+            ->first(['id', 'instruksi_pulang', 'waktu_verifikasi_dpjp']);
+
+        $instruction = $pendingDischargeInstruction !== null
+            ? trim($pendingDischargeInstruction)
+            : trim((string) ($clinical instanceof ClinicalExamination ? ($clinical->instruksi_pulang ?? '') : ''));
+
+        if ($instruction === '') {
+            $missing[] = 'Instruksi Pulang';
+            $errors['discharge_instruction'] = ['Instruksi pulang pada resume medis wajib diisi sebelum pemeriksaan diselesaikan.'];
+        }
+
+        if ($requireVerifiedResume) {
+            $verifiedAt = $clinical instanceof ClinicalExamination ? $clinical->waktu_verifikasi_dpjp : null;
+            if ($verifiedAt === null || trim((string) $verifiedAt) === '') {
+                $missing[] = 'Resume Medis Terverifikasi';
+                $errors['resume'] = ['Resume medis wajib difinalisasi/diverifikasi DPJP sebelum kunjungan diselesaikan.'];
+            }
         }
 
         if ($missing !== []) {
