@@ -58,6 +58,11 @@ final class BillingReconciler
         $visitState = $visit->relationLoaded('billingVisitState') && $visit->billingVisitState instanceof BillingVisitState
             ? $visit->billingVisitState
             : null;
+        $reconciliationReason = $headerResolution['reconciliation_reason'];
+        if (! $needsReconciliation && $this->support->hasAmbiguousLegacyCancellationExclusions($visit, $visitState)) {
+            $needsReconciliation = true;
+            $reconciliationReason = 'Pembatalan tagihan lama tidak memiliki penanda cakupan item yang jelas (`exclusion_scope` atau daftar ID audit pembatalan) sehingga memerlukan rekonsiliasi manual sebelum dibentuk ulang.';
+        }
 
         $billingDetails = $this->support->collectActiveVisitDetails($visit, $billings, $needsReconciliation);
 
@@ -361,7 +366,7 @@ final class BillingReconciler
             'cancelled_by_name' => $visitState?->cancelledByUser?->nama,
             'cancellation_reason' => $visitState?->cancellation_reason,
             'needs_reconciliation' => $needsReconciliation,
-            'reconciliation_reason' => $headerResolution['reconciliation_reason'],
+            'reconciliation_reason' => $reconciliationReason,
             'has_legacy_single_visit_header' => $headerResolution['has_legacy_single_visit_header'],
             'ambiguous_billings' => $ambiguousBillings->map(static fn (Billing $b): array => [
                 'id' => (int) $b->id,

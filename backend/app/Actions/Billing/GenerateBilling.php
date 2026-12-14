@@ -66,6 +66,10 @@ final class GenerateBilling
                         && $state->bill_status === BillingVisitState::STATUS_CANCELLED
                         && ! $billing instanceof Billing;
 
+                    if ($reopenedFromCancelled && $this->support->hasAmbiguousLegacyCancellationExclusions($visit, $state)) {
+                        throw new BusinessRuleException('Pembatalan tagihan lama tidak memiliki penanda cakupan item yang jelas dan memerlukan rekonsiliasi manual sebelum dibentuk ulang.');
+                    }
+
                     if ($reopenedFromCancelled) {
                         $this->support->clearCancellationExclusions($visit, $state);
                     }
@@ -75,10 +79,13 @@ final class GenerateBilling
                     }
 
                     $activeDetails = $this->support->collectActiveVisitDetails($visit, $lockedBillings, false);
+                    $orphanActiveDetails = $activeDetails
+                        ->filter(static fn (BillingDetail $detail): bool => $detail->id_billing === null && (int) $detail->id_visit === (int) $visit->id)
+                        ->values();
                     $candidatesResult = $this->support->collectUnbilledOrderCandidates($visit, $activeDetails);
                     $unbilled = $candidatesResult['unbilled_items'];
 
-                    if (! $billing instanceof Billing && $unbilled === [] && ! $reopenedFromCancelled) {
+                    if (! $billing instanceof Billing && $unbilled === [] && ! $reopenedFromCancelled && $orphanActiveDetails->isEmpty()) {
                         throw new BusinessRuleException('Belum ada layanan atau order klinis yang dapat dibentuk menjadi tagihan kunjungan.');
                     }
 
@@ -106,6 +113,14 @@ final class GenerateBilling
                     } elseif (trim((string) ($billing->no_invoice ?? '')) === '') {
                         $billing->no_invoice = $this->support->generateInvoiceNumber($visit, $now);
                         $billing->save();
+                    }
+
+                    $orphanIds = $orphanActiveDetails->pluck('id')->map(static fn (mixed $id): int => (int) $id)->filter(static fn (int $id): bool => $id > 0)->all();
+                    if ($orphanIds !== []) {
+                        BillingDetail::query()
+                            ->whereIn('id', $orphanIds)
+                            ->whereNull('id_billing')
+                            ->update(['id_billing' => $billing->id]);
                     }
 
                     $insertedIds = [];
@@ -181,6 +196,7 @@ final class GenerateBilling
                         after: [
                             'no_invoice' => $billing->no_invoice,
                             'inserted_detail_count' => count($insertedIds),
+                            'attached_orphan_count' => count($orphanIds),
                             'unpriced_inserted_count' => $unpricedInsertedCount,
                         ],
                     );

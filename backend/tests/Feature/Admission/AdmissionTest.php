@@ -9,6 +9,7 @@ use App\Models\Admission\Visit;
 use App\Models\Billing\Billing;
 use App\Models\Billing\BillingDetail;
 use App\Models\Billing\BillingDetailDiscount;
+use App\Models\Billing\BillingPayment;
 use App\Models\Billing\BillingVisitState;
 use App\Models\Examination\VitalSign;
 use App\Models\MasterData\Doctor;
@@ -1192,6 +1193,126 @@ it('mengecualikan tagihan dibatalkan dan klaim penjamin terverifikasi dari bloki
         'status_lunas' => 'belum bayar',
         'status' => 1,
         'created_at' => now('Asia/Jakarta'),
+    ]);
+
+    $this->getJson(route('v1.patients.show', ['patient' => $this->patientB->id]))
+        ->assertOk()
+        ->assertJsonPath('data.has_unpaid_bills', true);
+
+    $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientB->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-18',
+        'admission_time' => '09:00:00',
+    ]))->assertUnprocessable();
+
+    // 11. Kunjungan dengan 0 header trx_billing sama sekali dan hanya rincian historis orphan (id_billing = null) tetap memblokir admisi
+    BillingDetail::where('id_visit', $latestVisitId)->update(['status' => 0]);
+    $staleBill->update(['status' => '0']);
+
+    $orphanOnlyAdm = Admission::create([
+        'id_pasien' => $this->patientB->id,
+        'id_jenis_asuransi' => $this->umum->id,
+        'waktu_admisi' => '2026-12-17 10:00:00',
+        'cara_masuk' => 'poliklinik',
+        'status' => ActiveFlag::Active,
+        'created_at' => now('Asia/Jakarta'),
+    ]);
+    $orphanOnlyVisit = Visit::create([
+        'id_admisi' => $orphanOnlyAdm->id,
+        'id_poliklinik' => $this->polyUmum->id,
+        'id_dokter' => $this->doctorA->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Ya',
+        'cek_farmasi' => 'Tidak',
+        'cek_lunas_visit' => 'belum bayar',
+        'status' => 1,
+        'created_at' => now('Asia/Jakarta'),
+    ]);
+    $orphanOnlyDetail = BillingDetail::create([
+        'id_billing' => null,
+        'id_visit' => $orphanOnlyVisit->id,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-ZERO-HDR-ORPHAN',
+        'nama' => 'Tindakan Orphan Tanpa Header',
+        'harga' => 60000,
+        'jumlah_item' => 1,
+        'total' => 60000,
+        'diskon' => 0,
+        'sub_total' => 60000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
+        'created_at' => now('Asia/Jakarta'),
+    ]);
+
+    $this->getJson(route('v1.patients.show', ['patient' => $this->patientB->id]))
+        ->assertOk()
+        ->assertJsonPath('data.has_unpaid_bills', true);
+
+    $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientB->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-18',
+        'admission_time' => '09:00:00',
+    ]))->assertUnprocessable();
+
+    // 12. Buku kasir (billing_payments) mencatat Rp40.000 meski kolom bayar header terisi Rp100.000 -> tetap memblokir admisi (sisa Rp60.000)
+    $orphanOnlyDetail->update(['status' => 0]);
+    $mismatchedHeader = Billing::create([
+        'id_admisi' => $orphanOnlyAdm->id,
+        'id_visit' => $orphanOnlyVisit->id,
+        'no_invoice' => 'INV-LEDGER-40K-HDR-100K',
+        'status_lunas' => 'kurang bayar',
+        'bayar' => 100000,
+        'total_bayar' => 100000,
+        'kembali' => 0,
+        'diskon' => 0,
+        'status' => '1',
+        'created_at' => now('Asia/Jakarta'),
+    ]);
+    BillingDetail::create([
+        'id_billing' => $mismatchedHeader->id,
+        'id_visit' => $orphanOnlyVisit->id,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-LEDGER-100K',
+        'nama' => 'Tindakan Buku Kasir Rp40rb',
+        'harga' => 100000,
+        'jumlah_item' => 1,
+        'total' => 100000,
+        'diskon' => 0,
+        'sub_total' => 100000,
+        'status_lunas' => 'kurang bayar',
+        'status' => 1,
+        'created_at' => now('Asia/Jakarta'),
+    ]);
+    BillingPayment::create([
+        'id_visit' => $orphanOnlyVisit->id,
+        'id_billing' => $mismatchedHeader->id,
+        'payment_number' => 'PAY-MISMATCH-40K',
+        'receipt_number' => 'KWT-MISMATCH-40K',
+        'payment_method' => 'Tunai',
+        'payment_method_code' => 1,
+        'bill_total_snapshot' => 100000,
+        'remaining_before' => 100000,
+        'amount' => 40000,
+        'tendered_amount' => 40000,
+        'change_amount' => 0,
+        'remaining_after' => 60000,
+        'payment_date' => now('Asia/Jakarta'),
+        'status' => BillingPayment::STATUS_POSTED,
+        'id_user' => $this->staff->id,
+        'cashier_name' => 'Kasir Test',
+        'created_at' => now('Asia/Jakarta'),
+        'updated_at' => now('Asia/Jakarta'),
     ]);
 
     $this->getJson(route('v1.patients.show', ['patient' => $this->patientB->id]))

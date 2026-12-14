@@ -1993,10 +1993,14 @@ it('mencegah penglipatan diskon historis saat cicilan, mempertahankan item yang 
         'after_values' => json_encode(['bill_status' => 'cancelled', 'status' => '0']),
     ]);
 
-    $rebuilt7 = $this->postJson("/api/v1/billings/{$visitSeventh->id}/generate")
+    $detail7 = $this->getJson("/api/v1/billings/{$visitSeventh->id}")
         ->assertOk()
-        ->assertJsonPath('data.bill_status', 'open');
-    expect((int) $rebuilt7->json('data.net_total'))->toBe(0);
+        ->assertJsonPath('data.needs_reconciliation', true)
+        ->assertJsonPath('data.status', 'Perlu Rekonsiliasi');
+    expect($detail7->json('data.reconciliation_reason'))->not->toBeEmpty();
+
+    $this->postJson("/api/v1/billings/{$visitSeventh->id}/generate")
+        ->assertUnprocessable();
 
     // 8. Rincian historis tanpa header (id_billing = null, id_visit = visit) ikut dihitung dan dilunasi di ProcessBillingPayment
     $admEighth = Admission::create([
@@ -2087,6 +2091,74 @@ it('mencegah penglipatan diskon historis saat cicilan, mempertahankan item yang 
     ])->assertCreated()
         ->assertJsonPath('data.net_total', 100000)
         ->assertJsonPath('data.paid_amount', 100000)
+        ->assertJsonPath('data.remaining_balance', 0)
+        ->assertJsonPath('data.status', 'Lunas');
+
+    // 9. Kunjungan tanpa header trx_billing sama sekali (hanya rincian orphan id_billing = null) dapat dibentuk, dikonfirmasi, dan dibayar
+    $admNinth = Admission::create([
+        'id_pasien' => $this->patientTwo->id,
+        'id_jenis_asuransi' => $this->umum->id,
+        'waktu_admisi' => '2026-12-12 15:00:00',
+        'cara_masuk' => 'poliklinik',
+        'status' => ActiveFlag::Active,
+        'created_at' => '2026-12-12 15:00:00',
+    ]);
+    $visitNinth = Visit::create([
+        'id_admisi' => $admNinth->id,
+        'id_poliklinik' => $this->polyUmum->id,
+        'id_dokter' => $this->doctor->id,
+        'order_visum' => 'tidak',
+        'rujukan_internal' => '',
+        'id_poliklinik_previous' => 0,
+        'id_perawat' => 0,
+        'id_user_triase' => 0,
+        'id_dpjp_residen' => 0,
+        'status_dilayani' => 'Ya',
+        'cek_farmasi' => 'Tidak',
+        'cek_lunas_visit' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-12 15:00:00',
+    ]);
+    BillingDetail::create([
+        'id_billing' => null,
+        'id_visit' => $visitNinth->id,
+        'jenis' => 'TDK',
+        'kode' => 'TDK-ZERO-HDR-60K',
+        'nama' => 'Tindakan Historis Tanpa Header Sama Sekali',
+        'harga' => 60000,
+        'jumlah_item' => 1,
+        'total' => 60000,
+        'diskon' => 0,
+        'sub_total' => 60000,
+        'status_lunas' => 'belum bayar',
+        'status' => 1,
+        'created_at' => '2026-12-12 15:05:00',
+    ]);
+
+    $this->getJson("/api/v1/billings/{$visitNinth->id}")
+        ->assertOk()
+        ->assertJsonPath('data.billing_id', null)
+        ->assertJsonPath('data.net_total', 60000)
+        ->assertJsonPath('data.remaining_balance', 60000);
+
+    $generated9 = $this->postJson("/api/v1/billings/{$visitNinth->id}/generate")
+        ->assertOk()
+        ->assertJsonPath('data.net_total', 60000)
+        ->assertJsonPath('data.remaining_balance', 60000);
+    expect($generated9->json('data.billing_id'))->not->toBeNull();
+
+    $this->postJson("/api/v1/billings/{$visitNinth->id}/confirm")
+        ->assertOk()
+        ->assertJsonPath('data.bill_status', 'confirmed');
+
+    $this->postJson("/api/v1/billings/{$visitNinth->id}/payments", [
+        'payment_method' => 'Tunai',
+        'amount' => 60000,
+        'tendered_amount' => 60000,
+        'idempotency_key' => 'zero-hdr-orphan-pay-60k',
+    ])->assertCreated()
+        ->assertJsonPath('data.net_total', 60000)
+        ->assertJsonPath('data.paid_amount', 60000)
         ->assertJsonPath('data.remaining_balance', 0)
         ->assertJsonPath('data.status', 'Lunas');
 });

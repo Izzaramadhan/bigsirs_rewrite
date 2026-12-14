@@ -12,7 +12,6 @@ use App\Models\Scopes\NotDeletedScope;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
@@ -121,13 +120,6 @@ final class QueueNumberAllocator
     {
         $query = DB::table('trx_visit')
             ->join('trx_admisi', 'trx_admisi.id', '=', 'trx_visit.id_admisi')
-            ->join('trx_billing as tb', function (JoinClause $join): void {
-                $join->on('tb.id_visit', '=', 'trx_visit.id')
-                    ->orOn(function (JoinClause $legacy): void {
-                        $legacy->on('tb.id_admisi', '=', 'trx_admisi.id')
-                            ->whereNull('tb.id_visit');
-                    });
-            })
             ->leftJoin('billing_visit_states as bvs', 'bvs.id_visit', '=', 'trx_visit.id')
             ->where('trx_admisi.id_pasien', $patientId)
             ->where('trx_admisi.status', ActiveFlag::Active->value)
@@ -136,9 +128,30 @@ final class QueueNumberAllocator
             ->where(function (Builder $sub): void {
                 NotDeletedScope::constrain($sub, 'trx_visit.deleted_at', DeletedMarker::ZeroDate);
             })
-            ->where('tb.status', '1')
-            ->whereNull('tb.deleted_at')
-            ->whereRaw("LOWER(TRIM(COALESCE(tb.status_lunas, 'belum bayar'))) IN ('', 'belum bayar', 'belum_lunas', 'kurang bayar', 'menunggu bayar')")
+            ->where(function (Builder $billPresence): void {
+                $billPresence->whereExists(function ($tbQuery): void {
+                    $tbQuery->selectRaw('1')
+                        ->from('trx_billing as tb')
+                        ->where(function ($link): void {
+                            $link->whereColumn('tb.id_visit', 'trx_visit.id')
+                                ->orWhere(function ($legacy): void {
+                                    $legacy->whereColumn('tb.id_admisi', 'trx_admisi.id')
+                                        ->whereNull('tb.id_visit');
+                                });
+                        })
+                        ->where('tb.status', '1')
+                        ->whereNull('tb.deleted_at')
+                        ->whereRaw("LOWER(TRIM(COALESCE(tb.status_lunas, 'belum bayar'))) IN ('', 'belum bayar', 'belum_lunas', 'kurang bayar', 'menunggu bayar')");
+                })->orWhereExists(function ($orphanDetail): void {
+                    $orphanDetail->selectRaw('1')
+                        ->from('trx_billing_detail as tbd_o')
+                        ->whereNull('tbd_o.id_billing')
+                        ->whereColumn('tbd_o.id_visit', 'trx_visit.id')
+                        ->where('tbd_o.status', 1)
+                        ->whereNull('tbd_o.deleted_at')
+                        ->whereRaw("LOWER(TRIM(COALESCE(tbd_o.status_lunas, 'belum bayar'))) IN ('', 'belum bayar', 'belum_lunas', 'kurang bayar', 'menunggu bayar')");
+                });
+            })
             ->where(function (Builder $sub): void {
                 $sub->whereNull('bvs.bill_status')
                     ->orWhere('bvs.bill_status', '!=', BillingVisitState::STATUS_CANCELLED);
@@ -248,14 +261,27 @@ final class QueueNumberAllocator
                     )
                     - (
                         SELECT COALESCE(SUM(
-                            COALESCE(
-                                NULLIF(tb_p.bayar, 0),
-                                CASE
-                                    WHEN COALESCE(tb_p.total_bayar, 0) > COALESCE(tb_p.kembali, 0)
-                                        THEN COALESCE(tb_p.total_bayar, 0) - COALESCE(tb_p.kembali, 0)
-                                    ELSE 0
-                                END
-                            )
+                            CASE
+                                WHEN EXISTS (
+                                    SELECT 1
+                                    FROM billing_payments AS bp_ex
+                                    WHERE bp_ex.id_billing = tb_p.id
+                                      AND bp_ex.status = \'posted\'
+                                ) THEN (
+                                    SELECT COALESCE(SUM(bp_sum.amount), 0)
+                                    FROM billing_payments AS bp_sum
+                                    WHERE bp_sum.id_billing = tb_p.id
+                                      AND bp_sum.status = \'posted\'
+                                )
+                                ELSE COALESCE(
+                                    NULLIF(tb_p.bayar, 0),
+                                    CASE
+                                        WHEN COALESCE(tb_p.total_bayar, 0) > COALESCE(tb_p.kembali, 0)
+                                            THEN COALESCE(tb_p.total_bayar, 0) - COALESCE(tb_p.kembali, 0)
+                                        ELSE 0
+                                    END
+                                )
+                            END
                         ), 0)
                         FROM trx_billing AS tb_p
                         WHERE tb_p.status = \'1\'

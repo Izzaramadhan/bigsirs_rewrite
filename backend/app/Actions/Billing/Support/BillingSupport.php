@@ -1306,6 +1306,57 @@ final class BillingSupport
         return $query->get();
     }
 
+    public function hasAmbiguousLegacyCancellationExclusions(Visit $visit, ?BillingVisitState $visitState): bool
+    {
+        if (! $visitState instanceof BillingVisitState || $visitState->bill_status !== BillingVisitState::STATUS_CANCELLED) {
+            return false;
+        }
+
+        $hasActiveBilling = ($visit->relationLoaded('billings') ? $visit->billings : collect())
+            ->contains(static fn (Billing $b): bool => $b->isActive() && (int) $b->id_visit === (int) $visit->id);
+        if ($hasActiveBilling) {
+            return false;
+        }
+
+        $latestCancelAudit = BillingAuditLog::query()
+            ->where('id_visit', $visit->id)
+            ->where('action', 'cancel_bill')
+            ->orderByDesc('id')
+            ->first();
+
+        $afterValues = $latestCancelAudit instanceof BillingAuditLog && is_array($latestCancelAudit->after_values)
+            ? $latestCancelAudit->after_values
+            : null;
+
+        if ($afterValues !== null && array_key_exists('cancelled_bill_link_ids', $afterValues)) {
+            return false;
+        }
+
+        $hasBillScopedExclusions = BillingItemLink::query()
+            ->where('id_visit', $visit->id)
+            ->where('excluded_from_bill', true)
+            ->where('exclusion_scope', BillingItemLink::EXCLUSION_BILL)
+            ->exists();
+
+        if ($hasBillScopedExclusions) {
+            return false;
+        }
+
+        return BillingItemLink::query()
+            ->where('id_visit', $visit->id)
+            ->where('excluded_from_bill', true)
+            ->whereNull('exclusion_scope')
+            ->where('source_table', '!=', 'manual_charge')
+            ->whereNotExists(static function ($sub): void {
+                $sub->selectRaw('1')
+                    ->from('billing_audit_logs as bal')
+                    ->whereColumn('bal.id_visit', 'billing_item_links.id_visit')
+                    ->where('bal.action', 'cancel_item')
+                    ->whereColumn('bal.entity_id', 'billing_item_links.id_billing_detail');
+            })
+            ->exists();
+    }
+
     public function clearCancellationExclusions(Visit $visit, BillingVisitState $state): void
     {
         $cancelLinkQuery = BillingItemLink::query()
