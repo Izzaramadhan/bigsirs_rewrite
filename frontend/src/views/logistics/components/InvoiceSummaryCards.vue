@@ -49,6 +49,9 @@ defineProps({
         <div class="card-meta">
           <span class="card-label">FAKTUR LUNAS</span>
           <span class="pill-badge pill-success">{{ summary.paidPercentage }}%</span>
+          <span v-if="(summary.overpaymentAmount ?? 0) > 0" class="pill-badge pill-success">
+            Kelebihan {{ formatRupiah(summary.overpaymentAmount) }}
+          </span>
         </div>
         <div class="card-icon icon-success">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

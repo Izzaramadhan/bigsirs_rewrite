@@ -15,6 +15,7 @@ const emptySummary = () => ({
   totalAmount: 0,
   paidCount: 0,
   paidAmount: 0,
+  overpaymentAmount: 0,
   paidPercentage: '0',
   unpaidCount: 0,
   unpaidAmount: 0,
@@ -73,6 +74,11 @@ export function normalizeInvoice(inv) {
         inv.remainingAmount ??
         Math.max(0, Number(inv.total_amount ?? inv.totalAmount ?? 0) - Number(inv.paid_amount ?? inv.paidAmount ?? 0))
     ),
+    overpaymentAmount: Number(
+      inv.overpayment_amount ??
+        inv.overpaymentAmount ??
+        Math.max(0, Number(inv.paid_amount ?? inv.paidAmount ?? 0) - Math.max(0, Number(inv.total_amount ?? inv.totalAmount ?? 0)))
+    ),
     paidAt: inv.paid_at ?? inv.paidAt ?? null,
     notes: inv.notes ?? null,
     items: rawItems.map(normalizeInvoiceItem),
@@ -89,6 +95,7 @@ export function normalizeSummary(data) {
     totalAmount: Number(data.total_amount ?? data.totalAmount ?? 0),
     paidCount: Number(data.paid_count ?? data.paidCount ?? 0),
     paidAmount: Number(data.paid_amount ?? data.paidAmount ?? 0),
+    overpaymentAmount: Number(data.overpayment_amount ?? data.overpaymentAmount ?? 0),
     paidPercentage: String(data.paid_percentage ?? data.paidPercentage ?? '0'),
     unpaidCount: Number(data.unpaid_count ?? data.unpaidCount ?? 0),
     unpaidAmount: Number(data.unpaid_amount ?? data.unpaidAmount ?? 0),

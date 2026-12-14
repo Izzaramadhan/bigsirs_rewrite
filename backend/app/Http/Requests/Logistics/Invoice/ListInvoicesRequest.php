@@ -54,7 +54,7 @@ final class ListInvoicesRequest extends ListRequest
                 if ($value === 'Lunas') {
                     $query->where(static function (Builder $paid) use ($totalColumn): void {
                         $paid->where('lunas', 1)
-                            ->orWhereRaw("ROUND(COALESCE({$totalColumn}, 0), 2) <= 0");
+                            ->orWhereRaw("ROUND(COALESCE({$totalColumn}, 0), 2) = 0");
                     });
 
                     return;
@@ -62,7 +62,7 @@ final class ListInvoicesRequest extends ListRequest
 
                 $query->where(static function (Builder $unpaid): void {
                     $unpaid->where('lunas', 0)->orWhereNull('lunas');
-                })->whereRaw("ROUND(COALESCE({$totalColumn}, 0), 2) > 0");
+                })->whereRaw("ROUND(COALESCE({$totalColumn}, 0), 2) != 0");
             },
             'invoice_date_start' => static function (Builder $query, mixed $value): void {
                 $query->whereDate('tanggal', '>=', (string) $value);

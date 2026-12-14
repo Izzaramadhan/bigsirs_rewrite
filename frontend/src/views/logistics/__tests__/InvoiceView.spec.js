@@ -186,7 +186,8 @@ describe('Logistics Faktur (Invoice) Module', () => {
             totalCount: 5,
             totalAmount: 1000000,
             paidCount: 3,
-            paidAmount: 600000,
+            paidAmount: 602000,
+            overpaymentAmount: 2000,
             paidPercentage: '60',
             unpaidCount: 2,
             unpaidAmount: 400000,
@@ -197,6 +198,7 @@ describe('Logistics Faktur (Invoice) Module', () => {
         },
       });
       expect(summaryWrapper.text()).toContain('1 Lewat Jatuh Tempo');
+      expect(summaryWrapper.text()).toContain('Kelebihan Rp 2000');
 
       const tableWrapper = mount(InvoiceTable, {
         props: {
@@ -552,6 +554,47 @@ describe('Logistics Faktur (Invoice) Module', () => {
 
       expect(wrapper.emitted('update-payment')).toBeFalsy();
       expect(wrapper.text()).toContain('Gunakan status Lunas apabila jumlah pembayaran sudah melunasi total faktur.');
+    });
+
+    it('renders overpayment difference explicitly when paidAmount exceeds totalAmount', () => {
+      const overpaidInvoice = {
+        id: 23,
+        invoiceNumber: 'FKT-OVERPAY-001',
+        invoiceDate: '2026-12-01',
+        dueDate: null,
+        paidAt: '2026-12-01',
+        supplierId: 1,
+        supplierName: 'PT Kimia Farma',
+        warehouseId: 1,
+        warehouseName: 'Gudang Utama',
+        status: 'Lunas',
+        taxType: 'non_tax',
+        subtotalAmount: 5000,
+        discountAmount: 0,
+        taxAmount: 0,
+        totalAmount: 5000,
+        paidAmount: 7000,
+        remainingAmount: 0,
+        overpaymentAmount: 2000,
+        items: [],
+      };
+
+      const wrapper = mount(InvoiceDetailModal, {
+        props: {
+          isOpen: true,
+          invoice: overpaidInvoice,
+          formatRupiah: (v) => `Rp ${v}`,
+          formatDateIndo: (d) => d,
+          isOverdue: () => false,
+          getDueStatusText: () => '',
+        },
+        global: { stubs: { teleport: true } },
+      });
+
+      expect(wrapper.text()).toContain('Sudah Dibayar');
+      expect(wrapper.text()).toContain('Rp 7000');
+      expect(wrapper.text()).toContain('Kelebihan Bayar');
+      expect(wrapper.text()).toContain('Rp 2000');
     });
   });
 

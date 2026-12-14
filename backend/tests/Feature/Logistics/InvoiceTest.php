@@ -1092,6 +1092,38 @@ it('memperbarui pembayaran faktur belum lunas menjadi lunas serta mendukung kore
         ->assertJsonPath('data.unpaid_amount', 0)
         ->assertJsonPath('data.overdue_count', 0);
 
+    $archivedZeroId = DB::table('lgs_faktur')->insertGetId([
+        'nomor' => 'FKT-ARCHIVED-ZERO',
+        'id_supplier' => $supplier->id,
+        'tanggal' => '2026-12-14',
+        'jumlah' => 5000,
+        'diskon' => 5000,
+        'ppn' => 0,
+        'total' => 0,
+        'lunas' => 0,
+        'jatuh_tempo' => '2026-10-01',
+        'tanggal_lunas' => null,
+        'jumlah_bayar' => 0,
+        'id_user' => $this->staff->id,
+        'status' => 0,
+        'deleted_at' => now(),
+    ]);
+
+    $negativeInvoice = Editor::actAs($this->staff->id, fn (): Invoice => Invoice::create([
+        'nomor' => 'FKT-NEGATIVE-HIST',
+        'id_supplier' => $supplier->id,
+        'tanggal' => '2026-12-14',
+        'jumlah' => -5000,
+        'diskon' => 0,
+        'ppn' => 0,
+        'total' => -5000,
+        'lunas' => 0,
+        'jatuh_tempo' => '2026-10-01',
+        'tanggal_lunas' => null,
+        'jumlah_bayar' => -4000,
+        'status' => 1,
+    ]));
+
     $migration0007 = require database_path('migrations/2026_12_14_000007_mark_zero_total_invoices_as_paid.php');
     $migration0007->up();
 
@@ -1102,4 +1134,66 @@ it('memperbarui pembayaran faktur belum lunas menjadi lunas serta mendukung kore
         'jatuh_tempo' => null,
         'tanggal_lunas' => '2026-12-14',
     ]);
+    $this->assertDatabaseHas('lgs_faktur', [
+        'id' => $archivedZeroId,
+        'lunas' => 0,
+        'jatuh_tempo' => '2026-10-01',
+        'status' => 0,
+    ]);
+    $this->assertDatabaseHas('lgs_faktur', [
+        'id' => $negativeInvoice->id,
+        'total' => -5000,
+        'lunas' => 0,
+        'jumlah_bayar' => -4000,
+        'jatuh_tempo' => '2026-10-01',
+    ]);
+
+    // Faktur negatif tidak dianggap Lunas dan nominal pembayarannya tetap sinkron antara detail & ringkasan
+    $this->getJson(route('v1.logistics.invoices.show', $negativeInvoice->id))
+        ->assertOk()
+        ->assertJsonPath('data.status', 'Belum Lunas')
+        ->assertJsonPath('data.paid_amount', -4000)
+        ->assertJsonPath('data.overpayment_amount', 0);
+
+    $this->getJson(route('v1.logistics.invoices.summary', ['search' => 'FKT-NEGATIVE-HIST']))
+        ->assertOk()
+        ->assertJsonPath('data.total_count', 1)
+        ->assertJsonPath('data.paid_count', 0)
+        ->assertJsonPath('data.unpaid_count', 1)
+        ->assertJsonPath('data.paid_amount', -4000)
+        ->assertJsonPath('data.overpayment_amount', 0);
+
+    // 6i. Pembayaran historis melebihi total (Rp7.000 pada faktur Rp5.000) konsisten antara detail & ringkasan + kelebihan bayar eksplisit
+    $overpaidInvoice = Editor::actAs($this->staff->id, fn (): Invoice => Invoice::create([
+        'nomor' => 'FKT-HIST-OVERPAY',
+        'id_supplier' => $supplier->id,
+        'tanggal' => '2026-12-14',
+        'jumlah' => 5000,
+        'diskon' => 0,
+        'ppn' => 0,
+        'total' => 5000,
+        'lunas' => 1,
+        'jatuh_tempo' => null,
+        'tanggal_lunas' => '2026-12-14',
+        'jumlah_bayar' => 7000,
+        'status' => 1,
+    ]));
+
+    $this->getJson(route('v1.logistics.invoices.show', $overpaidInvoice->id))
+        ->assertOk()
+        ->assertJsonPath('data.status', 'Lunas')
+        ->assertJsonPath('data.total_amount', 5000)
+        ->assertJsonPath('data.paid_amount', 7000)
+        ->assertJsonPath('data.remaining_amount', 0)
+        ->assertJsonPath('data.overpayment_amount', 2000);
+
+    $this->getJson(route('v1.logistics.invoices.summary', ['search' => 'FKT-HIST-OVERPAY']))
+        ->assertOk()
+        ->assertJsonPath('data.total_count', 1)
+        ->assertJsonPath('data.total_amount', 5000)
+        ->assertJsonPath('data.paid_count', 1)
+        ->assertJsonPath('data.paid_amount', 7000)
+        ->assertJsonPath('data.unpaid_count', 0)
+        ->assertJsonPath('data.unpaid_amount', 0)
+        ->assertJsonPath('data.overpayment_amount', 2000);
 });

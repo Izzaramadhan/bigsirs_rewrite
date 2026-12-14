@@ -332,6 +332,10 @@ const handlePaymentSubmit = () => {
                       {{ formatRupiah(invoice.remainingAmount ?? Math.max(0, invoice.totalAmount - invoice.paidAmount)) }}
                     </span>
                   </div>
+                  <div v-if="(invoice.overpaymentAmount ?? 0) > 0" class="summary-line">
+                    <span>Kelebihan Bayar</span>
+                    <span class="font-semibold text-primary">{{ formatRupiah(invoice.overpaymentAmount) }}</span>
+                  </div>
                 </div>
               </div>
             </div>

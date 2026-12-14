@@ -13,7 +13,9 @@ return new class extends Migration
         }
 
         DB::table('lgs_faktur')
-            ->whereRaw('ROUND(COALESCE(total, 0), 2) <= 0')
+            ->where('status', 1)
+            ->whereNull('deleted_at')
+            ->whereRaw('ROUND(COALESCE(total, 0), 2) = 0')
             ->where(static function ($query): void {
                 $query->where('lunas', '!=', 1)->orWhereNull('lunas');
             })
