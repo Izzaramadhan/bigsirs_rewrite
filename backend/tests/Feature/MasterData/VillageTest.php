@@ -1,6 +1,5 @@
 <?php
 
-use App\Enums\DeletedMarker;
 use App\Models\MasterData\District;
 use App\Models\MasterData\Province;
 use App\Models\MasterData\Regency;
@@ -85,7 +84,7 @@ it('menambah, membaca, mengubah, dan mengarsipkan kelurahan dengan audit SIMRS',
         'kode_kelurahan' => 'KEL-1',
         'status' => 1,
         'id_user' => $this->staff->id,
-        'deleted_at' => DeletedMarker::ZERO,
+        'deleted_at' => null,
     ]);
 
     if (DB::connection()->getDriverName() === 'mysql') {
@@ -124,7 +123,7 @@ it('menambah, membaca, mengubah, dan mengarsipkan kelurahan dengan audit SIMRS',
     $this->getJson(route('v1.master-data.villages.show', $route))->assertNotFound();
     $this->getJson(route('v1.master-data.villages.index'))->assertOk()->assertJsonCount(0, 'data');
     $this->assertDatabaseHas('ref_kelurahan', ['id' => $id, 'status' => 0, 'id_user' => $this->staff->id]);
-    expect(DB::table('ref_kelurahan')->where('id', $id)->value('deleted_at'))->not->toBe(DeletedMarker::ZERO);
+    expect(DB::table('ref_kelurahan')->where('id', $id)->value('deleted_at'))->not->toBeNull();
 
     if (DB::connection()->getDriverName() === 'mysql') {
         expect(DB::table('ref_wilayah')->where('id_kelurahan', $id)->exists())->toBeFalse();

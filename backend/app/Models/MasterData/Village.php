@@ -2,6 +2,7 @@
 
 namespace App\Models\MasterData;
 
+use App\Enums\DeletedMarker;
 use App\Models\Concerns\HasDeletedMarker;
 use App\Models\Concerns\TracksEditor;
 use App\Models\Contracts\MarksDeletedRows;
@@ -25,6 +26,11 @@ final class Village extends Model implements MarksDeletedRows
     use HasDeletedMarker, TracksEditor;
 
     public const MENU_LINK = 'masterdata/kelurahan/';
+
+    public function deletedMarker(): DeletedMarker
+    {
+        return DeletedMarker::Null;
+    }
 
     /** @return array<string, string> */
     protected function casts(): array

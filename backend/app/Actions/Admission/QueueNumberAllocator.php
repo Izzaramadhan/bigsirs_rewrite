@@ -11,6 +11,7 @@ use App\Models\MasterData\DoctorSchedule;
 use App\Models\Scopes\NotDeletedScope;
 use DateTimeImmutable;
 use DateTimeZone;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
@@ -313,11 +314,19 @@ final class QueueNumberAllocator
         END";
     }
 
-    /** @return array<int, string> */
-    public static function detailRelations(): array
+    /** @return array<int|string, string|\Closure> */
+    public static function detailRelations(bool $includeArchivedPatient = false): array
     {
         return [
-            'patient:id,id_mpi,id_jenis_asuransi,no_bpjs,no_rm,alergi,ket_alergi,fast_track,type,status,deleted_at',
+            'patient' => static function (BelongsTo $patient) use ($includeArchivedPatient): void {
+                $patient->select([
+                    'id', 'id_mpi', 'id_jenis_asuransi', 'no_bpjs', 'no_rm', 'alergi', 'ket_alergi',
+                    'fast_track', 'type', 'status', 'deleted_at',
+                ]);
+                if ($includeArchivedPatient) {
+                    $patient->withoutGlobalScope(NotDeletedScope::class);
+                }
+            },
             'patient.person:id,no_ktp,nama,tempat_lahir,tgl_lahir,gender,no_hp,alamat,ihs_id,hak_kelas,nama_keluarga_dekat,hubungan_keluarga_dekat,nohp_keluarga_dekat,alamat_keluarga_dekat,deleted_at',
             'patient.guarantor:id,jenis_asuransi,type,kode',
             'guarantor:id,jenis_asuransi,type,kode',

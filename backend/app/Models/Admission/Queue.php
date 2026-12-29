@@ -13,6 +13,7 @@ use App\Models\Registration\Patient;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Table;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -81,8 +82,17 @@ final class Queue extends Model implements MarksDeletedRows
             'created_at' => 'datetime',
             'updated_at' => 'datetime',
             'deleted_at' => 'datetime',
-            'status' => ActiveFlag::class,
         ];
+    }
+
+    /** @return Attribute<ActiveFlag, ActiveFlag|string|int> */
+    protected function status(): Attribute
+    {
+        // Status 2 milik SIMRS lama tetap tersimpan sampai ada perubahan status eksplisit.
+        return Attribute::make(
+            get: static fn ($value) => (string) $value === '1' ? ActiveFlag::Active : ActiveFlag::Inactive,
+            set: static fn ($value) => $value instanceof ActiveFlag ? $value->value : (string) $value,
+        )->withoutObjectCaching();
     }
 
     /** @return BelongsTo<Admission, $this> */

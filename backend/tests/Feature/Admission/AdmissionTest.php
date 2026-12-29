@@ -458,6 +458,22 @@ it('mencegah kunjungan ganda aktif, tagihan belum lunas, dokter di luar jadwal, 
     $this->getJson(route('v1.admissions.show', ['admission' => 999999]))->assertNotFound();
 });
 
+it('membuka riwayat admisi tanpa mengaktifkan kembali pasien yang diarsipkan', function () {
+    Auth::signIn($this->staff, menus: [Admission::MENU_LINK]);
+    $id = $this->postJson(route('v1.admissions.store'), admissionPayload([
+        'patient_id' => $this->patientA->id,
+        'polyclinic_id' => $this->polyUmum->id,
+        'doctor_id' => $this->doctorA->id,
+        'guarantor_id' => $this->umum->id,
+        'admission_date' => '2026-12-14',
+    ]))->assertCreated()->json('data.id');
+
+    $this->patientA->delete();
+    $this->getJson(route('v1.admissions.show', ['admission' => $id]))
+        ->assertOk()->assertJsonPath('data.patient_id', $this->patientA->id);
+    expect(Patient::find($this->patientA->id))->toBeNull();
+});
+
 it('memperbarui admisi dan visit yang sama tanpa membuat kunjungan baru serta menerapkan kunci pelayanan dan pembatalan', function () {
     Auth::signIn($this->staff, menus: [Admission::MENU_LINK]);
 

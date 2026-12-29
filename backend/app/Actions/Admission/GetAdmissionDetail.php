@@ -12,7 +12,7 @@ final class GetAdmissionDetail
     {
         $admission = Admission::query()
             ->with([
-                ...QueueNumberAllocator::detailRelations(),
+                ...QueueNumberAllocator::detailRelations(includeArchivedPatient: true),
                 'visits:id,id_admisi,status_dilayani,cek_farmasi,cek_billing,waktu_selesai_periksa,status,deleted_at',
             ])
             ->whereKey($admissionId)
