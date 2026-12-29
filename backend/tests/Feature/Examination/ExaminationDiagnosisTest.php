@@ -191,6 +191,7 @@ it('mengelola CRUD diagnosis ICD-10 dengan aturan Primer, duplikasi, odontogram,
         ->assertJsonPath('data.jenis_diagnosis', 'kerja');
 
     $primerId = $createPrimer->json('data.id');
+    $this->assertDatabaseHas('trx_diagnosa', ['id' => $primerId, 'jumlah' => 1]);
 
     // 2. Tolak duplikasi kode sama di visit sama
     $this->postJson("/api/v1/examinations/{$this->visitOne->id}/diagnoses", [
