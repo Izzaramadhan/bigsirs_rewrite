@@ -20,6 +20,9 @@ const router = createRouter({
     { path: '/master-data/bed/rooms', name: 'rooms', component: { template: '<div>Rooms</div>' } },
     { path: '/master-data/bed/beds', name: 'beds', component: { template: '<div>Beds</div>' } },
     { path: '/master-data/bed/room-classes', name: 'room-classes', component: { template: '<div>Room Classes</div>' } },
+    { path: '/pemeriksaan', name: 'clinical.examination', component: { template: '<div>Pemeriksaan</div>' } },
+    { path: '/farmasi', name: 'clinical.pharmacy', component: { template: '<div>Farmasi</div>' } },
+    { path: '/billing', name: 'clinical.billing', component: { template: '<div>Billing</div>' } },
     { path: '/master-data/bed/sirs-availability', name: 'sirs-bed-availability', component: { template: '<div>SIRS Bed Availability</div>' } },
   ],
 });
@@ -475,6 +478,42 @@ describe('AppSidebar.vue', () => {
     const sirsLink = wrapper.findAll('.nested-submenu-link').find(l => l.text().trim() === 'Ketersediaan Bed SIRS');
     expect(sirsLink).toBeDefined();
     expect(sirsLink.classes()).toContain('nested-submenu-link--active');
+  });
+
+  it('activates Farmasi link between Pemeriksaan and Billing Rawat Jalan and highlights active /farmasi route', async () => {
+    const pinia = createPinia();
+    const { useAuthStore } = await import('@/stores/auth');
+    const authStore = useAuthStore(pinia);
+    authStore.session = {
+      user: { id: 1, nama: 'Admin' },
+      menus: [
+        { link: 'pemeriksaan/' },
+        { link: 'billing/' },
+      ],
+    };
+
+    await router.push('/farmasi');
+
+    const wrapper = mount(AppSidebar, {
+      global: { plugins: [router, pinia] },
+    });
+    await flushPromises();
+
+    const firstGroup = wrapper.find('.nav-list');
+    const linkNames = firstGroup.findAll('.nav-link').map((el) => el.text().trim());
+    const examIndex = linkNames.indexOf('Pemeriksaan');
+    const pharmacyIndex = linkNames.indexOf('Farmasi');
+    const billingIndex = linkNames.indexOf('Billing Rawat Jalan');
+
+    expect(examIndex).toBeGreaterThan(-1);
+    expect(pharmacyIndex).toBe(examIndex + 1);
+    expect(billingIndex).toBe(pharmacyIndex + 1);
+
+    const pharmacyLink = firstGroup.findAll('a.nav-link').find((l) => l.text().trim() === 'Farmasi');
+    expect(pharmacyLink).toBeDefined();
+    expect(pharmacyLink.attributes('href')).toBe('/farmasi');
+    expect(pharmacyLink.classes()).toContain('nav-link--active');
+    expect(pharmacyLink.classes()).not.toContain('nav-link--disabled');
   });
 });
 

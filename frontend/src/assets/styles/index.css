@@ -28,3 +28,6 @@
 @source '../../views/billing/{BillingView,BillingOrderView}.vue';
 @source '../../views/billing/components/{BillingDailyListCard,BillingFiltersCard,BillingDetailModal,BillingOrderCategoryTab,BillingOrdersTab,BillingPaymentModal,BillingReceiptModal,BillingVerifyModal}.vue';
 @source '../../composables/billing/billing.helpers.js';
+@source '../../views/pharmacy/PharmacyView.vue';
+@source '../../views/pharmacy/components/{PharmacyFiltersBar,PharmacyListCard,PharmacyOrderDetailModal,PharmacyActionPreviewModal}.vue';
+@source '../../composables/pharmacy/pharmacy.helpers.js';
