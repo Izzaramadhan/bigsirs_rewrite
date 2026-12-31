@@ -29,5 +29,5 @@
 @source '../../views/billing/components/{BillingDailyListCard,BillingFiltersCard,BillingDetailModal,BillingOrderCategoryTab,BillingOrdersTab,BillingPaymentModal,BillingReceiptModal,BillingVerifyModal}.vue';
 @source '../../composables/billing/billing.helpers.js';
 @source '../../views/pharmacy/{PharmacyView,PharmacyExaminationView}.vue';
-@source '../../views/pharmacy/components/{PharmacyFiltersBar,PharmacyListCard,PharmacyActionPreviewModal,PharmacySearchableSelect,PharmacyDocumentPreviewModal}.vue';
+@source '../../views/pharmacy/components/{PharmacyFiltersBar,PharmacyListCard,PharmacyActionPreviewModal,PharmacySearchableSelect,PharmacyDocumentPreviewModal,PharmacyDispenseModal}.vue';
 @source '../../composables/pharmacy/{pharmacy.helpers,pharmacy.store}.js';

@@ -43,6 +43,40 @@ export const mockPharmacyStaff = {
     { id: 'AA-002', name: 'Larasati Dewi, A.Md.Farm.', license: 'SIPTTK-3273/002' },
     { id: 'AA-003', name: 'Fajar Nugraha, A.Md.Farm.', license: 'SIPTTK-3273/003' },
   ],
+  dispensingStaff: [
+    {
+      id: 'DISP-001',
+      name: 'Nadia Safitri, S.Farm., Apt.',
+      role: 'Petugas Penyerahan Obat',
+      userId: null,
+      employeeId: null,
+      username: null,
+    },
+    {
+      id: 'DISP-002',
+      name: 'Rizal Pratama, A.Md.Farm.',
+      role: 'Petugas Penyerahan Obat',
+      userId: null,
+      employeeId: null,
+      username: null,
+    },
+    {
+      id: 'DISP-003',
+      name: 'Dewi Anggraini, S.Farm.',
+      role: 'Petugas Penyerahan Obat',
+      userId: null,
+      employeeId: null,
+      username: null,
+    },
+    {
+      id: 'DISP-004',
+      name: 'Budi Santoso, A.Md.Farm.',
+      role: 'Petugas Penyerahan Obat',
+      userId: null,
+      employeeId: null,
+      username: null,
+    },
+  ],
 }
 
 export const mockPharmacySignas = [
@@ -362,6 +396,9 @@ function normalizeOrderDefaults(order) {
       order.assistantPharmacistId !== undefined ? order.assistantPharmacistId : '',
     assistantPharmacistName:
       order.assistantPharmacistName !== undefined ? order.assistantPharmacistName : '',
+    dispensingStaffId: order.dispensingStaffId !== undefined ? order.dispensingStaffId : '',
+    dispensingStaffName: order.dispensingStaffName !== undefined ? order.dispensingStaffName : '',
+    dispensedAt: order.dispensedAt !== undefined ? order.dispensedAt : '',
     history: Array.isArray(order.history) ? order.history : [],
     ...order,
     prescriptions,
@@ -784,6 +821,9 @@ export function createMockPharmacyOrders(referenceDate = new Date()) {
       assistantPharmacistId: '',
       assistantPharmacistName: '',
       dispensingStatus: 'Sudah diserahkan',
+      dispensingStaffId: 'DISP-002',
+      dispensingStaffName: 'Rizal Pratama, A.Md.Farm.',
+      dispensedAt: `${today} 09:15:20`,
       prescriptionStatus: 'Selesai',
       visitNote: 'Terapi simptomatik dengan penanda klaim historis.',
       prescriptions: [
@@ -1303,6 +1343,9 @@ export function createMockPharmacyOrders(referenceDate = new Date()) {
       clinic: 'Poliklinik Penyakit Dalam',
       doctor: 'dr. Hendra Wijaya, Sp.PD',
       dispensingStatus: 'Sudah diserahkan',
+      dispensingStaffId: 'DISP-002',
+      dispensingStaffName: 'Rizal Pratama, A.Md.Farm.',
+      dispensedAt: `${today} 09:15:20`,
       prescriptionStatus: 'Selesai',
       visitNote: 'Kunjungan bulan lalu untuk pengisian obat rutin.',
       prescriptions: [

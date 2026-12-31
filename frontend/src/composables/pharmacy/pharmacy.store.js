@@ -1,7 +1,9 @@
 import { reactive, ref } from 'vue'
-import { createMockPharmacyOrders } from '@/mocks/pharmacy'
+import { createMockPharmacyOrders, mockPharmacyStaff } from '@/mocks/pharmacy'
 import {
   clonePharmacyData,
+  DISPENSING_STATUS,
+  formatLocalDateTimeNow,
   PHARMACY_PER_PAGE_OPTIONS,
   PHARMACY_STATUS,
   todayIsoDate,
@@ -155,6 +157,80 @@ export function savePharmacyOrderExamination(orderId, payload, options = {}) {
   sharedOrders.value.splice(idx, 1, updated)
   persistOrderOverride(updated)
   return clonePharmacyData(updated)
+}
+
+/**
+ * Mencatat penyerahan obat untuk satu order berdasarkan ID tanpa menimpa
+ * apoteker/asisten pemeriksa, isi resep, racikan, harga, atau status resep.
+ *
+ * @param {string} orderId
+ * @param {string} staffId
+ * @param {{ dispensingStaffList?: Array<Record<string, any>>, referenceDate?: Date }} [options]
+ * @returns {{ ok: true, order: Record<string, any> } | { ok: false, error: string, alreadyDispensed?: boolean, latestOrder?: Record<string, any> }}
+ */
+export function savePharmacyOrderDispensing(orderId, staffId, options = {}) {
+  const list = ensurePharmacyOrdersLoaded()
+  const idx = list.findIndex((item) => String(item.id) === String(orderId))
+  if (idx === -1) {
+    return {
+      ok: false,
+      error: `Order resep ${orderId || ''} tidak ditemukan di penyimpanan simulasi.`,
+    }
+  }
+
+  const current = list[idx]
+
+  if (current.dispensingStatus === DISPENSING_STATUS.SUDAH_DISERAHKAN) {
+    return {
+      ok: false,
+      alreadyDispensed: true,
+      latestOrder: clonePharmacyData(current),
+      error: 'Penyerahan obat untuk order ini sudah tercatat dan tidak dapat disimpan ulang.',
+    }
+  }
+
+  if (current.prescriptionStatus !== PHARMACY_STATUS.SELESAI) {
+    return {
+      ok: false,
+      latestOrder: clonePharmacyData(current),
+      error: `Penyerahan obat hanya dapat disimpan apabila status resep sudah ${PHARMACY_STATUS.SELESAI}.`,
+    }
+  }
+
+  const staffCatalog = Array.isArray(options.dispensingStaffList)
+    ? options.dispensingStaffList
+    : mockPharmacyStaff.dispensingStaff
+
+  const trimmedStaffId = String(staffId ?? '').trim()
+  if (!trimmedStaffId) {
+    return {
+      ok: false,
+      error: 'Petugas wajib dipilih.',
+    }
+  }
+
+  const chosenStaff = staffCatalog.find((s) => String(s?.id) === trimmedStaffId)
+  if (!chosenStaff) {
+    return {
+      ok: false,
+      error: 'Petugas penyerahan obat yang dipilih tidak valid atau sudah tidak tersedia.',
+    }
+  }
+
+  const updated = clonePharmacyData({
+    ...current,
+    dispensingStatus: DISPENSING_STATUS.SUDAH_DISERAHKAN,
+    dispensingStaffId: String(chosenStaff.id),
+    dispensingStaffName: String(chosenStaff.name),
+    dispensedAt: formatLocalDateTimeNow(options.referenceDate || new Date()),
+  })
+
+  sharedOrders.value.splice(idx, 1, updated)
+  persistOrderOverride(updated)
+  return {
+    ok: true,
+    order: clonePharmacyData(updated),
+  }
 }
 
 export function getSharedPharmacyListState(referenceDate = new Date()) {

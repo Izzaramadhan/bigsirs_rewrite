@@ -278,6 +278,15 @@ onBeforeUnmount(() => {
   window.removeEventListener('scroll', handleViewportChange, true)
 })
 
+const listSectionRef = ref(null)
+
+function focusListArea() {
+  const target = listSectionRef.value?.querySelector('#pharmacy-search-input') || listSectionRef.value
+  target?.focus?.()
+}
+
+defineExpose({ focusListArea })
+
 const emptyStateConfig = computed(() => {
   if (props.hasSearchCriteria) {
     return {
@@ -297,7 +306,7 @@ const emptyStateConfig = computed(() => {
 </script>
 
 <template>
-  <section class="min-w-0 rounded-xl border border-line bg-surface">
+  <section ref="listSectionRef" tabindex="-1" class="min-w-0 rounded-xl border border-line bg-surface outline-none">
     <header class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-line px-4 py-4 sm:px-5">
       <div class="flex min-w-0 flex-wrap items-center gap-2.5">
         <h2 class="m-0 text-base font-bold text-fg">{{ panelTitle }}</h2>

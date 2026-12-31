@@ -48,6 +48,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  portal: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 const emit = defineEmits(['update:modelValue'])
@@ -57,6 +61,8 @@ const searchQuery = ref('')
 const rootRef = ref(null)
 const triggerRef = ref(null)
 const searchInputRef = ref(null)
+const listboxRef = ref(null)
+const portalStyle = ref({})
 
 const normalizedOptions = computed(() =>
   (Array.isArray(props.options) ? props.options : []).map((opt) =>
@@ -87,6 +93,22 @@ const filteredOptions = computed(() => {
   )
 })
 
+function updatePortalPosition() {
+  if (!props.portal || !triggerRef.value) return
+  const rect = triggerRef.value.getBoundingClientRect()
+  const viewportHeight = window.innerHeight || 768
+  const spaceBelow = viewportHeight - rect.bottom
+  const openUpwards = spaceBelow < 220 && rect.top > spaceBelow
+
+  portalStyle.value = {
+    left: `${Math.max(8, rect.left)}px`,
+    width: `${Math.max(200, rect.width)}px`,
+    ...(openUpwards
+      ? { bottom: `${Math.max(8, viewportHeight - rect.top + 6)}px` }
+      : { top: `${Math.max(8, rect.bottom + 6)}px` }),
+  }
+}
+
 function closeDropdown({ restoreFocus = false } = {}) {
   isOpen.value = false
   searchQuery.value = ''
@@ -101,9 +123,16 @@ function toggleDropdown() {
     closeDropdown()
     return
   }
+  updatePortalPosition()
   isOpen.value = true
   nextTick(() => searchInputRef.value?.focus?.())
 }
+
+function focusTrigger() {
+  triggerRef.value?.focus?.()
+}
+
+defineExpose({ focusTrigger })
 
 function selectOption(opt) {
   if (props.disabled) return
@@ -119,7 +148,9 @@ function clearSelection() {
 
 function handleDocumentClick(event) {
   if (!isOpen.value) return
-  if (rootRef.value && !rootRef.value.contains(event.target)) {
+  const inRoot = rootRef.value && rootRef.value.contains(event.target)
+  const inListbox = listboxRef.value && listboxRef.value.contains(event.target)
+  if (!inRoot && !inListbox) {
     closeDropdown()
   }
 }
@@ -134,10 +165,16 @@ function handleKeydown(event) {
 
 onMounted(() => {
   document.addEventListener('click', handleDocumentClick)
+  if (props.portal) {
+    window.addEventListener('resize', updatePortalPosition)
+    window.addEventListener('scroll', updatePortalPosition, true)
+  }
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleDocumentClick)
+  window.removeEventListener('resize', updatePortalPosition)
+  window.removeEventListener('scroll', updatePortalPosition, true)
 })
 </script>
 
@@ -190,8 +227,63 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <Teleport v-if="portal" to="body">
+      <div
+        v-if="isOpen && !disabled"
+        ref="listboxRef"
+        data-modal-portal-focus
+        role="listbox"
+        :aria-label="`Daftar ${label}`"
+        class="fixed z-60 rounded-xl border border-line bg-surface p-2 shadow-xl"
+        :style="portalStyle"
+        @keydown="handleKeydown"
+      >
+        <div class="relative mb-2">
+          <Search
+            class="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-fg-muted"
+            aria-hidden="true"
+          />
+          <input
+            ref="searchInputRef"
+            v-model="searchQuery"
+            type="text"
+            autocomplete="off"
+            :placeholder="searchPlaceholder"
+            :aria-label="`Cari ${label}`"
+            :class="[fieldControlClass({ withIcon: true }), 'py-1.5 text-xs']"
+          />
+        </div>
+
+        <div class="max-h-52 overflow-y-auto">
+          <p v-if="filteredOptions.length === 0" class="px-2.5 py-3 text-center text-xs text-fg-muted">
+            {{ emptyText }}
+          </p>
+          <button
+            v-for="opt in filteredOptions"
+            :key="opt.value"
+            type="button"
+            role="option"
+            :aria-selected="selectedOption?.value === opt.value ? 'true' : 'false'"
+            class="flex w-full cursor-pointer flex-col rounded-lg border-0 px-2.5 py-2 text-left text-xs transition-colors"
+            :class="
+              selectedOption?.value === opt.value
+                ? 'bg-primary-subtle font-semibold text-primary-strong'
+                : 'bg-transparent text-fg hover:bg-canvas'
+            "
+            @click="selectOption(opt)"
+          >
+            <span>{{ opt.label }}</span>
+            <span v-if="opt.sublabel" class="mt-0.5 text-[11px] font-normal text-fg-muted">
+              {{ opt.sublabel }}
+            </span>
+          </button>
+        </div>
+      </div>
+    </Teleport>
+
     <div
-      v-if="isOpen && !disabled"
+      v-else-if="isOpen && !disabled"
+      ref="listboxRef"
       role="listbox"
       :aria-label="`Daftar ${label}`"
       class="absolute z-40 mt-1.5 w-full rounded-xl border border-line bg-surface p-2 shadow-lg"

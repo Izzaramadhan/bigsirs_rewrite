@@ -2,11 +2,15 @@
 import { nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import BasePageHeader from '@/components/ui/BasePageHeader.vue'
+import { useToast } from '@/composables/core/useToast'
+import { findPharmacyOrderById } from '@/composables/pharmacy/pharmacy.store'
 import { usePharmacy } from '@/composables/usePharmacy'
 import PharmacyActionPreviewModal from './components/PharmacyActionPreviewModal.vue'
+import PharmacyDispenseModal from './components/PharmacyDispenseModal.vue'
 import PharmacyListCard from './components/PharmacyListCard.vue'
 
 const router = useRouter()
+const toast = useToast()
 
 const {
   loading,
@@ -33,7 +37,9 @@ const {
 const selectedOrder = ref(null)
 const previewActionType = ref('')
 const isPreviewModalOpen = ref(false)
+const isDispenseModalOpen = ref(false)
 const lastTriggerElement = ref(null)
+const listCardRef = ref(null)
 
 onMounted(() => {
   loadOrders()
@@ -52,9 +58,18 @@ function handleSelectAction({ actionType, order, triggerEl }) {
     return
   }
 
-  selectedOrder.value = order
+  const latestOrder = findPharmacyOrderById(order.id) || order
+  selectedOrder.value = latestOrder
   lastTriggerElement.value = triggerEl || document.activeElement || null
 
+  if (actionType === 'dispense') {
+    isPreviewModalOpen.value = false
+    previewActionType.value = ''
+    isDispenseModalOpen.value = true
+    return
+  }
+
+  isDispenseModalOpen.value = false
   previewActionType.value = actionType
   isPreviewModalOpen.value = true
 }
@@ -63,7 +78,11 @@ function restoreTriggerFocus() {
   const trigger = lastTriggerElement.value
   lastTriggerElement.value = null
   nextTick(() => {
-    trigger?.focus?.()
+    if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
+      trigger.focus()
+      return
+    }
+    listCardRef.value?.focusListArea?.()
   })
 }
 
@@ -71,6 +90,21 @@ function closePreviewModal() {
   isPreviewModalOpen.value = false
   previewActionType.value = ''
   restoreTriggerFocus()
+}
+
+function closeDispenseModal() {
+  isDispenseModalOpen.value = false
+  restoreTriggerFocus()
+}
+
+function handleDispenseSaved() {
+  isDispenseModalOpen.value = false
+  toast.success('Penyerahan obat tersimpan di simulasi.')
+  restoreTriggerFocus()
+}
+
+function handleRefreshDispensedOrder(latestOrder) {
+  selectedOrder.value = latestOrder
 }
 </script>
 
@@ -83,6 +117,7 @@ function closePreviewModal() {
     />
 
     <PharmacyListCard
+      ref="listCardRef"
       :panel-title="panelTitle"
       :orders="paginatedOrders"
       :meta="meta"
@@ -110,6 +145,14 @@ function closePreviewModal() {
       :action-type="previewActionType"
       :order="selectedOrder"
       @close="closePreviewModal"
+    />
+
+    <PharmacyDispenseModal
+      :open="isDispenseModalOpen"
+      :order="selectedOrder"
+      @close="closeDispenseModal"
+      @saved="handleDispenseSaved"
+      @refresh-order="handleRefreshDispensedOrder"
     />
   </div>
 </template>

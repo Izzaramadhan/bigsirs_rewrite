@@ -6,6 +6,11 @@ export const PHARMACY_STATUS = {
   SELESAI: 'Selesai',
 }
 
+export const DISPENSING_STATUS = {
+  BELUM_DISERAHKAN: 'Belum diserahkan',
+  SUDAH_DISERAHKAN: 'Sudah diserahkan',
+}
+
 export const PHARMACY_STATUS_OPTIONS = [
   'Semua Status',
   PHARMACY_STATUS.PROSES,
@@ -135,6 +140,55 @@ export function formatTimeHMS(timeStr) {
 export function formatOrderDateTime(isoDate, timeStr) {
   if (!isoDate) return '—'
   return `${String(isoDate).slice(0, 10)} ${formatTimeHMS(timeStr)}`
+}
+
+/**
+ * Mengembalikan stempel waktu lokal saat ini dalam format `YYYY-MM-DD HH:mm:ss`.
+ *
+ * @param {Date} [referenceDate]
+ * @returns {string}
+ */
+export function formatLocalDateTimeNow(referenceDate = new Date()) {
+  const datePart = todayIsoDate(referenceDate)
+  const hours = String(referenceDate.getHours()).padStart(2, '0')
+  const minutes = String(referenceDate.getMinutes()).padStart(2, '0')
+  const seconds = String(referenceDate.getSeconds()).padStart(2, '0')
+  return `${datePart} ${hours}:${minutes}:${seconds}`
+}
+
+/**
+ * Mencocokkan pengguna simulasi yang sedang login ke daftar petugas penyerahan obat
+ * hanya apabila terdapat relasi terverifikasi (ID pegawai/user/username).
+ * Jika tidak cocok, mengembalikan string kosong.
+ *
+ * @param {Record<string, any>|null|undefined} user
+ * @param {Array<Record<string, any>>} dispensingStaffList
+ * @returns {string}
+ */
+export function resolveMatchedDispensingStaffId(user, dispensingStaffList = []) {
+  if (!user || !Array.isArray(dispensingStaffList) || dispensingStaffList.length === 0) {
+    return ''
+  }
+
+  const employeeId = user.employee_id ?? user.pegawai_id ?? user.id_pegawai ?? null
+  const userId = user.id ?? null
+  const username = user.username ? String(user.username).trim().toLowerCase() : ''
+
+  const matched = dispensingStaffList.find((staff) => {
+    if (!staff) return false
+    if (employeeId !== null && staff.employeeId && String(staff.employeeId) === String(employeeId)) {
+      return true
+    }
+    if (userId !== null && staff.userId !== null && staff.userId !== undefined && String(staff.userId) === String(userId)) {
+      return true
+    }
+    if (username && staff.username && String(staff.username).trim().toLowerCase() === username) {
+      return true
+    }
+    return false
+  })
+
+  return matched ? String(matched.id) : ''
 }
 
 /**

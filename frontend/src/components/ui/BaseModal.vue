@@ -26,6 +26,11 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  /** Menahan navigasi keyboard Tab/Shift+Tab tetap di dalam dialog modal. */
+  trapFocus: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 const emit = defineEmits(['close'])
@@ -40,8 +45,51 @@ function requestClose() {
   if (!props.persistent) emit('close')
 }
 
+function getFocusableElements() {
+  if (!panel.value) return []
+  const selector = [
+    'a[href]',
+    'button:not([disabled])',
+    'input:not([disabled])',
+    'select:not([disabled])',
+    'textarea:not([disabled])',
+    '[tabindex]:not([tabindex="-1"])',
+  ].join(', ')
+  const insidePanel = Array.from(panel.value.querySelectorAll(selector))
+  const openPortalElements = Array.from(
+    document.body.querySelectorAll(`[data-modal-portal-focus] ${selector}, [data-modal-portal-focus]`),
+  ).filter((el) => el.matches(selector))
+  return [...insidePanel, ...openPortalElements]
+}
+
 function handleKeydown(event) {
-  if (event.key === 'Escape') requestClose()
+  if (event.key === 'Escape') {
+    requestClose()
+    return
+  }
+
+  if (event.key === 'Tab' && props.trapFocus && props.open) {
+    const focusables = getFocusableElements()
+    if (focusables.length === 0) {
+      event.preventDefault()
+      panel.value?.focus()
+      return
+    }
+
+    const first = focusables[0]
+    const last = focusables[focusables.length - 1]
+    const active = document.activeElement
+
+    if (event.shiftKey) {
+      if (active === first || !focusables.includes(active)) {
+        event.preventDefault()
+        last.focus()
+      }
+    } else if (active === last || !focusables.includes(active)) {
+      event.preventDefault()
+      first.focus()
+    }
+  }
 }
 
 watch(
@@ -87,7 +135,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown))
         >
           <header class="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
             <div>
-              <h2 :id="titleId" class="text-lg font-semibold text-fg">{{ title }}</h2>
+              <h2 :id="titleId" class="text-lg font-semibold text-fg">
+                <slot name="title">{{ title }}</slot>
+              </h2>
               <p v-if="description" :id="descriptionId" class="mt-1 text-sm text-fg-muted">
                 {{ description }}
               </p>

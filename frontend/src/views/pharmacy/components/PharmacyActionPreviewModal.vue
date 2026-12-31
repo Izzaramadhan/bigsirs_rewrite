@@ -28,23 +28,11 @@ const props = defineProps({
 const emit = defineEmits(['close'])
 
 const ACTION_CONFIG = {
-  examine: {
-    title: 'Lakukan Pemeriksaan',
-    description: 'Pratinjau pemeriksaan resep Farmasi untuk order terpilih.',
-    notice:
-      'Alur Lakukan Pemeriksaan Farmasi masih berupa pratinjau simulasi tahap awal. Halaman ini belum mengubah status resep, mengurangi stok, atau memproses tagihan.',
-  },
   call_queue: {
     title: 'Pratinjau: Panggil Antrian Pasien',
     description: 'Simulasi pemanggilan antrean pasien di loket Farmasi.',
     notice:
       'Aksi Panggil Antrian Pasien masih berupa simulasi tahap awal. Sistem tidak memanggil pengeras suara, tidak mencatat status panggilan ke server, dan tidak mengubah status kunjungan.',
-  },
-  dispense: {
-    title: 'Pratinjau: Penyerahan Obat',
-    description: 'Simulasi dialog penyerahan obat kepada pasien.',
-    notice:
-      'Aksi Penyerahan Obat masih berupa simulasi tahap awal. Sistem tidak mengubah status penyerahan obat, tidak mengurangi stok farmasi, dan tidak meneruskan perubahan ke Billing karena aturan bisnis penyerahan dan penagihan masih menunggu konfirmasi kebijakan perusahaan.',
   },
   cancel_complete: {
     title: 'Pratinjau: Batal Selesai Farmasi',

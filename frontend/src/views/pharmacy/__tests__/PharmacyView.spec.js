@@ -256,10 +256,9 @@ describe('PharmacyView (Farmasi Pasien - Resep)', () => {
     })
     pushSpy.mockRestore()
 
-    // Uji 3 aksi pratinjau lainnya pada baris Selesai (Baris 1: RX-2026-0014)
+    // Uji 2 aksi pratinjau yang masih memakai modal pratinjau pada baris Selesai (Baris 1: RX-2026-0014)
     for (const [menuIndex, expectedHeading] of [
       [1, 'Pratinjau: Panggil Antrian Pasien'],
-      [2, 'Pratinjau: Penyerahan Obat'],
       [3, 'Pratinjau: Batal Selesai Farmasi'],
     ]) {
       await actionButtons[0].trigger('click')
@@ -276,6 +275,22 @@ describe('PharmacyView (Farmasi Pasien - Resep)', () => {
       await flushPromises()
       expect(document.activeElement).toBe(row1Trigger)
     }
+
+    // Uji aksi Penyerahan Obat pada baris Selesai (Baris 1: RX-2026-0014) -> membuka modal Penyerahan Obat
+    await actionButtons[0].trigger('click')
+    await flushPromises()
+    document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')[2].click()
+    await flushPromises()
+
+    expect(document.body.textContent).toContain('Penyerahan Obat')
+    expect(document.body.textContent).toContain('RX-2026-0014')
+    expect(document.body.textContent).toContain('Pilih petugas')
+    expect(document.body.querySelector('.btn-save-dispense')).not.toBeNull()
+    expect(document.body.querySelector('.btn-cancel-dispense')).not.toBeNull()
+
+    document.body.querySelector('.btn-cancel-dispense').click()
+    await flushPromises()
+    expect(document.activeElement).toBe(row1Trigger)
   })
 
   it('memperbarui daftar aksi secara reaktif saat status baris berubah tanpa reload dan membedakan dua order pasien yang sama', async () => {
