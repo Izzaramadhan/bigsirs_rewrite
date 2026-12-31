@@ -30,7 +30,6 @@ import BaseTextarea from '@/components/ui/BaseTextarea.vue'
 import { fieldControlClass } from '@/components/ui/fieldControlClass'
 import { useToast } from '@/composables/core/useToast'
 import {
-  computeCompoundPriceFromIngredients,
   computeItemSubtotal,
   formatIndonesianDateLong,
   formatOrderDateTime,
@@ -38,6 +37,8 @@ import {
   getPharmacyStatusTone,
   PHARMACY_DOCUMENT_GROUPS,
   PHARMACY_STATUS,
+  resolveCompoundPriceFromIngredients,
+  resolveItemSubtotal,
 } from '@/composables/pharmacy/pharmacy.helpers'
 import { usePharmacyExamination } from '@/composables/usePharmacyExamination'
 import { formatRupiah } from '@/utils/billingFormatters'
@@ -76,11 +77,13 @@ const {
   groupedItems,
   racikanForm,
   editingCompoundId,
+  selectedCompound,
   racikanSearchQuery,
   racikanWarehouseId,
   filteredRacikanMedicines,
   racikanComputedPrice,
   grandTotal,
+  isTotalCalculable,
   totalActiveCount,
   loadOrder,
   setDoctorById,
@@ -100,6 +103,7 @@ const {
   cancelEditCompound,
   submitRacikanForm,
   removeCompound,
+  selectCompoundForPreview,
   saveDraft,
   prepareComplete,
   confirmComplete,
@@ -130,6 +134,12 @@ watch(
       expandedCompoundIds.value = []
       isCatalogListVisible.value = false
       isRacikanCatalogVisible.value = false
+      activeDocumentTitle.value = ''
+      deleteItemTarget.value = null
+      deleteCompoundTarget.value = null
+      completeConfirmSummary.value = null
+      leaveConfirmOpen.value = false
+      pendingRouteTarget.value = null
       loadOrder(nextId)
     }
   },
@@ -161,29 +171,71 @@ onBeforeRouteLeave((to) => {
   return false
 })
 
-const doctorOptions = computed(() =>
-  staff.doctors.map((doc) => ({
+const doctorOptions = computed(() => {
+  const base = staff.doctors.map((doc) => ({
     id: doc.id,
     name: doc.name,
     sublabel: doc.specialization,
-  })),
-)
+  }))
+  const hasMatch = base.some((d) => String(d.id) === String(draft.doctorId))
+  if (draft.doctor && !hasMatch) {
+    base.unshift({
+      id: draft.doctorId || '__historical_doctor__',
+      name: draft.doctor,
+      sublabel: 'Data historis order',
+    })
+  }
+  return base
+})
 
-const pharmacistOptions = computed(() =>
-  staff.pharmacists.map((p) => ({
+const doctorSelectValue = computed(() => {
+  if (draft.doctorId) return draft.doctorId
+  return draft.doctor ? '__historical_doctor__' : ''
+})
+
+const pharmacistOptions = computed(() => {
+  const base = staff.pharmacists.map((p) => ({
     id: p.id,
     name: p.name,
     sublabel: p.license,
-  })),
-)
+  }))
+  const hasMatch = base.some((p) => String(p.id) === String(draft.pharmacistId))
+  if (draft.pharmacistName && !hasMatch) {
+    base.unshift({
+      id: draft.pharmacistId || '__historical_pharmacist__',
+      name: draft.pharmacistName,
+      sublabel: 'Data historis order',
+    })
+  }
+  return base
+})
 
-const assistantPharmacistOptions = computed(() =>
-  staff.assistantPharmacists.map((a) => ({
+const pharmacistSelectValue = computed(() => {
+  if (draft.pharmacistId) return draft.pharmacistId
+  return draft.pharmacistName ? '__historical_pharmacist__' : ''
+})
+
+const assistantPharmacistOptions = computed(() => {
+  const base = staff.assistantPharmacists.map((a) => ({
     id: a.id,
     name: a.name,
     sublabel: a.license,
-  })),
-)
+  }))
+  const hasMatch = base.some((a) => String(a.id) === String(draft.assistantPharmacistId))
+  if (draft.assistantPharmacistName && !hasMatch) {
+    base.unshift({
+      id: draft.assistantPharmacistId || '__historical_assistant__',
+      name: draft.assistantPharmacistName,
+      sublabel: 'Data historis order',
+    })
+  }
+  return base
+})
+
+const assistantSelectValue = computed(() => {
+  if (draft.assistantPharmacistId) return draft.assistantPharmacistId
+  return draft.assistantPharmacistName ? '__historical_assistant__' : ''
+})
 
 const formattedTtl = computed(() => {
   if (!sourceOrder.value) return '—'
@@ -218,14 +270,14 @@ const allergyPanelConfig = computed(() => {
   if (status === 'none') {
     return {
       variant: 'none',
-      containerClass: 'border-line bg-canvas text-fg',
-      text: 'Tidak ada alergi tercatat',
+      containerClass: 'border-line bg-canvas text-danger-strong',
+      text: 'TIDAK ADA',
     }
   }
   return {
     variant: 'unknown',
     containerClass: 'border-warning/35 bg-warning-subtle text-warning-strong',
-    text: 'Data alergi belum tersedia',
+    text: 'DATA ALERGI BELUM TERSEDIA',
   }
 })
 
@@ -261,11 +313,26 @@ function handleAddRacikanIngredient(medicine) {
 }
 
 function toggleCompoundDetail(compoundId) {
+  selectCompoundForPreview(compoundId)
   if (expandedCompoundIds.value.includes(compoundId)) {
     expandedCompoundIds.value = expandedCompoundIds.value.filter((id) => id !== compoundId)
   } else {
     expandedCompoundIds.value = [...expandedCompoundIds.value, compoundId]
   }
+}
+
+function formatReadOnlyCompoundPrice(compound) {
+  if (!compound) return 'Rp 0'
+  if (
+    compound.totalPrice !== undefined &&
+    compound.totalPrice !== null &&
+    compound.totalPrice !== '' &&
+    Number.isFinite(Number(compound.totalPrice))
+  ) {
+    return formatRupiah(compound.totalPrice)
+  }
+  const resolved = resolveCompoundPriceFromIngredients(compound.ingredients)
+  return resolved !== null ? formatRupiah(resolved) : 'Belum dapat dihitung'
 }
 
 function requestDeleteItem(item) {
@@ -354,21 +421,36 @@ async function handleConfirmComplete() {
 <template>
   <div class="flex min-w-0 flex-col gap-5">
     <BasePageHeader
-      title="Farmasi Pasien (Resep)"
-      description="Pemeriksaan resep pasien rawat jalan (mode simulasi lokal)."
-      :breadcrumbs="['Dashboard', 'Farmasi', 'List Resep Pasien']"
+      :title="isReadOnly ? 'Detail Pemeriksaan' : 'Farmasi Pasien (Resep)'"
+      :description="
+        isReadOnly
+          ? 'Rincian pemeriksaan resep pasien rawat jalan berstatus selesai (mode baca saja).'
+          : 'Pemeriksaan resep pasien rawat jalan (mode simulasi lokal).'
+      "
+      :breadcrumbs="
+        isReadOnly
+          ? ['Home', 'Data Farmasi Pasien', 'List Resep Pasien']
+          : ['Dashboard', 'Farmasi', 'List Resep Pasien']
+      "
     >
       <template #actions>
         <div v-if="sourceOrder" class="flex flex-wrap items-center gap-2">
           <span class="rounded-full border border-line bg-canvas px-3 py-1 font-mono text-xs font-semibold text-fg">
             {{ sourceOrder.id }}
           </span>
+          <span
+            v-if="isReadOnly"
+            class="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold"
+            :class="getPharmacyBadgeClass(getPharmacyStatusTone(sourceOrder.prescriptionStatus))"
+          >
+            {{ sourceOrder.prescriptionStatus }}
+          </span>
           <span class="rounded-full border border-primary/25 bg-primary-subtle px-3 py-1 text-xs font-medium text-primary-strong">
             Data simulasi
           </span>
           <span
             v-if="isReadOnly"
-            class="rounded-full border border-success/25 bg-success-subtle px-3 py-1 text-xs font-semibold text-success-strong"
+            class="rounded-full border border-line bg-canvas px-3 py-1 text-xs font-semibold text-fg-muted"
           >
             Mode Baca Saja
           </span>
@@ -386,7 +468,7 @@ async function handleConfirmComplete() {
     <div v-else-if="notFound || loadError" class="rounded-xl border border-line bg-surface p-8 shadow-sm">
       <BaseEmptyState
         :icon="FileText"
-        title="Order Resep Tidak Ditemukan"
+        title="Order resep tidak ditemukan"
         :description="
           loadError ||
           `Data order dengan ID '${orderIdParam}' tidak ditemukan di daftar resep simulasi.`
@@ -420,31 +502,31 @@ async function handleConfirmComplete() {
         </div>
 
         <dl class="grid grid-cols-1 gap-x-8 gap-y-2.5 text-sm md:grid-cols-2">
-          <div class="flex flex-col gap-0.5 sm:flex-row sm:gap-3">
+          <div class="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:gap-3">
             <dt class="w-36 shrink-0 text-fg-muted">No. RM</dt>
-            <dd class="font-mono font-semibold text-fg">{{ sourceOrder.medicalRecordNumber || '—' }}</dd>
+            <dd class="min-w-0 break-words font-mono font-semibold text-fg">{{ sourceOrder.medicalRecordNumber || '—' }}</dd>
           </div>
-          <div class="flex flex-col gap-0.5 sm:flex-row sm:gap-3">
+          <div class="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:gap-3">
             <dt class="w-36 shrink-0 text-fg-muted">Nama</dt>
-            <dd class="font-semibold text-fg">
+            <dd class="min-w-0 break-words font-semibold text-fg">
               {{ sourceOrder.patientName || '—' }} ({{ sourceOrder.gender || '—' }})
             </dd>
           </div>
-          <div class="flex flex-col gap-0.5 sm:flex-row sm:gap-3">
+          <div class="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:gap-3">
             <dt class="w-36 shrink-0 text-fg-muted">TTL</dt>
-            <dd class="text-fg">{{ formattedTtl }}</dd>
+            <dd class="min-w-0 break-words text-fg">{{ formattedTtl }}</dd>
           </div>
-          <div class="flex flex-col gap-0.5 sm:flex-row sm:gap-3">
+          <div class="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:gap-3">
             <dt class="w-36 shrink-0 text-fg-muted">Jaminan</dt>
-            <dd class="font-medium text-fg">{{ formattedGuarantor }}</dd>
+            <dd class="min-w-0 break-words font-medium text-fg">{{ formattedGuarantor }}</dd>
           </div>
-          <div class="flex flex-col gap-0.5 sm:flex-row sm:gap-3 md:col-span-2">
+          <div class="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:gap-3 md:col-span-2">
             <dt class="w-36 shrink-0 text-fg-muted">Alamat Lengkap</dt>
-            <dd class="text-fg">{{ sourceOrder.address || '—' }}</dd>
+            <dd class="min-w-0 break-words text-fg">{{ sourceOrder.address || '—' }}</dd>
           </div>
-          <div class="flex flex-col gap-0.5 sm:flex-row sm:gap-3">
+          <div class="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:gap-3">
             <dt class="w-36 shrink-0 text-fg-muted">No. SEP</dt>
-            <dd class="font-mono text-fg">{{ sourceOrder.sepNumber || '—' }}</dd>
+            <dd class="min-w-0 break-all font-mono text-fg">{{ sourceOrder.sepNumber || '—' }}</dd>
           </div>
         </dl>
       </section>
@@ -469,7 +551,7 @@ async function handleConfirmComplete() {
         <Info v-else class="mt-0.5 size-5 shrink-0" aria-hidden="true" />
 
         <div class="flex flex-wrap items-baseline gap-2">
-          <span class="font-semibold uppercase">Alergi :</span>
+          <span class="font-semibold uppercase">ALERGI :</span>
           <span :class="{ 'font-semibold': allergyPanelConfig.variant === 'recorded' }">
             {{ allergyPanelConfig.text }}
           </span>
@@ -558,13 +640,14 @@ async function handleConfirmComplete() {
             >
               <PharmacySearchableSelect
                 id="exam-doctor-select"
-                :model-value="draft.doctorId"
+                :model-value="doctorSelectValue"
                 :options="doctorOptions"
                 label="Dokter Pengirim"
-                placeholder="Pilih dokter pengirim..."
+                :placeholder="isReadOnly ? '—' : 'Pilih dokter pengirim...'"
                 search-placeholder="Cari nama dokter..."
                 :disabled="isReadOnly"
                 :invalid="Boolean(fieldErrors.doctorId)"
+                wrap-label
                 @update:model-value="setDoctorById"
               />
             </BaseField>
@@ -596,13 +679,14 @@ async function handleConfirmComplete() {
             >
               <PharmacySearchableSelect
                 id="exam-pharmacist-select"
-                :model-value="draft.pharmacistId"
+                :model-value="pharmacistSelectValue"
                 :options="pharmacistOptions"
                 label="Apoteker"
-                placeholder="Pilih apoteker..."
+                :placeholder="isReadOnly ? '—' : 'Pilih apoteker...'"
                 search-placeholder="Cari nama apoteker..."
                 :disabled="isReadOnly"
                 :invalid="Boolean(fieldErrors.pharmacistId)"
+                wrap-label
                 @update:model-value="setPharmacistById"
               />
             </BaseField>
@@ -610,13 +694,14 @@ async function handleConfirmComplete() {
             <BaseField label="Asisten Apoteker" for-id="exam-assistant-select">
               <PharmacySearchableSelect
                 id="exam-assistant-select"
-                :model-value="draft.assistantPharmacistId"
+                :model-value="assistantSelectValue"
                 :options="assistantPharmacistOptions"
                 label="Asisten Apoteker"
-                placeholder="Pilih asisten apoteker (opsional)..."
+                :placeholder="isReadOnly ? '—' : 'Pilih asisten apoteker (opsional)...'"
                 search-placeholder="Cari asisten apoteker..."
                 clearable
                 :disabled="isReadOnly"
+                wrap-label
                 @update:model-value="setAssistantPharmacistById"
               />
             </BaseField>
@@ -775,7 +860,7 @@ async function handleConfirmComplete() {
               <template v-for="group in groupedItems" :key="group.date">
                 <tr class="bg-canvas/70">
                   <td colspan="9" class="px-3 py-2 text-xs font-semibold text-fg">
-                    {{ group.label }} (Total Harga : {{ formatRupiah(group.total) }})
+                    {{ group.label }} (Total Harga: {{ group.total !== null ? formatRupiah(group.total) : 'Belum dapat dihitung' }})
                   </td>
                 </tr>
                 <tr
@@ -795,6 +880,7 @@ async function handleConfirmComplete() {
                   <td class="px-3 py-2.5">
                     <div class="font-medium text-fg">{{ item.medicineName }}</div>
                     <div class="mt-0.5 text-xs text-fg-muted">
+                      <template v-if="item.strength">{{ item.strength }} · </template>
                       {{ item.unit }} · {{ item.warehouseName || 'Gudang Utama' }}
                     </div>
                     <div class="mt-1 flex flex-wrap gap-1">
@@ -811,7 +897,7 @@ async function handleConfirmComplete() {
                         Cancel
                       </span>
                       <span
-                        v-if="Number(item.qty) === 0"
+                        v-if="!isReadOnly && Number(item.qty) === 0"
                         class="inline-flex items-center rounded border border-warning/35 bg-warning-subtle px-1.5 py-0.5 text-[11px] font-semibold text-warning-strong"
                       >
                         Perlu ditinjau
@@ -826,31 +912,46 @@ async function handleConfirmComplete() {
                       placeholder="-- pilih --"
                       search-placeholder="Cari signa..."
                       :disabled="isReadOnly"
+                      wrap-label
                     />
                   </td>
                   <td class="px-3 py-2.5">
+                    <span v-if="isReadOnly" class="block pt-1 font-medium text-fg tabular-nums">
+                      {{ item.qty }}
+                    </span>
                     <input
+                      v-else
                       type="number"
                       min="0"
                       step="1"
                       :aria-label="`Jumlah ${item.medicineName}`"
                       :value="item.qty"
-                      :disabled="isReadOnly"
                       :class="fieldControlClass({ extra: 'w-20 px-2.5 text-right tabular-nums' })"
                       @input="updateItemQuantity(item.id, $event.target.value)"
                     />
                   </td>
                   <td class="px-3 py-3 font-mono text-xs whitespace-nowrap text-fg tabular-nums">
-                    {{ formatRupiah(item.price) }}
+                    {{
+                      item.price !== null && item.price !== undefined
+                        ? formatRupiah(item.price)
+                        : '—'
+                    }}
                   </td>
                   <td class="px-3 py-3 font-mono text-xs font-semibold whitespace-nowrap text-fg tabular-nums">
-                    {{ formatRupiah(computeItemSubtotal(item.qty, item.price)) }}
+                    {{
+                      resolveItemSubtotal(item) !== null
+                        ? formatRupiah(resolveItemSubtotal(item))
+                        : '—'
+                    }}
                   </td>
                   <td class="px-3 py-2.5">
+                    <span v-if="isReadOnly" class="block pt-1 text-xs text-fg">
+                      {{ item.usageRule || '—' }}
+                    </span>
                     <select
+                      v-else
                       v-model="item.usageRule"
                       :aria-label="`Aturan pakai ${item.medicineName}`"
-                      :disabled="isReadOnly"
                       :class="fieldControlClass()"
                     >
                       <option v-for="rule in usageRuleOptions" :key="rule" :value="rule">
@@ -859,21 +960,25 @@ async function handleConfirmComplete() {
                     </select>
                   </td>
                   <td class="px-3 py-2.5">
+                    <p v-if="isReadOnly" class="pt-1 whitespace-pre-line break-words text-xs text-fg">
+                      {{ item.notes || '—' }}
+                    </p>
                     <BaseTextarea
+                      v-else
                       v-model="item.notes"
                       :aria-label="`Catatan ${item.medicineName}`"
                       :rows="1"
                       placeholder="Catatan"
-                      :disabled="isReadOnly"
                     />
                   </td>
                   <td class="px-3 py-2.5 text-center">
+                    <span v-if="isReadOnly" class="text-xs text-fg-muted">—</span>
                     <BaseButton
+                      v-else
                       variant="ghost-danger"
                       size="icon"
                       class="btn-delete-item"
                       :aria-label="`Hapus ${item.medicineName}`"
-                      :disabled="isReadOnly"
                       @click="requestDeleteItem(item)"
                     >
                       <Trash2 class="size-4" aria-hidden="true" />
@@ -883,6 +988,23 @@ async function handleConfirmComplete() {
               </template>
             </tbody>
           </table>
+        </div>
+
+        <div v-if="isReadOnly" class="mt-4 flex flex-wrap items-center gap-3">
+          <BaseButton
+            variant="primary"
+            size="sm"
+            class="btn-add-item-disabled"
+            disabled
+            aria-describedby="detail-add-disabled-reason"
+            title="Resep sudah selesai"
+          >
+            <Plus class="size-4" aria-hidden="true" />
+            <span>Tambah</span>
+          </BaseButton>
+          <span id="detail-add-disabled-reason" class="text-xs text-fg-muted">
+            Resep sudah selesai — penambahan item dinonaktifkan.
+          </span>
         </div>
       </section>
 
@@ -909,13 +1031,72 @@ async function handleConfirmComplete() {
 
         <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <!-- Kiri: Metadata Racikan -->
-          <div class="space-y-3.5 lg:col-span-5">
+          <div v-if="isReadOnly" class="space-y-3.5 lg:col-span-5">
+            <BaseField label="Nama Racikan" for-id="racikan-name-readonly">
+              <BaseInput
+                id="racikan-name-readonly"
+                :model-value="selectedCompound?.name || '—'"
+                placeholder="Nama Racikan"
+                disabled
+              />
+            </BaseField>
+
+            <BaseField label="Signa" for-id="racikan-signa-readonly">
+              <PharmacySearchableSelect
+                id="racikan-signa-readonly"
+                :model-value="selectedCompound?.signa || ''"
+                :options="mergedRowSignaOptions(selectedCompound?.signa)"
+                label="Signa Racikan"
+                placeholder="—"
+                disabled
+                wrap-label
+              />
+            </BaseField>
+
+            <BaseField label="Jumlah" for-id="racikan-qty-readonly">
+              <BaseInput
+                id="racikan-qty-readonly"
+                :model-value="selectedCompound ? String(selectedCompound.qty) : '—'"
+                disabled
+              />
+            </BaseField>
+
+            <BaseField
+              label="Harga"
+              for-id="racikan-price-readonly"
+              hint="Estimasi harga (jumlah seluruh subtotal bahan racikan)."
+            >
+              <BaseInput
+                id="racikan-price-readonly"
+                :model-value="formatReadOnlyCompoundPrice(selectedCompound)"
+                readonly
+              />
+            </BaseField>
+
+            <BaseField label="Aturan Pakai" for-id="racikan-usage-readonly">
+              <BaseInput
+                id="racikan-usage-readonly"
+                :model-value="selectedCompound?.usageRule || '—'"
+                disabled
+              />
+            </BaseField>
+
+            <BaseField label="Catatan" for-id="racikan-notes-readonly">
+              <BaseTextarea
+                id="racikan-notes-readonly"
+                :model-value="selectedCompound?.notes || '—'"
+                :rows="2"
+                disabled
+              />
+            </BaseField>
+          </div>
+
+          <div v-else class="space-y-3.5 lg:col-span-5">
             <BaseField label="Nama" for-id="racikan-name-input">
               <BaseInput
                 id="racikan-name-input"
                 v-model="racikanForm.name"
                 placeholder="Nama Racikan"
-                :disabled="isReadOnly"
               />
             </BaseField>
 
@@ -927,7 +1108,7 @@ async function handleConfirmComplete() {
                 label="Signa Racikan"
                 placeholder="-- pilih --"
                 search-placeholder="Cari signa..."
-                :disabled="isReadOnly"
+                wrap-label
               />
             </BaseField>
 
@@ -938,7 +1119,6 @@ async function handleConfirmComplete() {
                 type="number"
                 min="1"
                 placeholder="Jumlah"
-                :disabled="isReadOnly"
               />
             </BaseField>
 
@@ -958,7 +1138,6 @@ async function handleConfirmComplete() {
               <select
                 id="racikan-usage-select"
                 v-model="racikanForm.usageRule"
-                :disabled="isReadOnly"
                 :class="fieldControlClass()"
               >
                 <option v-for="rule in usageRuleOptions" :key="rule" :value="rule">
@@ -973,11 +1152,10 @@ async function handleConfirmComplete() {
                 v-model="racikanForm.notes"
                 :rows="2"
                 placeholder="Catatan racikan"
-                :disabled="isReadOnly"
               />
             </BaseField>
 
-            <div v-if="!isReadOnly" class="flex flex-wrap gap-2 pt-1">
+            <div class="flex flex-wrap gap-2 pt-1">
               <BaseButton
                 variant="primary"
                 size="sm"
@@ -1001,7 +1179,34 @@ async function handleConfirmComplete() {
 
           <!-- Kanan: Pencarian Bahan & Tabel Komposisi -->
           <div class="space-y-3 lg:col-span-7">
-            <div v-if="!isReadOnly" class="grid grid-cols-1 gap-3 sm:grid-cols-12">
+            <div v-if="isReadOnly" class="grid grid-cols-1 gap-3 sm:grid-cols-12">
+              <div class="sm:col-span-8">
+                <label for="racikan-med-search-disabled" class="sr-only">Cari Obat</label>
+                <BaseSearchInput
+                  id="racikan-med-search-disabled"
+                  :model-value="''"
+                  class="max-w-none"
+                  placeholder="Cari Obat"
+                  disabled
+                />
+              </div>
+              <div class="sm:col-span-4">
+                <label for="racikan-med-warehouse-disabled" class="sr-only">Gudang Bahan Racikan</label>
+                <select
+                  id="racikan-med-warehouse-disabled"
+                  aria-label="Gudang bahan racikan"
+                  :value="selectedCompound?.warehouseName || warehouses[0]?.name || 'Gudang Utama'"
+                  disabled
+                  :class="fieldControlClass()"
+                >
+                  <option :value="selectedCompound?.warehouseName || warehouses[0]?.name || 'Gudang Utama'">
+                    {{ selectedCompound?.warehouseName || warehouses[0]?.name || 'Gudang Utama' }}
+                  </option>
+                </select>
+              </div>
+            </div>
+
+            <div v-else class="grid grid-cols-1 gap-3 sm:grid-cols-12">
               <div class="relative sm:col-span-8">
                 <label for="racikan-med-search" class="sr-only">Cari Obat Bahan Racikan</label>
                 <BaseSearchInput
@@ -1063,10 +1268,44 @@ async function handleConfirmComplete() {
                     <th scope="col" class="px-3 py-2.5">Obat</th>
                     <th scope="col" class="w-24 px-3 py-2.5">Jumlah</th>
                     <th scope="col" class="w-32 px-3 py-2.5">Sub Total</th>
-                    <th scope="col" class="w-14 px-3 py-2.5 text-center">#</th>
+                    <th scope="col" class="w-16 px-3 py-2.5 text-center">{{ isReadOnly ? 'Aksi' : '#' }}</th>
                   </tr>
                 </thead>
-                <tbody v-if="racikanForm.ingredients.length === 0">
+                <tbody v-if="isReadOnly">
+                  <tr v-if="!selectedCompound || !selectedCompound.ingredients?.length">
+                    <td colspan="4" class="px-4 py-6 text-center text-xs text-fg-muted">
+                      Tidak ada racikan pada resep ini.
+                    </td>
+                  </tr>
+                  <tr
+                    v-for="ing in selectedCompound?.ingredients || []"
+                    v-else
+                    :key="ing.id"
+                    class="border-b border-line last:border-b-0"
+                  >
+                    <td class="px-3 py-2.5">
+                      <div class="font-medium text-fg">{{ ing.name }}</div>
+                      <div class="text-xs text-fg-muted">
+                        {{ ing.warehouseName || selectedCompound.warehouseName || 'Gudang Utama' }}
+                        <template v-if="ing.price !== null && ing.price !== undefined">
+                          · {{ formatRupiah(ing.price) }}/{{ ing.unit }}
+                        </template>
+                      </div>
+                    </td>
+                    <td class="px-3 py-2.5 text-xs font-medium text-fg tabular-nums">
+                      {{ ing.qty }} {{ ing.unit }}
+                    </td>
+                    <td class="px-3 py-2.5 font-mono text-xs font-semibold whitespace-nowrap text-fg tabular-nums">
+                      {{
+                        resolveItemSubtotal(ing) !== null
+                          ? formatRupiah(resolveItemSubtotal(ing))
+                          : '—'
+                      }}
+                    </td>
+                    <td class="px-3 py-2.5 text-center text-xs text-fg-muted">—</td>
+                  </tr>
+                </tbody>
+                <tbody v-else-if="racikanForm.ingredients.length === 0">
                   <tr>
                     <td colspan="4" class="px-4 py-6 text-center text-xs text-fg-muted">
                       Belum ada bahan obat pada komposisi racikan.
@@ -1088,7 +1327,6 @@ async function handleConfirmComplete() {
                         step="1"
                         :aria-label="`Jumlah bahan ${ing.name}`"
                         :value="ing.qty"
-                        :disabled="isReadOnly"
                         :class="fieldControlClass({ extra: 'w-20 px-2.5 text-right tabular-nums' })"
                         @input="updateIngredientQuantity(ing.id, $event.target.value)"
                       />
@@ -1101,7 +1339,6 @@ async function handleConfirmComplete() {
                         variant="ghost-danger"
                         size="icon"
                         :aria-label="`Hapus bahan ${ing.name}`"
-                        :disabled="isReadOnly"
                         @click="removeRacikanIngredient(ing.id)"
                       >
                         <Trash2 class="size-4" aria-hidden="true" />
@@ -1124,7 +1361,7 @@ async function handleConfirmComplete() {
             v-if="draft.compounds.length === 0"
             class="rounded-lg border border-dashed border-line bg-canvas/40 px-4 py-4 text-center text-xs text-fg-muted"
           >
-            Belum ada racikan ditambahkan ke resep ini.
+            {{ isReadOnly ? 'Tidak ada racikan pada resep ini.' : 'Belum ada racikan ditambahkan ke resep ini.' }}
           </div>
 
           <div v-else class="space-y-2.5">
@@ -1132,7 +1369,12 @@ async function handleConfirmComplete() {
               v-for="cmp in draft.compounds"
               :key="cmp.id"
               data-testid="saved-compound-card"
-              class="rounded-lg border border-line bg-canvas/40 p-3.5"
+              class="rounded-lg border p-3.5 transition-colors"
+              :class="
+                isReadOnly && selectedCompound?.id === cmp.id
+                  ? 'border-primary/40 bg-primary-subtle/40'
+                  : 'border-line bg-canvas/40'
+              "
             >
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -1144,7 +1386,7 @@ async function handleConfirmComplete() {
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="font-mono text-sm font-semibold text-fg">
-                    {{ formatRupiah(computeCompoundPriceFromIngredients(cmp.ingredients)) }}
+                    {{ formatReadOnlyCompoundPrice(cmp) }}
                   </span>
                   <BaseButton
                     variant="secondary"
@@ -1188,7 +1430,9 @@ async function handleConfirmComplete() {
                     class="flex justify-between gap-2 text-fg"
                   >
                     <span>{{ ing.name }} ({{ ing.qty }} {{ ing.unit }})</span>
-                    <span class="font-mono">{{ formatRupiah(computeItemSubtotal(ing.qty, ing.price)) }}</span>
+                    <span class="font-mono">
+                      {{ resolveItemSubtotal(ing) !== null ? formatRupiah(resolveItemSubtotal(ing)) : '—' }}
+                    </span>
                   </li>
                 </ul>
               </div>
@@ -1200,11 +1444,19 @@ async function handleConfirmComplete() {
       <!-- G. Ringkasan -->
       <section aria-labelledby="section-summary-heading" class="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div class="rounded-xl border border-primary/20 bg-primary-subtle p-4 text-xs leading-relaxed text-primary-strong lg:col-span-6">
-          <p class="font-semibold">*) Pastikan sebelum menyimpan data.</p>
-          <p class="mt-1">
-            Periksa kesesuaian nama obat, signa, jumlah, komposisi racikan, serta apoteker penanggung jawab.
-            Simpan hanya memperbarui draf simulasi lokal; Selesai menandai pemeriksaan selesai di simulasi tanpa mengubah stok atau tagihan.
-          </p>
+          <template v-if="isReadOnly">
+            <p class="font-semibold">*) Pemeriksaan Farmasi sudah selesai.</p>
+            <p class="mt-1">
+              Data resep ditampilkan dalam mode baca saja sesuai riwayat pemeriksaan tersimpan. Gunakan tombol di bawah untuk pratinjau dokumen atau kembali ke daftar Farmasi.
+            </p>
+          </template>
+          <template v-else>
+            <p class="font-semibold">*) Pastikan sebelum menyimpan data.</p>
+            <p class="mt-1">
+              Periksa kesesuaian nama obat, signa, jumlah, komposisi racikan, serta apoteker penanggung jawab.
+              Simpan hanya memperbarui draf simulasi lokal; Selesai menandai pemeriksaan selesai di simulasi tanpa mengubah stok atau tagihan.
+            </p>
+          </template>
         </div>
 
         <div class="rounded-xl border border-line bg-surface p-4 shadow-sm lg:col-span-6">
@@ -1215,8 +1467,11 @@ async function handleConfirmComplete() {
             <div class="flex items-center justify-between gap-3">
               <dt class="font-semibold text-fg">Jumlah Total</dt>
               <dd data-testid="grand-total" class="font-mono text-lg font-bold text-fg tabular-nums">
-                {{ formatRupiah(grandTotal) }}
+                {{ isTotalCalculable ? formatRupiah(grandTotal) : 'Belum dapat dihitung' }}
               </dd>
+            </div>
+            <div v-if="!isTotalCalculable" class="text-xs text-warning-strong">
+              Total belum dapat dihitung karena sebagian data harga tersimpan tidak tersedia.
             </div>
             <div class="flex items-center justify-between gap-3">
               <dt class="font-semibold text-fg">Status</dt>
@@ -1271,11 +1526,11 @@ async function handleConfirmComplete() {
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-end gap-2.5 border-t border-line pt-3">
+        <div v-if="!isReadOnly" class="flex flex-wrap items-center justify-end gap-2.5 border-t border-line pt-3">
           <BaseButton
             variant="secondary"
             class="btn-save-draft"
-            :disabled="isReadOnly || saving"
+            :disabled="saving"
             :loading="saving"
             @click="handleSaveDraft"
           >
@@ -1286,7 +1541,7 @@ async function handleConfirmComplete() {
           <BaseButton
             variant="primary"
             class="btn-complete-exam"
-            :disabled="isReadOnly || saving"
+            :disabled="saving"
             :loading="saving"
             @click="handleOpenCompleteConfirm"
           >

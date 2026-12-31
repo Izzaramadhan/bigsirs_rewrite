@@ -10,8 +10,11 @@ import { tokenStorage } from '@/utils/tokenStorage'
 import { PHARMACY_STATUS } from '@/composables/pharmacy/pharmacy.helpers'
 import {
   findPharmacyOrderById,
+  getSharedPharmacyOrdersRef,
   resetPharmacySimulationStore,
 } from '@/composables/pharmacy/pharmacy.store'
+import { usePharmacyExamination } from '@/composables/usePharmacyExamination'
+import { mockPharmacyMedicines } from '@/mocks/pharmacy'
 
 describe('PharmacyExaminationView (Lakukan Pemeriksaan Resep)', () => {
   const mountedWrappers = []
@@ -78,6 +81,7 @@ describe('PharmacyExaminationView (Lakukan Pemeriksaan Resep)', () => {
   it('membuka halaman pemeriksaan untuk order Proses & Menunggu Bayar, menampilkan Data Pasien, 3 kondisi Alergi, Riwayat baca-saja, serta mode baca-saja untuk order Selesai dan error not-found', async () => {
     // 1. Order Proses (RX-2026-0013): Alergi tercatat + punya Riwayat
     const wrapperProses = await mountExamAt('RX-2026-0013')
+    expect(wrapperProses.find('h1').text()).toBe('Farmasi Pasien (Resep)')
     expect(wrapperProses.text()).toContain('RX-2026-0013')
     expect(wrapperProses.text()).toContain('Data simulasi')
     expect(wrapperProses.text()).toContain('00-14-02')
@@ -103,12 +107,12 @@ describe('PharmacyExaminationView (Lakukan Pemeriksaan Resep)', () => {
     expect(wrapperProses.find('[data-testid="patient-history-panel"]').exists()).toBe(false)
     wrapperProses.unmount()
 
-    // 2. Order Menunggu Bayar (RX-2026-0012): Data alergi belum tersedia, No. SEP kosong -> '—', riwayat kosong
+    // 2. Order Menunggu Bayar (RX-2026-0012): DATA ALERGI BELUM TERSEDIA, No. SEP kosong -> '—', riwayat kosong
     const wrapperWaiting = await mountExamAt('RX-2026-0012')
     expect(wrapperWaiting.text()).toContain('RX-2026-0012')
     expect(wrapperWaiting.text()).toContain('Dewi Lestari Anggraini (P)')
     expect(wrapperWaiting.find('[data-testid="allergy-panel"]').text()).toContain(
-      'Data alergi belum tersedia',
+      'DATA ALERGI BELUM TERSEDIA',
     )
     await wrapperWaiting.find('.btn-toggle-history').trigger('click')
     await flushPromises()
@@ -117,15 +121,24 @@ describe('PharmacyExaminationView (Lakukan Pemeriksaan Resep)', () => {
     )
     wrapperWaiting.unmount()
 
-    // 3. Order Selesai (RX-2026-0014) dibuka via URL langsung -> Tidak ada alergi tercatat + mode baca-saja
+    // 3. Order Selesai (RX-2026-0014) dibuka via URL langsung -> Detail Pemeriksaan, TIDAK ADA alergi, mode baca-saja tanpa Simpan/Selesai
     const wrapperSelesai = await mountExamAt('RX-2026-0014')
+    expect(wrapperSelesai.find('h1').text()).toBe('Detail Pemeriksaan')
+    expect(wrapperSelesai.text()).toContain('Home')
+    expect(wrapperSelesai.text()).toContain('Data Farmasi Pasien')
     expect(wrapperSelesai.text()).toContain('Mode Baca Saja')
-    expect(wrapperSelesai.find('[data-testid="allergy-panel"]').text()).toContain(
-      'Tidak ada alergi tercatat',
-    )
-    expect(wrapperSelesai.find('.btn-save-draft').attributes('disabled')).toBeDefined()
-    expect(wrapperSelesai.find('.btn-complete-exam').attributes('disabled')).toBeDefined()
+    expect(wrapperSelesai.find('[data-testid="allergy-panel"]').text()).toContain('TIDAK ADA')
+    expect(wrapperSelesai.find('.btn-save-draft').exists()).toBe(false)
+    expect(wrapperSelesai.find('.btn-complete-exam').exists()).toBe(false)
+    expect(wrapperSelesai.find('.btn-submit-racikan').exists()).toBe(false)
+    expect(wrapperSelesai.find('.btn-delete-item').exists()).toBe(false)
     expect(wrapperSelesai.find('.btn-add-single-medicine').exists()).toBe(false)
+    const disabledAddBtn = wrapperSelesai.find('.btn-add-item-disabled')
+    expect(disabledAddBtn.exists()).toBe(true)
+    expect(disabledAddBtn.attributes('disabled')).toBeDefined()
+    expect(wrapperSelesai.text()).toContain('Resep sudah selesai')
+    expect(wrapperSelesai.text()).toContain('Tidak ada racikan pada resep ini.')
+    expect(wrapperSelesai.find('#exam-assistant-select').text()).toContain('—')
     wrapperSelesai.unmount()
 
     // 4. Order tanggal lampau (RX-2026-0092) bisa dimuat langsung via URL
@@ -135,7 +148,7 @@ describe('PharmacyExaminationView (Lakukan Pemeriksaan Resep)', () => {
 
     // 5. Order tidak ditemukan -> pesan jelas + tombol Kembali ke Farmasi tanpa auto-pilih pasien pertama
     const wrapperNotFound = await mountExamAt('RX-TIDAK-ADA')
-    expect(wrapperNotFound.text()).toContain('Order Resep Tidak Ditemukan')
+    expect(wrapperNotFound.text()).toContain('Order resep tidak ditemukan')
     expect(wrapperNotFound.text()).toContain('Kembali ke Farmasi')
     expect(wrapperNotFound.text()).not.toContain('Siti Nurhaliza')
   })
@@ -354,7 +367,7 @@ describe('PharmacyExaminationView (Lakukan Pemeriksaan Resep)', () => {
     expect(updatedOrder.prescriptionStatus).toBe(PHARMACY_STATUS.SELESAI)
     expect(updatedOrder.dispensingStatus).toBe('Belum diserahkan')
 
-    // Kembali ke /farmasi: RX-2026-0013 sekarang punya 4 aksi diawali Detail Pemeriksaan (menampilkan racikan tersimpan) dan diakhiri Batal Selesai Farmasi
+    // Kembali ke /farmasi: RX-2026-0013 sekarang punya 4 aksi diawali Detail Pemeriksaan dan diakhiri Batal Selesai Farmasi
     reloadedWrapper.unmount()
     const listWrapper = await mountList()
     const actionButtons = listWrapper.findAll('.btn-pharmacy-actions')
@@ -371,10 +384,20 @@ describe('PharmacyExaminationView (Lakukan Pemeriksaan Resep)', () => {
       'Batal Selesai Farmasi',
     ])
 
-    // Detail Pemeriksaan membaca data terbaru yang telah disimpan secara lokal
+    // Klik Detail Pemeriksaan -> navigasi ke halaman penuh Detail Pemeriksaan dan cocokkan seluruh hasil tersimpan
     document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')[0].click()
     await flushPromises()
-    expect(document.body.textContent).toContain('Puyer Demam Anak')
+    expect(router.currentRoute.value.fullPath).toBe('/farmasi/RX-2026-0013/pemeriksaan')
+    listWrapper.unmount()
+
+    const detailAfterComplete = await mountExamAt('RX-2026-0013')
+    expect(detailAfterComplete.find('h1').text()).toBe('Detail Pemeriksaan')
+    expect(detailAfterComplete.find('[data-testid="saved-compound-card"]').text()).toContain(
+      'Puyer Demam Anak',
+    )
+    expect(detailAfterComplete.find('[data-testid="grand-total"]').text()).toBe('Rp 35.400')
+    expect(detailAfterComplete.find('.btn-save-draft').exists()).toBe(false)
+    expect(detailAfterComplete.find('.btn-complete-exam').exists()).toBe(false)
   })
 
   it('menjaga perubahan belum disimpan saat Kembali dan saat pindah filter kembali dari pemeriksaan', async () => {
@@ -407,5 +430,104 @@ describe('PharmacyExaminationView (Lakukan Pemeriksaan Resep)', () => {
     examWrapper.unmount()
     const listAfterReturn = await mountList()
     expect(listAfterReturn.find('#pharmacy-status-filter').element.value).toBe('Proses')
+  })
+
+  it('menampilkan Detail Pemeriksaan historis (Rp 65.097, multi racikan, petugas historis), menjaga status tetap aman saat UI berinteraksi, dan membersihkan state saat ganti order tanpa remount', async () => {
+    // 1. Order RX-2026-0008 (Selesai + Sudah diserahkan):
+    //    9*500 (Rp 4.500) + 9*6733 (Rp 60.597) = Rp 65.097, petugas historis tidak di master, signa panjang, BPJS/Cancel nonaktif
+    const originalCatalogPrice = mockPharmacyMedicines[0].price
+    mockPharmacyMedicines[0].price = 999999 // ubah katalog -> tidak boleh mengubah harga historis!
+
+    const wrapper08 = await mountExamAt('RX-2026-0008')
+    expect(wrapper08.find('h1').text()).toBe('Detail Pemeriksaan')
+    expect(wrapper08.text()).toContain('dr. Hartono (Purna Tugas)')
+    expect(wrapper08.text()).toContain('apt. Kusuma Wardhani, S.Farm.')
+    expect(wrapper08.text()).toContain('3 x 1 sehari 1 Tablet/Kapsul sebelum/sesudah makan')
+    expect(wrapper08.text()).toContain('Bersama makan')
+    expect(wrapper08.text()).toContain('Sebelum makan')
+    expect(wrapper08.text()).toContain('Rp 4.500')
+    expect(wrapper08.text()).toContain('Rp 60.597')
+    expect(wrapper08.find('[data-testid="grand-total"]').text()).toBe('Rp 65.097')
+    expect(wrapper08.find('[data-testid="summary-status-badge"]').text().toUpperCase()).toBe('SELESAI')
+
+    // Interaksi sementara UI (checkbox, riwayat, dokumen) tidak mengubah total atau dispensingStatus
+    await wrapper08.find('input[aria-label="Pilih semua item resep"]').trigger('change')
+    const notaBtn = wrapper08.findAll('button').find((b) => b.text().trim() === 'Nota')
+    await notaBtn.trigger('click')
+    await flushPromises()
+    expect(document.body.textContent).toContain('Format dokumen belum tersedia')
+    expect(document.body.textContent).toContain('RX-2026-0008')
+    expect(findPharmacyOrderById('RX-2026-0008').dispensingStatus).toBe('Sudah diserahkan')
+    document.body.querySelector('.btn-close-doc-preview').click()
+    await flushPromises()
+    mockPharmacyMedicines[0].price = originalCatalogPrice
+    wrapper08.unmount()
+
+    // 2. Order dengan 1 racikan (RX-2026-0004) dan multi racikan (RX-2026-0007)
+    const wrapper04 = await mountExamAt('RX-2026-0004')
+    expect(wrapper04.find('#racikan-name-readonly').element.value).toBe('Salep Racik Kombinasi')
+    wrapper04.unmount()
+
+    const wrapper07 = await mountExamAt('RX-2026-0007')
+    expect(wrapper07.text()).toContain('Larasati Dewi, A.Md.Farm.')
+    expect(wrapper07.findAll('[data-testid="saved-compound-card"]')).toHaveLength(2)
+    expect(wrapper07.find('#racikan-name-readonly').element.value).toBe('Kapsul Nyeri Neuropati')
+    expect(wrapper07.find('#racikan-med-warehouse-disabled').element.value).toBe('Depo Rawat Jalan')
+
+    // Pilih racikan kedua via Lihat Komposisi -> panel kiri & gudang berubah mengikuti racikan kedua
+    const toggleBtns = wrapper07.findAll('.btn-toggle-compound-detail')
+    await toggleBtns[1].trigger('click')
+    await flushPromises()
+    expect(wrapper07.find('#racikan-name-readonly').element.value).toBe('Serbuk Penunjang Saraf')
+    expect(wrapper07.find('#racikan-med-warehouse-disabled').element.value).toBe('Gudang Utama')
+    expect(wrapper07.text()).toContain('Cetirizine 10 mg Tablet')
+
+    // Buka riwayat & dokumen pada RX-2026-0007 lalu ganti route ke RX-2026-0011 tanpa remount
+    await wrapper07.find('.btn-toggle-history').trigger('click')
+    await wrapper07.findAll('button').find((b) => b.text().trim() === 'Etiket').trigger('click')
+    await flushPromises()
+    expect(document.body.textContent).toContain('RX-2026-0007')
+
+    await router.push('/farmasi/RX-2026-0011/pemeriksaan')
+    await flushPromises()
+    expect(wrapper07.text()).toContain('RX-2026-0011')
+    expect(wrapper07.text()).toContain('Cendo Lyteers Tetes Mata 15 ml')
+    expect(wrapper07.find('[data-testid="patient-history-panel"]').exists()).toBe(false)
+    expect(document.body.textContent).not.toContain('Format dokumen belum tersedia')
+    wrapper07.unmount()
+
+    // 3. Guard composable menolak semua mutasi pada order Selesai
+    const examGuard = usePharmacyExamination()
+    examGuard.loadOrder('RX-2026-0014')
+    const snapshotBefore = JSON.stringify(findPharmacyOrderById('RX-2026-0014'))
+    examGuard.setDoctorById('DOC-002')
+    examGuard.updateItemQuantity('RXI-14-1', 99)
+    examGuard.removeItem('RXI-14-1')
+    expect(examGuard.submitRacikanForm()).toBe(false)
+    expect(await examGuard.saveDraft()).toEqual({ ok: false, blocked: true })
+    expect(await examGuard.confirmComplete()).toEqual({ ok: false, blocked: true })
+    expect(JSON.stringify(findPharmacyOrderById('RX-2026-0014'))).toBe(snapshotBefore)
+
+    // 4. Bedakan nilai harga null vs 0 pada perhitungan ringkasan
+    const baseOrder11 = findPharmacyOrderById('RX-2026-0011')
+    const sharedRef = getSharedPharmacyOrdersRef()
+    sharedRef.value.push({
+      ...baseOrder11,
+      id: 'RX-MISSING-PRICE',
+      prescriptions: [
+        {
+          id: 'ITM-MISS-1',
+          medicineName: 'Obat Tanpa Harga',
+          qty: 2,
+          unit: 'Tablet',
+          price: null,
+          signa: '1 x 1',
+          usageRule: 'Sesudah Makan',
+        },
+      ],
+      compounds: [],
+    })
+    const wrapperMissing = await mountExamAt('RX-MISSING-PRICE')
+    expect(wrapperMissing.find('[data-testid="grand-total"]').text()).toBe('Belum dapat dihitung')
   })
 })

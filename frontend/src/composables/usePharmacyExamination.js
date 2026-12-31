@@ -8,7 +8,8 @@ import {
 import {
   clonePharmacyData,
   computeCompoundPriceFromIngredients,
-  computeOrderGrandTotal,
+  computeItemSubtotal,
+  computeOrderTotalState,
   groupItemsByOrderDate,
   isValidQuantityInput,
   PHARMACY_STATUS,
@@ -86,12 +87,24 @@ export function usePharmacyExamination(options = {}) {
   // Form racikan (Section F)
   const racikanForm = reactive(emptyRacikanForm())
   const editingCompoundId = ref(null)
+  const selectedCompoundId = ref(null)
   const racikanSearchQuery = ref('')
   const racikanWarehouseId = ref(defaultWarehouse?.id || 'GD-UTAMA')
 
   const isReadOnly = computed(
     () => sourceOrder.value?.prescriptionStatus === PHARMACY_STATUS.SELESAI,
   )
+
+  const selectedCompound = computed(() => {
+    if (!Array.isArray(draft.compounds) || draft.compounds.length === 0) return null
+    return (
+      draft.compounds.find((c) => c.id === selectedCompoundId.value) || draft.compounds[0] || null
+    )
+  })
+
+  function selectCompoundForPreview(compoundId) {
+    selectedCompoundId.value = compoundId
+  }
 
   function serializeState() {
     return JSON.stringify({
@@ -129,7 +142,11 @@ export function usePharmacyExamination(options = {}) {
       id: it.id || `ITM-${cloned.id}-${idx + 1}`,
       orderDate: it.orderDate || cloned.orderDate,
       qty: sanitizeQuantity(it.qty),
-      price: Number(it.price) || 0,
+      price: it.price === null || it.price === undefined || it.price === '' ? null : Number(it.price),
+      subtotal:
+        it.subtotal !== undefined && it.subtotal !== null && it.subtotal !== ''
+          ? Number(it.subtotal)
+          : undefined,
       signa: it.signa ?? '',
       usageRule: it.usageRule || PHARMACY_USAGE_RULES[1],
       notes: it.notes ?? '',
@@ -142,17 +159,23 @@ export function usePharmacyExamination(options = {}) {
       qty: sanitizeQuantity(cmp.qty) || 1,
       usageRule: cmp.usageRule || PHARMACY_USAGE_RULES[1],
       notes: cmp.notes ?? '',
+      warehouseId: cmp.warehouseId || cmp.ingredients?.[0]?.warehouseId || 'GD-UTAMA',
+      warehouseName: cmp.warehouseName || cmp.ingredients?.[0]?.warehouseName || 'Gudang Utama',
       ingredients: (Array.isArray(cmp.ingredients) ? cmp.ingredients : []).map((ing, iIdx) => ({
         ...ing,
         id: ing.id || `ING-${cloned.id}-${idx + 1}-${iIdx + 1}`,
         qty: sanitizeQuantity(ing.qty),
-        price: Number(ing.price) || 0,
+        price: ing.price === null || ing.price === undefined || ing.price === '' ? null : Number(ing.price),
       })),
     }))
 
     selectedItemIds.value = []
     Object.assign(racikanForm, emptyRacikanForm())
     editingCompoundId.value = null
+    selectedCompoundId.value =
+      cloned.prescriptionStatus === PHARMACY_STATUS.SELESAI && draft.compounds.length > 0
+        ? draft.compounds[0].id
+        : null
     searchQuery.value = ''
     pendingMedicineStockId.value = ''
     searchUnit.value = ''
@@ -257,6 +280,7 @@ export function usePharmacyExamination(options = {}) {
   })
 
   function setSearchWarehouse(whId) {
+    if (isReadOnly.value) return
     searchWarehouseId.value = whId
     // Jangan mengubah item yang sudah ada di draf! Hanya reset kandidat pilihan pencarian.
     if (pendingMedicine.value && pendingMedicine.value.warehouseId !== whId) {
@@ -314,9 +338,12 @@ export function usePharmacyExamination(options = {}) {
     if (!target) return
     if (!isValidQuantityInput(rawValue)) {
       target.qty = 0
-      return
+    } else {
+      target.qty = sanitizeQuantity(rawValue)
     }
-    target.qty = sanitizeQuantity(rawValue)
+    if (target.price !== null && target.price !== undefined) {
+      target.subtotal = computeItemSubtotal(target.qty, target.price)
+    }
   }
 
   function removeItem(itemId) {
@@ -453,6 +480,7 @@ export function usePharmacyExamination(options = {}) {
     }
 
     fieldErrors.racikan = ''
+    const selectedWh = mockPharmacyWarehouses.find((w) => w.id === racikanWarehouseId.value)
     const nextCompound = {
       id: editingCompoundId.value || createSeqId('RCK'),
       name: racikanForm.name.trim(),
@@ -461,6 +489,8 @@ export function usePharmacyExamination(options = {}) {
       totalPrice: computeCompoundPriceFromIngredients(racikanForm.ingredients),
       usageRule: racikanForm.usageRule || PHARMACY_USAGE_RULES[1],
       notes: racikanForm.notes.trim(),
+      warehouseId: racikanForm.ingredients[0]?.warehouseId || selectedWh?.id || 'GD-UTAMA',
+      warehouseName: racikanForm.ingredients[0]?.warehouseName || selectedWh?.name || 'Gudang Utama',
       ingredients: clonePharmacyData(racikanForm.ingredients),
     }
 
@@ -488,7 +518,15 @@ export function usePharmacyExamination(options = {}) {
     }
   }
 
-  const grandTotal = computed(() => computeOrderGrandTotal(draft.items, draft.compounds))
+  const totalState = computed(() =>
+    computeOrderTotalState(
+      draft.items,
+      draft.compounds,
+      sourceOrder.value?.totalAmount ?? null,
+    ),
+  )
+  const isTotalCalculable = computed(() => totalState.value.calculable)
+  const grandTotal = computed(() => totalState.value.total)
   const totalActiveCount = computed(() => draft.items.length + draft.compounds.length)
 
   function validateHeaderFields() {
@@ -582,7 +620,12 @@ export function usePharmacyExamination(options = {}) {
       pharmacistName: draft.pharmacistName,
       assistantPharmacistId: draft.assistantPharmacistId,
       assistantPharmacistName: draft.assistantPharmacistName,
-      prescriptions: clonePharmacyData(draft.items),
+      prescriptions: clonePharmacyData(
+        draft.items.map((it) => ({
+          ...it,
+          subtotal: computeItemSubtotal(it.qty, it.price),
+        })),
+      ),
       compounds: clonePharmacyData(
         draft.compounds.map((cmp) => ({
           ...cmp,
@@ -701,12 +744,15 @@ export function usePharmacyExamination(options = {}) {
     // Racikan
     racikanForm,
     editingCompoundId,
+    selectedCompoundId,
+    selectedCompound,
     racikanSearchQuery,
     racikanWarehouseId,
     filteredRacikanMedicines,
     racikanComputedPrice,
     // Totals
     grandTotal,
+    isTotalCalculable,
     totalActiveCount,
     // Actions
     loadOrder,
@@ -727,6 +773,7 @@ export function usePharmacyExamination(options = {}) {
     cancelEditCompound,
     submitRacikanForm,
     removeCompound,
+    selectCompoundForPreview,
     saveDraft,
     prepareComplete,
     confirmComplete,

@@ -226,20 +226,16 @@ describe('PharmacyView (Farmasi Pasien - Resep)', () => {
       'Batal Selesai Farmasi',
     ])
 
-    // Klik aksi pertama pada order Selesai (RX-2026-0011) -> modal baca-saja Detail Pemeriksaan
-    const row4Trigger = actionButtons[3].element
+    // Klik aksi pertama pada order Selesai (RX-2026-0011) -> navigasi ke halaman penuh Detail Pemeriksaan
+    const pushSpy = vi.spyOn(router, 'push').mockResolvedValue(undefined)
     document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')[0].click()
     await flushPromises()
-    expect(document.body.textContent).toContain('Detail Pemeriksaan & Resep')
-    expect(document.body.textContent).toContain('RX-2026-0011')
-    expect(document.body.textContent).toContain('Cendo Lyteers Tetes Mata 15 ml')
-
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    await flushPromises()
-    expect(document.activeElement).toBe(row4Trigger)
+    expect(pushSpy).toHaveBeenCalledWith({
+      name: 'clinical.pharmacy-examination',
+      params: { orderId: 'RX-2026-0011' },
+    })
 
     // Klik aksi pertama pada order Proses (Baris 2: RX-2026-0013 - Rahmat Hidayatullah) -> navigasi ke halaman Lakukan Pemeriksaan
-    const pushSpy = vi.spyOn(router, 'push').mockResolvedValue(undefined)
     await actionButtons[1].trigger('click')
     await flushPromises()
     document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')[0].click()

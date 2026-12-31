@@ -44,6 +44,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  wrapLabel: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 const emit = defineEmits(['update:modelValue'])
@@ -152,11 +156,18 @@ onBeforeUnmount(() => {
         :class="[
           fieldControlClass({ invalid }),
           'flex items-center justify-between gap-2 text-left',
+          wrapLabel ? 'h-auto min-h-10 py-2' : '',
           clearable && selectedOption && !disabled ? 'pr-14' : 'pr-9',
         ]"
         @click="toggleDropdown"
       >
-        <span class="min-w-0 truncate" :class="selectedOption ? 'text-fg' : 'text-fg-muted'">
+        <span
+          class="min-w-0"
+          :class="[
+            wrapLabel ? 'whitespace-normal break-words leading-snug' : 'truncate',
+            selectedOption ? 'text-fg' : 'text-fg-muted',
+          ]"
+        >
           {{ selectedOption ? selectedOption.label : placeholder }}
         </span>
       </button>

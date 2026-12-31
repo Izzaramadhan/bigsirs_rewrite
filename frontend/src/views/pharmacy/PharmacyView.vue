@@ -5,7 +5,6 @@ import BasePageHeader from '@/components/ui/BasePageHeader.vue'
 import { usePharmacy } from '@/composables/usePharmacy'
 import PharmacyActionPreviewModal from './components/PharmacyActionPreviewModal.vue'
 import PharmacyListCard from './components/PharmacyListCard.vue'
-import PharmacyOrderDetailModal from './components/PharmacyOrderDetailModal.vue'
 
 const router = useRouter()
 
@@ -32,7 +31,6 @@ const {
 } = usePharmacy()
 
 const selectedOrder = ref(null)
-const isDetailModalOpen = ref(false)
 const previewActionType = ref('')
 const isPreviewModalOpen = ref(false)
 const lastTriggerElement = ref(null)
@@ -46,7 +44,7 @@ function handleUpdateFilter({ key, value }) {
 }
 
 function handleSelectAction({ actionType, order, triggerEl }) {
-  if (actionType === 'examine') {
+  if (actionType === 'examine' || actionType === 'detail') {
     router.push({
       name: 'clinical.pharmacy-examination',
       params: { orderId: String(order.id) },
@@ -57,13 +55,6 @@ function handleSelectAction({ actionType, order, triggerEl }) {
   selectedOrder.value = order
   lastTriggerElement.value = triggerEl || document.activeElement || null
 
-  if (actionType === 'detail') {
-    isPreviewModalOpen.value = false
-    isDetailModalOpen.value = true
-    return
-  }
-
-  isDetailModalOpen.value = false
   previewActionType.value = actionType
   isPreviewModalOpen.value = true
 }
@@ -74,11 +65,6 @@ function restoreTriggerFocus() {
   nextTick(() => {
     trigger?.focus?.()
   })
-}
-
-function closeDetailModal() {
-  isDetailModalOpen.value = false
-  restoreTriggerFocus()
 }
 
 function closePreviewModal() {
@@ -117,12 +103,6 @@ function closePreviewModal() {
       @reset="resetFilters"
       @retry="retry"
       @select-action="handleSelectAction"
-    />
-
-    <PharmacyOrderDetailModal
-      :open="isDetailModalOpen"
-      :order="selectedOrder"
-      @close="closeDetailModal"
     />
 
     <PharmacyActionPreviewModal

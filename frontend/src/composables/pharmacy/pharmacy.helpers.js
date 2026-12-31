@@ -192,12 +192,45 @@ export function computeItemSubtotal(qty, price) {
 }
 
 /**
+ * Mengembalikan subtotal item: memakai `subtotal` tersimpan bila ada, atau `qty * price`.
+ * Membedakan `0` dari nilai kosong (`null`/`undefined`) agar data harga hilang tidak dianggap Rp 0.
+ *
+ * @param {Record<string, any>} item
+ * @returns {number|null}
+ */
+export function resolveItemSubtotal(item) {
+  if (!item) return 0
+  if (item.subtotal !== undefined && item.subtotal !== null && item.subtotal !== '') {
+    const stored = Number(item.subtotal)
+    if (Number.isFinite(stored) && stored >= 0) return Math.round(stored)
+  }
+  const hasPrice =
+    item.price !== undefined && item.price !== null && item.price !== '' && Number.isFinite(Number(item.price))
+  if (hasPrice) {
+    return computeItemSubtotal(item.qty, item.price)
+  }
+  if (sanitizeQuantity(item.qty) === 0) return 0
+  return null
+}
+
+/**
  * Mengikuti pola `ExaminationTabOrderResep.vue`: jumlah kebutuhan satu racikan
  * dihitung dari total seluruh subtotal bahan (`jumlah bahan × harga satuan`).
  *
- * @param {Array<{ qty?: unknown, price?: unknown }>} ingredients
- * @returns {number}
+ * @param {Array<{ qty?: unknown, price?: unknown, subtotal?: unknown }>} ingredients
+ * @returns {number|null}
  */
+export function resolveCompoundPriceFromIngredients(ingredients = []) {
+  if (!Array.isArray(ingredients) || ingredients.length === 0) return 0
+  let total = 0
+  for (const ing of ingredients) {
+    const sub = resolveItemSubtotal(ing)
+    if (sub === null) return null
+    total += sub
+  }
+  return total
+}
+
 export function computeCompoundPriceFromIngredients(ingredients = []) {
   if (!Array.isArray(ingredients)) return 0
   return ingredients.reduce(
@@ -207,25 +240,61 @@ export function computeCompoundPriceFromIngredients(ingredients = []) {
 }
 
 /**
+ * Menghitung total order beserta status apakah seluruh harga komponen tersedia (`calculable`).
+ * Menggunakan harga/subtotal yang tersimpan pada order, bukan harga katalog terkini.
+ *
+ * @param {Array<Record<string, any>>} items
+ * @param {Array<Record<string, any>>} compounds
+ * @param {unknown} [storedTotalAmount]
+ * @returns {{ calculable: boolean, total: number }}
+ */
+export function computeOrderTotalState(items = [], compounds = [], storedTotalAmount = null) {
+  let missingPrice = false
+  let singleSum = 0
+
+  for (const item of Array.isArray(items) ? items : []) {
+    const sub = resolveItemSubtotal(item)
+    if (sub === null) {
+      missingPrice = true
+    } else {
+      singleSum += sub
+    }
+  }
+
+  let compoundSum = 0
+  for (const cmp of Array.isArray(compounds) ? compounds : []) {
+    if (cmp?.totalPrice !== undefined && cmp?.totalPrice !== null && cmp?.totalPrice !== '' && Number.isFinite(Number(cmp.totalPrice))) {
+      compoundSum += Math.round(Number(cmp.totalPrice))
+    } else {
+      const resolvedCmp = resolveCompoundPriceFromIngredients(cmp?.ingredients)
+      if (resolvedCmp === null) {
+        missingPrice = true
+      } else {
+        compoundSum += resolvedCmp
+      }
+    }
+  }
+
+  if (missingPrice) {
+    if (storedTotalAmount !== undefined && storedTotalAmount !== null && storedTotalAmount !== '' && Number.isFinite(Number(storedTotalAmount))) {
+      return { calculable: true, total: Math.round(Number(storedTotalAmount)) }
+    }
+    return { calculable: false, total: singleSum + compoundSum }
+  }
+
+  return { calculable: true, total: singleSum + compoundSum }
+}
+
+/**
  * Total seluruh order aktif: jumlah subtotal obat satuan + harga racikan (masing-masing racikan
  * dihitung satu kali; bahan tidak dihitung ganda).
  *
- * @param {Array<{ qty?: unknown, price?: unknown }>} items
+ * @param {Array<{ qty?: unknown, price?: unknown, subtotal?: unknown }>} items
  * @param {Array<{ ingredients?: Array<any>, totalPrice?: unknown }>} compounds
  * @returns {number}
  */
 export function computeOrderGrandTotal(items = [], compounds = []) {
-  const singleSum = (Array.isArray(items) ? items : []).reduce(
-    (sum, item) => sum + computeItemSubtotal(item?.qty, item?.price),
-    0,
-  )
-  const compoundSum = (Array.isArray(compounds) ? compounds : []).reduce((sum, cmp) => {
-    const computedFromIngredients = Array.isArray(cmp?.ingredients) && cmp.ingredients.length > 0
-      ? computeCompoundPriceFromIngredients(cmp.ingredients)
-      : Number(cmp?.totalPrice) || 0
-    return sum + computedFromIngredients
-  }, 0)
-  return singleSum + compoundSum
+  return computeOrderTotalState(items, compounds).total
 }
 
 /**
@@ -233,7 +302,7 @@ export function computeOrderGrandTotal(items = [], compounds = []) {
  *
  * @param {Array<Record<string, any>>} items
  * @param {string} [fallbackDate]
- * @returns {Array<{ date: string, label: string, total: number, items: Array<Record<string, any>> }>}
+ * @returns {Array<{ date: string, label: string, total: number|null, items: Array<Record<string, any>> }>}
  */
 export function groupItemsByOrderDate(items = [], fallbackDate = '') {
   const groupsMap = new Map()
@@ -245,15 +314,24 @@ export function groupItemsByOrderDate(items = [], fallbackDate = '') {
         date: dateKey,
         label: dateKey === 'tanpa-tanggal' ? 'Tanggal Tidak Tercatat' : formatIndonesianDateLong(dateKey),
         total: 0,
+        missingPrice: false,
         items: [],
       })
     }
     const group = groupsMap.get(dateKey)
     group.items.push(item)
-    group.total += computeItemSubtotal(item?.qty, item?.price)
+    const sub = resolveItemSubtotal(item)
+    if (sub === null) {
+      group.missingPrice = true
+    } else {
+      group.total += sub
+    }
   }
 
-  return Array.from(groupsMap.values())
+  return Array.from(groupsMap.values()).map(({ missingPrice, ...rest }) => ({
+    ...rest,
+    total: missingPrice ? null : rest.total,
+  }))
 }
 
 /**

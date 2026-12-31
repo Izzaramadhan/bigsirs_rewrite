@@ -78,6 +78,7 @@ function persistOrderOverride(order) {
 
 export function mergeWithSavedOverrides(baseOrders) {
   const overrides = readSavedOrderOverrides()
+  if (Object.keys(overrides).length === 0) return baseOrders
   return baseOrders.map((base) => {
     const saved = overrides[base.id]
     if (!saved || typeof saved !== 'object') return base
