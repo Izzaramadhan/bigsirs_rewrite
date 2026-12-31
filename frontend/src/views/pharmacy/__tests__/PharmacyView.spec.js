@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { reactive } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import PharmacyView from '../PharmacyView.vue'
+import PharmacyListCard from '../components/PharmacyListCard.vue'
 import router from '@/router'
-import { todayIsoDate } from '@/composables/pharmacy/pharmacy.helpers'
+import { getPharmacyRowActions, PHARMACY_STATUS, todayIsoDate } from '@/composables/pharmacy/pharmacy.helpers'
 
 describe('PharmacyView (Farmasi Pasien - Resep)', () => {
   const mountedWrappers = []
@@ -131,82 +133,254 @@ describe('PharmacyView (Farmasi Pasien - Resep)', () => {
     expect(wrapper.text()).toContain('Belum ada resep pada periode tersebut.')
   })
 
-  it('membuka 4 aksi sesuai urutan pada 2 order berbeda tanpa tertukar dan mengembalikan fokus saat Escape', async () => {
+  it('menampilkan menu Aksi sesuai Status Resep (Proses, Menunggu Bayar, Selesai) dan mengembalikan fokus saat Escape', async () => {
     const wrapper = mountView()
     await flushPromises()
 
     const actionButtons = wrapper.findAll('.btn-pharmacy-actions')
     expect(actionButtons.length).toBeGreaterThanOrEqual(4)
 
-    // Order 1 (Siti Nurhaliza - RX-2026-0014 - Poliklinik Penyakit Dalam)
-    const firstTrigger = actionButtons[0].element
+    const getMenuLabels = () =>
+      Array.from(document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')).map((el) =>
+        el.textContent.trim(),
+      )
+
+    // 1. Selesai + Belum diserahkan (Baris 1: RX-2026-0014 - Siti Nurhaliza) -> tepat 4 aksi
+    const row1Trigger = actionButtons[0].element
     await actionButtons[0].trigger('click')
     await flushPromises()
+    expect(getMenuLabels()).toEqual([
+      'Detail Pemeriksaan',
+      'Panggil Antrian Pasien',
+      'Penyerahan Obat',
+      'Batal Selesai Farmasi',
+    ])
+    const detailIconHtml = document.body.querySelector('.pharmacy-action-menu-portal [role="menuitem"] svg')?.outerHTML
 
-    const menuItems = Array.from(document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]'))
-    expect(menuItems.map((el) => el.textContent.trim())).toEqual([
+    // Escape menutup menu dan mengembalikan fokus ke tombol pemicu
+    document.body
+      .querySelector('.pharmacy-action-menu-portal [role="menuitem"]')
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(document.body.querySelector('.pharmacy-action-menu-portal')).toBeNull()
+    expect(document.activeElement).toBe(row1Trigger)
+
+    // 2. Buka menu baris Selesai (Row 1), lalu langsung buka menu baris Proses (Row 2: RX-2026-0013 - Rahmat Hidayatullah)
+    await actionButtons[0].trigger('click')
+    await flushPromises()
+    expect(getMenuLabels()).toHaveLength(4)
+
+    await actionButtons[1].trigger('click')
+    await flushPromises()
+    expect(getMenuLabels()).toEqual([
+      'Lakukan Pemeriksaan',
+      'Panggil Antrian Pasien',
+      'Penyerahan Obat',
+    ])
+    expect(document.body.textContent).not.toContain('Batal Selesai Farmasi')
+    const examineIconHtml = document.body.querySelector('.pharmacy-action-menu-portal [role="menuitem"] svg')?.outerHTML
+    expect(examineIconHtml).not.toBe(detailIconHtml)
+
+    // Navigasi keyboard ArrowDown dari item terakhir kembali ke item pertama (hanya 3 item, Batal Selesai Farmasi tidak ada)
+    const menuItemsProses = Array.from(
+      document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]'),
+    )
+    menuItemsProses[2].focus()
+    menuItemsProses[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    await flushPromises()
+    expect(document.activeElement).toBe(menuItemsProses[0])
+
+    // 3. Menunggu Bayar (Baris 3: RX-2026-0012 - Dewi Lestari Anggraini) -> tepat 3 aksi diawali Lakukan Pemeriksaan
+    await actionButtons[2].trigger('click')
+    await flushPromises()
+    expect(getMenuLabels()).toEqual([
+      'Lakukan Pemeriksaan',
+      'Panggil Antrian Pasien',
+      'Penyerahan Obat',
+    ])
+
+    // 4. Selesai + Sudah diserahkan (Baris 4: RX-2026-0011 - Siti Nurhaliza) -> tepat 4 aksi sama seperti Selesai + Belum diserahkan
+    await actionButtons[3].trigger('click')
+    await flushPromises()
+    expect(getMenuLabels()).toEqual([
       'Detail Pemeriksaan',
       'Panggil Antrian Pasien',
       'Penyerahan Obat',
       'Batal Selesai Farmasi',
     ])
 
-    // Escape menutup menu dan mengembalikan fokus ke tombol pemicu
-    menuItems[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    await flushPromises()
-    expect(document.body.querySelector('.pharmacy-action-menu-portal')).toBeNull()
-    expect(document.activeElement).toBe(firstTrigger)
-
-    // Buka Detail Pemeriksaan pada order pertama (RX-2026-0014)
-    await actionButtons[0].trigger('click')
-    await flushPromises()
+    // Klik aksi pertama pada order Selesai (RX-2026-0011) -> modal baca-saja Detail Pemeriksaan
+    const row4Trigger = actionButtons[3].element
     document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')[0].click()
     await flushPromises()
-
     expect(document.body.textContent).toContain('Detail Pemeriksaan & Resep')
-    expect(document.body.textContent).toContain('RX-2026-0014')
-    expect(document.body.textContent).toContain('Amlodipine 5 mg Tablet')
-
-    // Tutup modal lewat Escape -> fokus kembali ke pemicu baris 1
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    await flushPromises()
-    expect(document.activeElement).toBe(firstTrigger)
-
-    // Order 4 (Siti Nurhaliza - RX-2026-0011 - Poliklinik Mata, pasien sama tapi order berbeda!)
-    const fourthTrigger = actionButtons[3].element
-    await actionButtons[3].trigger('click')
-    await flushPromises()
-    document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')[0].click()
-    await flushPromises()
-
     expect(document.body.textContent).toContain('RX-2026-0011')
     expect(document.body.textContent).toContain('Cendo Lyteers Tetes Mata 15 ml')
-    expect(document.body.textContent).not.toContain('Amlodipine 5 mg Tablet')
 
-    document.body.querySelector('.btn-close-detail-modal').click()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await flushPromises()
-    expect(document.activeElement).toBe(fourthTrigger)
+    expect(document.activeElement).toBe(row4Trigger)
 
-    // Uji 3 dialog pratinjau simulasi pada baris ke-2 (Rahmat Hidayatullah - RX-2026-0013)
-    const secondTrigger = actionButtons[1].element
+    // Klik aksi pertama pada order Proses (Baris 2: RX-2026-0013 - Rahmat Hidayatullah) -> dialog pratinjau "Lakukan Pemeriksaan"
+    const row2Trigger = actionButtons[1].element
+    await actionButtons[1].trigger('click')
+    await flushPromises()
+    document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')[0].click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('Lakukan Pemeriksaan')
+    expect(document.body.textContent).toContain('RX-2026-0013')
+    expect(document.body.textContent).toContain('Rahmat Hidayatullah')
+    expect(document.body.textContent).toContain('3273021903790004')
+
+    document.body.querySelector('.btn-close-action-preview').click()
+    await flushPromises()
+    expect(document.activeElement).toBe(row2Trigger)
+
+    // Klik aksi pertama pada order Menunggu Bayar (Baris 3: RX-2026-0012 - Dewi Lestari Anggraini) -> tidak tertukar order/pasien
+    await actionButtons[2].trigger('click')
+    await flushPromises()
+    document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')[0].click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('Lakukan Pemeriksaan')
+    expect(document.body.textContent).toContain('RX-2026-0012')
+    expect(document.body.textContent).toContain('Dewi Lestari Anggraini')
+    expect(document.body.textContent).not.toContain('RX-2026-0013')
+
+    document.body.querySelector('.btn-close-action-preview').click()
+    await flushPromises()
+
+    // Uji 3 aksi pratinjau lainnya pada baris Selesai (Baris 1: RX-2026-0014)
     for (const [menuIndex, expectedHeading] of [
       [1, 'Pratinjau: Panggil Antrian Pasien'],
       [2, 'Pratinjau: Penyerahan Obat'],
       [3, 'Pratinjau: Batal Selesai Farmasi'],
     ]) {
-      await actionButtons[1].trigger('click')
+      await actionButtons[0].trigger('click')
       await flushPromises()
       document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')[menuIndex].click()
       await flushPromises()
 
       expect(document.body.textContent).toContain(expectedHeading)
-      expect(document.body.textContent).toContain('RX-2026-0013')
-      expect(document.body.textContent).toContain('Rahmat Hidayatullah')
+      expect(document.body.textContent).toContain('RX-2026-0014')
+      expect(document.body.textContent).toContain('Siti Nurhaliza')
       expect(document.body.textContent).toContain('simulasi')
 
       document.body.querySelector('.btn-close-action-preview').click()
       await flushPromises()
-      expect(document.activeElement).toBe(secondTrigger)
+      expect(document.activeElement).toBe(row1Trigger)
     }
+  })
+
+  it('memperbarui daftar aksi secara reaktif saat status baris berubah tanpa reload dan membedakan dua order pasien yang sama', async () => {
+    const reactiveOrders = reactive([
+      {
+        id: 'RX-SAME-01',
+        queueNumber: '001',
+        admissionDate: '2026-12-31',
+        admissionTime: '08:00:00',
+        orderDate: '2026-12-31',
+        orderTime: '08:15:00',
+        patientName: 'Siti Nurhaliza',
+        nik: '3273014805880001',
+        medicalRecordNumber: '00-14-01',
+        gender: 'P',
+        birthDate: '1988-05-08',
+        guarantor: 'BPJS Kesehatan',
+        clinic: 'Poliklinik Penyakit Dalam',
+        doctor: 'dr. Hendra Wijaya, Sp.PD',
+        dispensingStatus: 'Sudah diserahkan',
+        prescriptionStatus: PHARMACY_STATUS.PROSES,
+      },
+      {
+        id: 'RX-SAME-02',
+        queueNumber: '002',
+        admissionDate: '2026-12-31',
+        admissionTime: '08:30:00',
+        orderDate: '2026-12-31',
+        orderTime: '09:00:00',
+        patientName: 'Siti Nurhaliza',
+        nik: '3273014805880001',
+        medicalRecordNumber: '00-14-01',
+        gender: 'P',
+        birthDate: '1988-05-08',
+        guarantor: 'BPJS Kesehatan',
+        clinic: 'Poliklinik Mata',
+        doctor: 'dr. Nabila Larasati, Sp.M',
+        dispensingStatus: 'Belum diserahkan',
+        prescriptionStatus: PHARMACY_STATUS.SELESAI,
+      },
+    ])
+
+    const wrapper = mount(PharmacyListCard, {
+      attachTo: document.body,
+      props: {
+        panelTitle: 'Daftar Pasien Hari Ini',
+        orders: reactiveOrders,
+        meta: { page: 1, perPage: 10, lastPage: 1, total: 2, from: 1, to: 2 },
+        filters: {
+          search: '',
+          startDate: '2026-12-31',
+          endDate: '2026-12-31',
+          status: 'Semua Status',
+          polyclinic: 'Semua Klinik',
+        },
+        clinics: ['Poliklinik Penyakit Dalam', 'Poliklinik Mata'],
+      },
+    })
+    mountedWrappers.push(wrapper)
+    await flushPromises()
+
+    const getMenuLabels = () =>
+      Array.from(document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')).map((el) =>
+        el.textContent.trim(),
+      )
+
+    const triggers = wrapper.findAll('.btn-pharmacy-actions')
+
+    // Pasien sama order 1 (Proses, meski Penyerahan = Sudah diserahkan) -> 3 aksi
+    await triggers[0].trigger('click')
+    await flushPromises()
+    expect(getMenuLabels()).toEqual([
+      'Lakukan Pemeriksaan',
+      'Panggil Antrian Pasien',
+      'Penyerahan Obat',
+    ])
+
+    // Ubah status order 1 secara reaktif menjadi Selesai tanpa reload -> daftar aksi langsung menjadi 4
+    reactiveOrders[0].prescriptionStatus = PHARMACY_STATUS.SELESAI
+    await flushPromises()
+    expect(getMenuLabels()).toEqual([
+      'Detail Pemeriksaan',
+      'Panggil Antrian Pasien',
+      'Penyerahan Obat',
+      'Batal Selesai Farmasi',
+    ])
+
+    // Klik aksi pertama setelah status berubah ke Selesai -> emit detail untuk RX-SAME-01
+    document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')[0].click()
+    await flushPromises()
+    expect(wrapper.emitted('select-action')[0][0]).toMatchObject({
+      actionType: 'detail',
+      order: expect.objectContaining({ id: 'RX-SAME-01' }),
+    })
+
+    // Ubah order 2 menjadi Menunggu Bayar -> emit examine untuk RX-SAME-02
+    reactiveOrders[1].prescriptionStatus = PHARMACY_STATUS.MENUNGGU_BAYAR
+    await triggers[1].trigger('click')
+    await flushPromises()
+    expect(getMenuLabels()).toEqual([
+      'Lakukan Pemeriksaan',
+      'Panggil Antrian Pasien',
+      'Penyerahan Obat',
+    ])
+    document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')[0].click()
+    await flushPromises()
+    expect(wrapper.emitted('select-action')[1][0]).toMatchObject({
+      actionType: 'examine',
+      order: expect.objectContaining({ id: 'RX-SAME-02' }),
+    })
+
+    expect(getPharmacyRowActions({ prescriptionStatus: 'Proses', dispensingStatus: 'Sudah diserahkan' })).toHaveLength(3)
+    expect(getPharmacyRowActions({ prescriptionStatus: 'Selesai', dispensingStatus: 'Belum diserahkan' })).toHaveLength(4)
   })
 })

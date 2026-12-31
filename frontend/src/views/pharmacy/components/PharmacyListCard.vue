@@ -11,6 +11,7 @@ import {
   PackageCheck,
   RotateCcw,
   SearchX,
+  Stethoscope,
   Volume2,
 } from 'lucide-vue-next'
 import BaseAlert from '@/components/ui/BaseAlert.vue'
@@ -23,6 +24,7 @@ import {
   formatIndonesianDateLong,
   formatTimeHMS,
   getPharmacyBadgeClass,
+  getPharmacyRowActions,
   getPharmacyStatusTone,
   PHARMACY_PER_PAGE_OPTIONS,
 } from '@/composables/pharmacy/pharmacy.helpers'
@@ -119,10 +121,26 @@ const sortState = (key) => {
 }
 
 // Teleported action dropdown menu with viewport-safe positioning and focus restoration
-const activeMenuOrder = ref(null)
+const activeMenuOrderId = ref(null)
 const menuCoords = ref({ top: '0px', left: '0px' })
 const menuRef = ref(null)
 const triggerRefs = new Map()
+
+const activeMenuOrder = computed(() =>
+  activeMenuOrderId.value
+    ? props.orders.find((row) => row.id === activeMenuOrderId.value) ?? null
+    : null,
+)
+
+const activeMenuActions = computed(() => getPharmacyRowActions(activeMenuOrder.value))
+
+const ACTION_ICONS = {
+  examine: { icon: Stethoscope, class: 'text-primary' },
+  detail: { icon: FileText, class: 'text-primary' },
+  call_queue: { icon: Volume2, class: 'text-primary' },
+  dispense: { icon: PackageCheck, class: 'text-success' },
+  cancel_complete: { icon: RotateCcw, class: 'text-danger' },
+}
 
 function setTriggerRef(orderId, el) {
   if (el) {
@@ -138,8 +156,8 @@ function getTriggerEl(orderId) {
 }
 
 function closeMenu({ restoreFocus = false } = {}) {
-  const closingId = activeMenuOrder.value?.id
-  activeMenuOrder.value = null
+  const closingId = activeMenuOrderId.value
+  activeMenuOrderId.value = null
   if (restoreFocus && closingId) {
     nextTick(() => {
       getTriggerEl(closingId)?.focus()
@@ -147,12 +165,12 @@ function closeMenu({ restoreFocus = false } = {}) {
   }
 }
 
-function computeMenuCoords(triggerEl) {
+function computeMenuCoords(triggerEl, actionCount = 4) {
   const rect = triggerEl?.getBoundingClientRect?.()
   if (!rect) return { top: '0px', left: '0px' }
 
   const menuWidth = 216
-  const menuHeight = 188
+  const menuHeight = actionCount <= 3 ? 148 : 188
   const viewportWidth = window.innerWidth || 1280
   const viewportHeight = window.innerHeight || 768
 
@@ -174,13 +192,14 @@ function computeMenuCoords(triggerEl) {
 }
 
 function toggleMenu(event, row) {
-  if (activeMenuOrder.value?.id === row.id) {
+  if (activeMenuOrderId.value === row.id) {
     closeMenu()
     return
   }
 
-  activeMenuOrder.value = row
-  menuCoords.value = computeMenuCoords(event.currentTarget)
+  const actions = getPharmacyRowActions(row)
+  activeMenuOrderId.value = row.id
+  menuCoords.value = computeMenuCoords(event.currentTarget, actions.length)
 
   nextTick(() => {
     const firstItem = menuRef.value?.querySelector('[role="menuitem"]')
@@ -494,43 +513,26 @@ const emptyStateConfig = computed(() => {
         @keydown="handleMenuKeydown"
       >
         <button
+          v-for="action in activeMenuActions"
+          :key="action.key"
           type="button"
           role="menuitem"
-          class="flex w-full cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-3 py-2 text-left text-xs font-medium text-fg transition-colors hover:bg-canvas hover:text-primary-strong focus-visible:bg-canvas focus-visible:outline-2 focus-visible:outline-primary"
-          @click="handleSelectMenuAction('detail')"
+          :title="action.label"
+          class="flex w-full cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-3 py-2 text-left text-xs font-medium text-fg transition-colors"
+          :class="
+            action.tone === 'danger'
+              ? 'hover:bg-danger-subtle hover:text-danger-strong focus-visible:bg-danger-subtle focus-visible:outline-2 focus-visible:outline-danger'
+              : 'hover:bg-canvas hover:text-primary-strong focus-visible:bg-canvas focus-visible:outline-2 focus-visible:outline-primary'
+          "
+          @click="handleSelectMenuAction(action.key)"
         >
-          <FileText class="size-4 shrink-0 text-primary" aria-hidden="true" />
-          <span>Detail Pemeriksaan</span>
-        </button>
-
-        <button
-          type="button"
-          role="menuitem"
-          class="flex w-full cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-3 py-2 text-left text-xs font-medium text-fg transition-colors hover:bg-canvas hover:text-primary-strong focus-visible:bg-canvas focus-visible:outline-2 focus-visible:outline-primary"
-          @click="handleSelectMenuAction('call_queue')"
-        >
-          <Volume2 class="size-4 shrink-0 text-primary" aria-hidden="true" />
-          <span>Panggil Antrian Pasien</span>
-        </button>
-
-        <button
-          type="button"
-          role="menuitem"
-          class="flex w-full cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-3 py-2 text-left text-xs font-medium text-fg transition-colors hover:bg-canvas hover:text-primary-strong focus-visible:bg-canvas focus-visible:outline-2 focus-visible:outline-primary"
-          @click="handleSelectMenuAction('dispense')"
-        >
-          <PackageCheck class="size-4 shrink-0 text-success" aria-hidden="true" />
-          <span>Penyerahan Obat</span>
-        </button>
-
-        <button
-          type="button"
-          role="menuitem"
-          class="flex w-full cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-3 py-2 text-left text-xs font-medium text-fg transition-colors hover:bg-danger-subtle hover:text-danger-strong focus-visible:bg-danger-subtle focus-visible:outline-2 focus-visible:outline-danger"
-          @click="handleSelectMenuAction('cancel_complete')"
-        >
-          <RotateCcw class="size-4 shrink-0 text-danger" aria-hidden="true" />
-          <span>Batal Selesai Farmasi</span>
+          <component
+            :is="ACTION_ICONS[action.key].icon"
+            class="size-4 shrink-0"
+            :class="ACTION_ICONS[action.key].class"
+            aria-hidden="true"
+          />
+          <span>{{ action.label }}</span>
         </button>
       </div>
     </Teleport>

@@ -1,6 +1,43 @@
 export const PHARMACY_PER_PAGE_OPTIONS = [10, 25, 50, 100]
 
-export const PHARMACY_STATUS_OPTIONS = ['Semua Status', 'Proses', 'Menunggu Bayar', 'Selesai']
+export const PHARMACY_STATUS = {
+  PROSES: 'Proses',
+  MENUNGGU_BAYAR: 'Menunggu Bayar',
+  SELESAI: 'Selesai',
+}
+
+export const PHARMACY_STATUS_OPTIONS = [
+  'Semua Status',
+  PHARMACY_STATUS.PROSES,
+  PHARMACY_STATUS.MENUNGGU_BAYAR,
+  PHARMACY_STATUS.SELESAI,
+]
+
+/**
+ * Mengembalikan daftar aksi baris berdasarkan `prescriptionStatus` order.
+ * Status `Penyerahan Obat` maupun filter halaman tidak menentukan daftar aksi.
+ *
+ * @param {Record<string, any>|null|undefined} order
+ * @returns {Array<{ key: string, label: string, tone?: 'danger' }>}
+ */
+export function getPharmacyRowActions(order) {
+  if (!order) return []
+
+  const isCompleted = order.prescriptionStatus === PHARMACY_STATUS.SELESAI
+  const actions = [
+    isCompleted
+      ? { key: 'detail', label: 'Detail Pemeriksaan' }
+      : { key: 'examine', label: 'Lakukan Pemeriksaan' },
+    { key: 'call_queue', label: 'Panggil Antrian Pasien' },
+    { key: 'dispense', label: 'Penyerahan Obat' },
+  ]
+
+  if (isCompleted) {
+    actions.push({ key: 'cancel_complete', label: 'Batal Selesai Farmasi', tone: 'danger' })
+  }
+
+  return actions
+}
 
 const INDONESIAN_MONTHS = [
   'Januari',

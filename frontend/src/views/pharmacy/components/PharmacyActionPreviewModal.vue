@@ -28,6 +28,12 @@ const props = defineProps({
 const emit = defineEmits(['close'])
 
 const ACTION_CONFIG = {
+  examine: {
+    title: 'Lakukan Pemeriksaan',
+    description: 'Pratinjau pemeriksaan resep Farmasi untuk order terpilih.',
+    notice:
+      'Alur Lakukan Pemeriksaan Farmasi masih berupa pratinjau simulasi tahap awal. Halaman ini belum mengubah status resep, mengurangi stok, atau memproses tagihan.',
+  },
   call_queue: {
     title: 'Pratinjau: Panggil Antrian Pasien',
     description: 'Simulasi pemanggilan antrean pasien di loket Farmasi.',
@@ -79,6 +85,10 @@ const config = computed(
         <div class="flex justify-between gap-2">
           <dt class="text-fg-muted">Nama Pasien</dt>
           <dd class="font-semibold text-fg">{{ order.patientName }}</dd>
+        </div>
+        <div class="flex justify-between gap-2">
+          <dt class="text-fg-muted">NIK</dt>
+          <dd class="font-mono text-xs text-fg">{{ order.nik || '—' }}</dd>
         </div>
         <div class="flex justify-between gap-2">
           <dt class="text-fg-muted">No. RM / No. Antrian</dt>
