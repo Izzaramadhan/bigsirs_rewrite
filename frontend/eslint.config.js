@@ -42,8 +42,8 @@ export default defineConfig([
       'src/views/master-data/bed/BedView.vue',
       'src/views/billing/{BillingView,BillingOrderView}.vue',
       'src/views/billing/components/{BillingDailyListCard,BillingFiltersCard,BillingDetailModal,BillingOrderCategoryTab,BillingOrdersTab,BillingPaymentModal,BillingReceiptModal,BillingVerifyModal}.vue',
-      'src/views/pharmacy/PharmacyView.vue',
-      'src/views/pharmacy/components/{PharmacyFiltersBar,PharmacyListCard,PharmacyOrderDetailModal,PharmacyActionPreviewModal}.vue',
+      'src/views/pharmacy/{PharmacyView,PharmacyExaminationView}.vue',
+      'src/views/pharmacy/components/{PharmacyFiltersBar,PharmacyListCard,PharmacyOrderDetailModal,PharmacyActionPreviewModal,PharmacySearchableSelect,PharmacyDocumentPreviewModal}.vue',
     ],
     rules: {
       'vue/no-restricted-block': [

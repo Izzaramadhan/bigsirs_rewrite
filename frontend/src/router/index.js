@@ -82,6 +82,12 @@ const router = createRouter({
       meta: { requiresAuth: true }
     },
     {
+      path: '/farmasi/:orderId/pemeriksaan',
+      name: 'clinical.pharmacy-examination',
+      component: () => import('../views/pharmacy/PharmacyExaminationView.vue'),
+      meta: { requiresAuth: true }
+    },
+    {
       path: '/billing',
       alias: ['/rawat-jalan/billing', '/billing-rawat-jalan'],
       name: 'clinical.billing',

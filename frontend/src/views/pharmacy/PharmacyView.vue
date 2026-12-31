@@ -1,10 +1,13 @@
 <script setup>
 import { nextTick, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import BasePageHeader from '@/components/ui/BasePageHeader.vue'
 import { usePharmacy } from '@/composables/usePharmacy'
 import PharmacyActionPreviewModal from './components/PharmacyActionPreviewModal.vue'
 import PharmacyListCard from './components/PharmacyListCard.vue'
 import PharmacyOrderDetailModal from './components/PharmacyOrderDetailModal.vue'
+
+const router = useRouter()
 
 const {
   loading,
@@ -43,6 +46,14 @@ function handleUpdateFilter({ key, value }) {
 }
 
 function handleSelectAction({ actionType, order, triggerEl }) {
+  if (actionType === 'examine') {
+    router.push({
+      name: 'clinical.pharmacy-examination',
+      params: { orderId: String(order.id) },
+    })
+    return
+  }
+
   selectedOrder.value = order
   lastTriggerElement.value = triggerEl || document.activeElement || null
 

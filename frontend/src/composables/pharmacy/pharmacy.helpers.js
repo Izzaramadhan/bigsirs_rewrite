@@ -13,6 +13,20 @@ export const PHARMACY_STATUS_OPTIONS = [
   PHARMACY_STATUS.SELESAI,
 ]
 
+export const PHARMACY_USAGE_RULES = [
+  'Sebelum Makan',
+  'Sesudah Makan',
+  'Saat Makan',
+  'Pagi Hari',
+  'Malam Sebelum Tidur',
+  'Pemakaian Luar',
+]
+
+export const PHARMACY_DOCUMENT_GROUPS = {
+  left: ['Informed Consent', 'Nota', 'Buku Obat'],
+  right: ['Etiket', 'Resep', 'Copy Resep', 'Resep Obat Kronis'],
+}
+
 /**
  * Mengembalikan daftar aksi baris berdasarkan `prescriptionStatus` order.
  * Status `Penyerahan Obat` maupun filter halaman tidak menentukan daftar aksi.
@@ -112,6 +126,18 @@ export function formatTimeHMS(timeStr) {
 }
 
 /**
+ * Menggabungkan tanggal & jam order dalam format standar `YYYY-MM-DD HH:mm:ss`.
+ *
+ * @param {string|null|undefined} isoDate
+ * @param {string|null|undefined} timeStr
+ * @returns {string}
+ */
+export function formatOrderDateTime(isoDate, timeStr) {
+  if (!isoDate) return '—'
+  return `${String(isoDate).slice(0, 10)} ${formatTimeHMS(timeStr)}`
+}
+
+/**
  * Nilai waktu numerik (epoch ms lokal) untuk pengurutan kronologis yang akurat.
  *
  * @param {string|null|undefined} isoDate
@@ -127,15 +153,130 @@ export function toDateTimeTimestamp(isoDate, timeStr) {
 }
 
 /**
+ * Menghitung angka kuantitas aman (>= 0, 0 bila kosong/tidak valid) dan validitasnya.
+ *
+ * @param {unknown} rawQty
+ * @returns {number}
+ */
+export function sanitizeQuantity(rawQty) {
+  if (rawQty === '' || rawQty === null || rawQty === undefined) return 0
+  const num = Number(rawQty)
+  if (!Number.isFinite(num) || num < 0) return 0
+  return Math.floor(num)
+}
+
+/**
+ * Memastikan input numerik jumlah tidak bernilai negatif maupun NaN.
+ *
+ * @param {unknown} rawQty
+ * @returns {boolean}
+ */
+export function isValidQuantityInput(rawQty) {
+  if (rawQty === '' || rawQty === null || rawQty === undefined) return false
+  const num = Number(rawQty)
+  return Number.isFinite(num) && num >= 0
+}
+
+/**
+ * Subtotal item satuan / bahan = jumlah × harga satuan (selalu angka non-NaN).
+ *
+ * @param {unknown} qty
+ * @param {unknown} price
+ * @returns {number}
+ */
+export function computeItemSubtotal(qty, price) {
+  const safeQty = sanitizeQuantity(qty)
+  const safePrice = Number(price)
+  if (!Number.isFinite(safePrice) || safePrice < 0) return 0
+  return Math.round(safeQty * safePrice)
+}
+
+/**
+ * Mengikuti pola `ExaminationTabOrderResep.vue`: jumlah kebutuhan satu racikan
+ * dihitung dari total seluruh subtotal bahan (`jumlah bahan × harga satuan`).
+ *
+ * @param {Array<{ qty?: unknown, price?: unknown }>} ingredients
+ * @returns {number}
+ */
+export function computeCompoundPriceFromIngredients(ingredients = []) {
+  if (!Array.isArray(ingredients)) return 0
+  return ingredients.reduce(
+    (sum, ing) => sum + computeItemSubtotal(ing?.qty, ing?.price),
+    0,
+  )
+}
+
+/**
+ * Total seluruh order aktif: jumlah subtotal obat satuan + harga racikan (masing-masing racikan
+ * dihitung satu kali; bahan tidak dihitung ganda).
+ *
+ * @param {Array<{ qty?: unknown, price?: unknown }>} items
+ * @param {Array<{ ingredients?: Array<any>, totalPrice?: unknown }>} compounds
+ * @returns {number}
+ */
+export function computeOrderGrandTotal(items = [], compounds = []) {
+  const singleSum = (Array.isArray(items) ? items : []).reduce(
+    (sum, item) => sum + computeItemSubtotal(item?.qty, item?.price),
+    0,
+  )
+  const compoundSum = (Array.isArray(compounds) ? compounds : []).reduce((sum, cmp) => {
+    const computedFromIngredients = Array.isArray(cmp?.ingredients) && cmp.ingredients.length > 0
+      ? computeCompoundPriceFromIngredients(cmp.ingredients)
+      : Number(cmp?.totalPrice) || 0
+    return sum + computedFromIngredients
+  }, 0)
+  return singleSum + compoundSum
+}
+
+/**
+ * Mengelompokkan item obat satuan berdasarkan `orderDate` beserta total per kelompok tanggal.
+ *
+ * @param {Array<Record<string, any>>} items
+ * @param {string} [fallbackDate]
+ * @returns {Array<{ date: string, label: string, total: number, items: Array<Record<string, any>> }>}
+ */
+export function groupItemsByOrderDate(items = [], fallbackDate = '') {
+  const groupsMap = new Map()
+
+  for (const item of Array.isArray(items) ? items : []) {
+    const dateKey = String(item?.orderDate || fallbackDate || '').slice(0, 10) || 'tanpa-tanggal'
+    if (!groupsMap.has(dateKey)) {
+      groupsMap.set(dateKey, {
+        date: dateKey,
+        label: dateKey === 'tanpa-tanggal' ? 'Tanggal Tidak Tercatat' : formatIndonesianDateLong(dateKey),
+        total: 0,
+        items: [],
+      })
+    }
+    const group = groupsMap.get(dateKey)
+    group.items.push(item)
+    group.total += computeItemSubtotal(item?.qty, item?.price)
+  }
+
+  return Array.from(groupsMap.values())
+}
+
+/**
+ * Salinan mendalam data order simulasi agar perubahan draf tidak memutasi sumber langsung.
+ *
+ * @template T
+ * @param {T} value
+ * @returns {T}
+ */
+export function clonePharmacyData(value) {
+  return JSON.parse(JSON.stringify(value))
+}
+
+/**
  * Menentukan tone token warna BigSIRS untuk badge Status Resep.
  *
  * @param {string} status
  * @returns {'success'|'warning'|'primary'|'neutral'}
  */
 export function getPharmacyStatusTone(status) {
-  if (status === 'Selesai') return 'success'
-  if (status === 'Proses') return 'primary'
-  if (status === 'Menunggu Bayar') return 'warning'
+  if (status === PHARMACY_STATUS.SELESAI) return 'success'
+  if (status === PHARMACY_STATUS.PROSES) return 'primary'
+  if (status === PHARMACY_STATUS.MENUNGGU_BAYAR) return 'warning'
   return 'neutral'
 }
 

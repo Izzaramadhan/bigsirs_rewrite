@@ -1,9 +1,14 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { usePharmacy } from '../usePharmacy'
 import { createMockPharmacyOrders } from '@/mocks/pharmacy'
+import { resetPharmacySimulationStore } from '@/composables/pharmacy/pharmacy.store'
 
 describe('usePharmacy composable (Simulasi Farmasi Pasien)', () => {
   const fixedNow = new Date(2026, 11, 31, 10, 0, 0) // 31 Desember 2026 lokal
+
+  beforeEach(() => {
+    resetPharmacySimulationStore()
+  })
 
   it('memuat data simulasi hari ini secara default, diurutkan dari order terbaru, dan siap dipaginasi 10 per halaman', async () => {
     const pharmacy = usePharmacy({ referenceDate: fixedNow })

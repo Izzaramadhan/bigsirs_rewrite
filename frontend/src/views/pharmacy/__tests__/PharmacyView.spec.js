@@ -1,17 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import PharmacyView from '../PharmacyView.vue'
 import PharmacyListCard from '../components/PharmacyListCard.vue'
 import router from '@/router'
+import { useAuthStore } from '@/stores/auth'
+import { tokenStorage } from '@/utils/tokenStorage'
 import { getPharmacyRowActions, PHARMACY_STATUS, todayIsoDate } from '@/composables/pharmacy/pharmacy.helpers'
+import { resetPharmacySimulationStore } from '@/composables/pharmacy/pharmacy.store'
 
 describe('PharmacyView (Farmasi Pasien - Resep)', () => {
   const mountedWrappers = []
+  let activePinia = null
 
   function mountView() {
     const wrapper = mount(PharmacyView, {
       attachTo: document.body,
+      global: {
+        plugins: [activePinia, router],
+      },
     })
     mountedWrappers.push(wrapper)
     return wrapper
@@ -19,12 +27,21 @@ describe('PharmacyView (Farmasi Pasien - Resep)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    resetPharmacySimulationStore()
+    activePinia = createPinia()
+    setActivePinia(activePinia)
+    tokenStorage.set('test-token')
+    const authStore = useAuthStore()
+    authStore.session = { user: { id: 1, name: 'Apoteker Uji' }, menus: [] }
+    authStore.initialized = true
   })
 
   afterEach(() => {
     while (mountedWrappers.length > 0) {
       mountedWrappers.pop()?.unmount()
     }
+    resetPharmacySimulationStore()
+    tokenStorage.clear()
     document.body.innerHTML = ''
   })
 
@@ -221,33 +238,27 @@ describe('PharmacyView (Farmasi Pasien - Resep)', () => {
     await flushPromises()
     expect(document.activeElement).toBe(row4Trigger)
 
-    // Klik aksi pertama pada order Proses (Baris 2: RX-2026-0013 - Rahmat Hidayatullah) -> dialog pratinjau "Lakukan Pemeriksaan"
-    const row2Trigger = actionButtons[1].element
+    // Klik aksi pertama pada order Proses (Baris 2: RX-2026-0013 - Rahmat Hidayatullah) -> navigasi ke halaman Lakukan Pemeriksaan
+    const pushSpy = vi.spyOn(router, 'push').mockResolvedValue(undefined)
     await actionButtons[1].trigger('click')
     await flushPromises()
     document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')[0].click()
     await flushPromises()
-    expect(document.body.textContent).toContain('Lakukan Pemeriksaan')
-    expect(document.body.textContent).toContain('RX-2026-0013')
-    expect(document.body.textContent).toContain('Rahmat Hidayatullah')
-    expect(document.body.textContent).toContain('3273021903790004')
+    expect(pushSpy).toHaveBeenCalledWith({
+      name: 'clinical.pharmacy-examination',
+      params: { orderId: 'RX-2026-0013' },
+    })
 
-    document.body.querySelector('.btn-close-action-preview').click()
-    await flushPromises()
-    expect(document.activeElement).toBe(row2Trigger)
-
-    // Klik aksi pertama pada order Menunggu Bayar (Baris 3: RX-2026-0012 - Dewi Lestari Anggraini) -> tidak tertukar order/pasien
+    // Klik aksi pertama pada order Menunggu Bayar (Baris 3: RX-2026-0012 - Dewi Lestari Anggraini) -> navigasi ke order yang tepat
     await actionButtons[2].trigger('click')
     await flushPromises()
     document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')[0].click()
     await flushPromises()
-    expect(document.body.textContent).toContain('Lakukan Pemeriksaan')
-    expect(document.body.textContent).toContain('RX-2026-0012')
-    expect(document.body.textContent).toContain('Dewi Lestari Anggraini')
-    expect(document.body.textContent).not.toContain('RX-2026-0013')
-
-    document.body.querySelector('.btn-close-action-preview').click()
-    await flushPromises()
+    expect(pushSpy).toHaveBeenCalledWith({
+      name: 'clinical.pharmacy-examination',
+      params: { orderId: 'RX-2026-0012' },
+    })
+    pushSpy.mockRestore()
 
     // Uji 3 aksi pratinjau lainnya pada baris Selesai (Baris 1: RX-2026-0014)
     for (const [menuIndex, expectedHeading] of [

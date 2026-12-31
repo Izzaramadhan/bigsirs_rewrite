@@ -5,12 +5,15 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDataTable from '@/components/ui/BaseDataTable.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import {
+  computeCompoundPriceFromIngredients,
+  computeItemSubtotal,
   formatBirthDateDMY,
   formatIndonesianDateLong,
   formatTimeHMS,
   getPharmacyBadgeClass,
   getPharmacyStatusTone,
 } from '@/composables/pharmacy/pharmacy.helpers'
+import { formatRupiah } from '@/utils/billingFormatters'
 
 const props = defineProps({
   open: {
@@ -29,11 +32,16 @@ const prescriptionItems = computed(() =>
   Array.isArray(props.order?.prescriptions) ? props.order.prescriptions : [],
 )
 
+const compoundItems = computed(() =>
+  Array.isArray(props.order?.compounds) ? props.order.compounds : [],
+)
+
 const prescriptionColumns = [
   { key: 'no', label: 'No', align: 'center', class: 'w-12' },
   { key: 'medicineName', label: 'Nama Obat / Racikan' },
   { key: 'qty', label: 'Jumlah', class: 'whitespace-nowrap' },
   { key: 'signa', label: 'Aturan Pakai (Signa)' },
+  { key: 'subtotal', label: 'Sub Total', class: 'whitespace-nowrap' },
   { key: 'notes', label: 'Catatan' },
 ]
 </script>
@@ -93,6 +101,13 @@ const prescriptionColumns = [
               <dt class="text-fg-muted">Klinik / Dokter Pengirim</dt>
               <dd class="text-right text-fg">{{ order.clinic || '—' }} · {{ order.doctor || '—' }}</dd>
             </div>
+            <div v-if="order.pharmacistName" class="flex justify-between gap-2">
+              <dt class="text-fg-muted">Apoteker / Asisten</dt>
+              <dd class="text-right text-fg">
+                {{ order.pharmacistName }}
+                <template v-if="order.assistantPharmacistName"> · {{ order.assistantPharmacistName }}</template>
+              </dd>
+            </div>
             <div class="flex justify-between gap-2">
               <dt class="text-fg-muted">Waktu Admisi</dt>
               <dd class="text-right text-xs text-fg">
@@ -143,18 +158,54 @@ const prescriptionColumns = [
           <template #cell-qty="{ row }">
             <span class="tabular-nums">{{ row.qty }} {{ row.unit }}</span>
           </template>
-          <template #cell-signa="{ value }">
-            <span>{{ value || '—' }}</span>
+          <template #cell-signa="{ row }">
+            <div>{{ row.signa || '—' }}</div>
+            <div v-if="row.usageRule" class="text-xs text-fg-muted">{{ row.usageRule }}</div>
+          </template>
+          <template #cell-subtotal="{ row }">
+            <span class="font-mono text-xs tabular-nums">
+              {{ formatRupiah(computeItemSubtotal(row.qty, row.price)) }}
+            </span>
           </template>
           <template #cell-notes="{ value }">
             <span class="text-xs text-fg-muted">{{ value || '—' }}</span>
           </template>
           <template #empty>
             <div class="px-4 py-6 text-center text-xs text-fg-muted">
-              Tidak ada item obat pada resep simulasi ini.
+              Tidak ada item obat satuan pada resep simulasi ini.
             </div>
           </template>
         </BaseDataTable>
+      </div>
+
+      <div v-if="compoundItems.length > 0" class="space-y-2">
+        <h3 class="text-sm font-semibold text-fg">Daftar Obat Racikan (Simulasi)</h3>
+        <div class="space-y-2">
+          <div
+            v-for="cmp in compoundItems"
+            :key="cmp.id"
+            class="rounded-lg border border-line bg-canvas/50 p-3 text-sm"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div class="font-semibold text-fg">{{ cmp.name }}</div>
+                <div class="text-xs text-fg-muted">
+                  {{ cmp.qty }} · {{ cmp.signa || '—' }}
+                  <template v-if="cmp.usageRule"> ({{ cmp.usageRule }})</template>
+                </div>
+              </div>
+              <span class="font-mono text-xs font-semibold text-fg">
+                {{ formatRupiah(computeCompoundPriceFromIngredients(cmp.ingredients)) }}
+              </span>
+            </div>
+            <ul v-if="cmp.ingredients?.length" class="mt-2 space-y-1 border-t border-line/70 pt-2 text-xs text-fg-muted">
+              <li v-for="ing in cmp.ingredients" :key="ing.id" class="flex justify-between gap-2">
+                <span>{{ ing.name }} ({{ ing.qty }} {{ ing.unit }})</span>
+                <span class="font-mono">{{ formatRupiah(computeItemSubtotal(ing.qty, ing.price)) }}</span>
+              </li>
+            </ul>
+          </div>
+        </div>
       </div>
     </div>
 
