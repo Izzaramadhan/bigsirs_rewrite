@@ -14,6 +14,7 @@ export const navigation = [
       { name: 'Pendaftaran', path: '/pendaftaran', access: ['registrasi/'], icon: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8z' },
       { name: 'Admisi', path: '/admisi', access: ['admisi/'], icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M16 13H8 M16 17H8 M10 9H8' },
       { name: 'Pemeriksaan', path: '/pemeriksaan', access: ['pemeriksaan/'], icon: 'M22 12h-4l-3 9L9 3l-3 9H2' },
+      { name: 'Farmasi', path: '/farmasi', icon: 'M4 12l8-8a5.66 5.66 0 0 1 8 8l-8 8a5.66 5.66 0 0 1-8-8z M8 8l8 8', disabled: true },
       { name: 'Billing Rawat Jalan', path: '/billing', access: ['billing/'], icon: 'M12 1v22 M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6' }
     ]
   },
