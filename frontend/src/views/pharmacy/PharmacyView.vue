@@ -145,14 +145,10 @@ function handleRefreshDispensedOrder(latestOrder) {
 </script>
 
 <template>
-  <div class="flex min-w-0 flex-col gap-5">
+  <div class="flex min-w-0 flex-col gap-4">
     <BasePageHeader
       title="Farmasi Pasien (Resep)"
-      :description="
-        isSimulationMode
-          ? 'Antrean resep pasien rawat jalan tahap awal (pratinjau berbasis data simulasi).'
-          : 'Antrean resep pasien rawat jalan untuk verifikasi, penyiapan, dan penyerahan obat farmasi.'
-      "
+      description="Kelola dan pantau antrean resep pasien dari seluruh poliklinik."
       :breadcrumbs="['Pelayanan Klinis', 'Farmasi Pasien (Resep)']"
     />
 

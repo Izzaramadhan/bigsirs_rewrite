@@ -311,6 +311,21 @@ const INDONESIAN_MONTHS = [
   'Desember',
 ]
 
+const INDONESIAN_SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'Mei',
+  'Jun',
+  'Jul',
+  'Agu',
+  'Sep',
+  'Okt',
+  'Nov',
+  'Des',
+]
+
 /**
  * Mengembalikan tanggal hari ini sesuai waktu lokal browser/aplikasi (`YYYY-MM-DD`).
  *
@@ -337,6 +352,24 @@ export function formatIndonesianDateLong(isoDate) {
   const [year, monthStr, dayStr] = parts
   const monthIdx = Number(monthStr) - 1
   const monthLabel = INDONESIAN_MONTHS[monthIdx]
+  if (!monthLabel) return String(isoDate)
+  return `${dayStr.padStart(2, '0')} ${monthLabel} ${year}`
+}
+
+/**
+ * Memformat tanggal ISO `YYYY-MM-DD` menjadi format ringkas Indonesia, mis. `31 Des 2026`
+ * (konsisten dengan tabel Pemeriksaan agar kolom tanggal tetap ringkas).
+ *
+ * @param {string|null|undefined} isoDate
+ * @returns {string}
+ */
+export function formatIndonesianDateShort(isoDate) {
+  if (!isoDate) return '—'
+  const parts = String(isoDate).slice(0, 10).split('-')
+  if (parts.length !== 3) return String(isoDate)
+  const [year, monthStr, dayStr] = parts
+  const monthIdx = Number(monthStr) - 1
+  const monthLabel = INDONESIAN_SHORT_MONTHS[monthIdx]
   if (!monthLabel) return String(isoDate)
   return `${dayStr.padStart(2, '0')} ${monthLabel} ${year}`
 }

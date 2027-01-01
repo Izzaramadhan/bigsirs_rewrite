@@ -3,7 +3,6 @@ import { computed } from 'vue'
 import { RotateCcw, Search } from 'lucide-vue-next'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
-import BaseSearchInput from '@/components/ui/BaseSearchInput.vue'
 import { fieldControlClass } from '@/components/ui/fieldControlClass'
 import { PHARMACY_STATUS_OPTIONS } from '@/composables/pharmacy/pharmacy.helpers'
 
@@ -47,47 +46,63 @@ const normalizedClinics = computed(() =>
 <template>
   <form
     autocomplete="off"
-    class="border-b border-line bg-canvas/50 px-4 py-4 sm:px-5"
+    class="@container border-b border-line bg-canvas/50 px-4 py-3 sm:px-5"
     @submit.prevent="emit('search')"
   >
-    <div class="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-12">
-      <div class="min-w-0 sm:order-1 xl:order-none xl:col-span-3">
-        <label for="pharmacy-search-input" class="mb-1.5 block text-xs font-semibold text-fg">
+    <div class="grid grid-cols-1 gap-x-3 gap-y-2.5 @xl:grid-cols-2 @4xl:grid-cols-12">
+      <div class="min-w-0 @xl:col-span-2 @4xl:col-span-6 @6xl:col-span-4">
+        <label for="pharmacy-search-input" class="mb-1 block text-xs font-semibold text-fg">
           NIK / No. Rekam Medis / Nama Pasien
         </label>
-        <BaseSearchInput
-          id="pharmacy-search-input"
-          :model-value="filters.search"
-          :disabled="loading"
-          label="Cari pasien berdasarkan NIK, nomor rekam medis, atau nama pasien"
-          placeholder="Cari NIK, No. RM, atau nama pasien..."
-          @update:model-value="emit('update-filter', { key: 'search', value: $event })"
-        />
+        <div class="relative w-full">
+          <Search
+            class="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-fg-muted"
+            aria-hidden="true"
+          />
+          <input
+            id="pharmacy-search-input"
+            type="search"
+            autocomplete="off"
+            :value="filters.search"
+            :disabled="loading"
+            aria-label="Cari pasien berdasarkan NIK, nomor rekam medis, atau nama pasien"
+            placeholder="Cari NIK, No. RM, atau nama"
+            :class="[fieldControlClass({ withIcon: true }), 'h-10.5']"
+            @input="emit('update-filter', { key: 'search', value: $event.target.value })"
+          />
+        </div>
       </div>
 
-      <div class="min-w-0 sm:order-3 sm:col-span-2 xl:order-none xl:col-span-5">
-        <span id="pharmacy-date-range-label" class="mb-1.5 block text-xs font-semibold text-fg">
+      <div class="min-w-0 @xl:col-span-2 @4xl:col-span-6 @6xl:col-span-4">
+        <span id="pharmacy-date-range-label" class="mb-1 block text-xs font-semibold text-fg">
           Periode Tanggal Admisi
         </span>
         <div
           role="group"
           aria-labelledby="pharmacy-date-range-label"
-          class="grid grid-cols-1 gap-2 min-[420px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] min-[420px]:items-center"
+          class="grid grid-cols-1 gap-2 @[340px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] @[340px]:items-center"
         >
           <BaseInput
             id="pharmacy-start-date"
             type="date"
             aria-label="Tanggal mulai admisi"
+            class="h-10.5"
             :disabled="loading"
             :invalid="Boolean(dateRangeError)"
             :model-value="filters.startDate"
             @update:model-value="emit('update-filter', { key: 'startDate', value: $event })"
           />
-          <span class="hidden text-center text-xs text-fg-muted min-[420px]:inline" aria-hidden="true">-</span>
+          <span
+            class="hidden text-center text-sm font-medium text-fg-muted @[340px]:inline"
+            aria-hidden="true"
+          >
+            –
+          </span>
           <BaseInput
             id="pharmacy-end-date"
             type="date"
             aria-label="Tanggal akhir admisi"
+            class="h-10.5"
             :disabled="loading"
             :invalid="Boolean(dateRangeError)"
             :model-value="filters.endDate"
@@ -98,14 +113,14 @@ const normalizedClinics = computed(() =>
           v-if="dateRangeError"
           id="pharmacy-date-range-error"
           role="alert"
-          class="mt-1.5 text-xs font-medium text-danger-strong"
+          class="mt-1 text-xs font-medium text-danger-strong"
         >
           {{ dateRangeError }}
         </p>
       </div>
 
-      <div class="min-w-0 sm:order-2 xl:order-none xl:col-span-2">
-        <label for="pharmacy-status-filter" class="mb-1.5 block text-xs font-semibold text-fg">
+      <div class="min-w-0 @xl:col-span-1 @4xl:col-span-3 @6xl:col-span-2">
+        <label for="pharmacy-status-filter" class="mb-1 block text-xs font-semibold text-fg">
           Status Resep
         </label>
         <select
@@ -113,7 +128,7 @@ const normalizedClinics = computed(() =>
           :value="filters.status"
           aria-label="Filter Status Resep"
           :disabled="loading"
-          :class="fieldControlClass()"
+          :class="[fieldControlClass(), 'h-10.5']"
           @change="emit('update-filter', { key: 'status', value: $event.target.value })"
         >
           <option v-for="statusOption in PHARMACY_STATUS_OPTIONS" :key="statusOption" :value="statusOption">
@@ -122,8 +137,8 @@ const normalizedClinics = computed(() =>
         </select>
       </div>
 
-      <div class="min-w-0 sm:order-4 sm:col-span-2 xl:order-none xl:col-span-2">
-        <label for="pharmacy-clinic-filter" class="mb-1.5 block text-xs font-semibold text-fg">
+      <div class="min-w-0 @xl:col-span-1 @4xl:col-span-4 @6xl:col-span-2">
+        <label for="pharmacy-clinic-filter" class="mb-1 block text-xs font-semibold text-fg">
           Poliklinik
         </label>
         <select
@@ -131,7 +146,7 @@ const normalizedClinics = computed(() =>
           :value="filters.polyclinic"
           aria-label="Filter Poliklinik"
           :disabled="loading"
-          :class="fieldControlClass()"
+          :class="[fieldControlClass(), 'h-10.5']"
           @change="emit('update-filter', { key: 'polyclinic', value: $event.target.value })"
         >
           <option value="Semua Klinik">Semua Klinik</option>
@@ -140,23 +155,23 @@ const normalizedClinics = computed(() =>
           </option>
         </select>
       </div>
-    </div>
 
-    <div class="mt-3.5 flex flex-wrap items-center justify-end gap-2">
-      <BaseButton type="submit" variant="primary" class="btn-search-pharmacy" :loading="loading">
-        <template #icon><Search class="size-4" aria-hidden="true" /></template>
-        <span>Cari Data Pasien</span>
-      </BaseButton>
-      <BaseButton
-        type="button"
-        variant="secondary"
-        class="btn-reset-pharmacy"
-        :disabled="loading"
-        @click="emit('reset')"
-      >
-        <template #icon><RotateCcw class="size-4" aria-hidden="true" /></template>
-        <span>Reset Filter</span>
-      </BaseButton>
+      <div class="flex flex-wrap items-end justify-end gap-2 pt-0.5 @xl:col-span-2 @4xl:col-span-5 @4xl:pt-0 @6xl:col-span-12">
+        <BaseButton type="submit" variant="primary" class="btn-search-pharmacy" :loading="loading">
+          <template #icon><Search class="size-4" aria-hidden="true" /></template>
+          <span>Cari Data Pasien</span>
+        </BaseButton>
+        <BaseButton
+          type="button"
+          variant="secondary"
+          class="btn-reset-pharmacy"
+          :disabled="loading"
+          @click="emit('reset')"
+        >
+          <template #icon><RotateCcw class="size-4" aria-hidden="true" /></template>
+          <span>Reset Filter</span>
+        </BaseButton>
+      </div>
     </div>
   </form>
 </template>

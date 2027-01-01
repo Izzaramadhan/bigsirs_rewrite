@@ -234,6 +234,58 @@ describe('PharmacyView Integrasi API (/api/v1/pharmacies)', () => {
     // Opsi poliklinik tetap memuat seluruh unit aktif dari lookup, bukan hanya isi halaman
     const clinicOptionsText = wrapper.findAll('#pharmacy-clinic-filter option').map((o) => o.text())
     expect(clinicOptionsText).toEqual(['Semua Klinik', 'IGD Umum', 'Poliklinik Umum'])
+
+    // Verifikasi struktur colgroup 10 kolom, tanggal ringkas, placeholder filter, dan lebar dropdown 100
+    expect(wrapper.find('#pharmacy-search-input').attributes('placeholder')).toBe('Cari NIK, No. RM, atau nama')
+    expect(wrapper.find('colgroup').findAll('col')).toHaveLength(10)
+    expect(wrapper.text()).toContain('31 Des 2026')
+    expect(wrapper.find('#pharmacy-records-perpage').classes()).toContain('min-w-24')
+    expect(wrapper.find('form').classes()).toContain('@container')
+
+    const firstActionBtn = wrapper.findAll('.btn-pharmacy-actions')[0]
+    expect(firstActionBtn.attributes('title')).toBe('Aksi resep 9001')
+    expect(firstActionBtn.attributes('aria-label')).toContain('Aksi resep 9001')
+  })
+
+  it('menampilkan nama panjang, dokter bergelar panjang, klinik panjang, No Antrian kosong, dan status Menunggu Bayar dengan rapi', async () => {
+    pharmacyService.list.mockResolvedValueOnce({
+      data: [
+        makeApiRow({
+          id: '9010',
+          queue_number: '',
+          patient_name: 'Raden Ajeng Kartini Kusumawardhani Sastroamidjojo',
+          medical_record_number: '00-08-29',
+          gender: 'P',
+          birth_date: '1979-03-19',
+          guarantor: 'BPJS Kesehatan',
+          polyclinic: 'Poliklinik Penyakit Dalam Subspesialis Endokrin',
+          doctor: 'Prof. Dr. dr. Bambang Setiawan Santoso, Sp.PD-KEMD, FINASIM',
+          status_code: 'menunggu_bayar',
+          status: 'Menunggu Bayar',
+          dispensing_status_code: 'Belum',
+          dispensing_status: 'Belum diserahkan',
+        }),
+      ],
+      meta: { current_page: 1, per_page: 10, last_page: 1, total: 1, from: 1, to: 1 },
+    })
+
+    const wrapper = mountApiView()
+    await flushPromises()
+
+    const row = wrapper.find('tbody tr')
+    const cells = row.findAll('td')
+    expect(cells).toHaveLength(10)
+    expect(cells[1].text()).toBe('—')
+    expect(cells[4].text()).toContain('Raden Ajeng Kartini Kusumawardhani Sastroamidjojo')
+    expect(cells[4].text()).toContain('No. RM 00-08-29')
+    expect(cells[4].text()).toContain('P · 19-03-1979')
+    expect(cells[4].text()).toContain('BPJS Kesehatan')
+    expect(cells[5].text()).toContain('Poliklinik Penyakit Dalam Subspesialis Endokrin')
+    expect(cells[6].text()).toContain('Prof. Dr. dr. Bambang Setiawan Santoso, Sp.PD-KEMD, FINASIM')
+    expect(cells[8].text()).toBe('Menunggu Bayar')
+    expect(cells[9].classes()).toContain('sticky')
+    expect(cells[9].classes()).toContain('right-0')
+    expect(cells[9].classes()).toContain('z-10')
   })
 
   it('mengirim filter, reset, pengurutan, dan paginasi server ke API serta kembali ke halaman 1', async () => {

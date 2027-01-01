@@ -21,7 +21,7 @@ import BasePagination from '@/components/ui/BasePagination.vue'
 import { fieldControlClass } from '@/components/ui/fieldControlClass'
 import {
   formatBirthDateDMY,
-  formatIndonesianDateLong,
+  formatIndonesianDateShort,
   formatTimeHMS,
   getPharmacyBadgeClass,
   getPharmacyRowActions,
@@ -96,21 +96,36 @@ const emit = defineEmits([
   'select-action',
 ])
 
+// Satu sumber definisi lebar kolom (<colgroup>) agar header dan isi tabel tetap konsisten.
+// Total lebar kolom tetap = 872px (sm+), menyisakan minimal ~176px+ (hingga 738px di 1920px) untuk Nama.
 const TABLE_COLUMNS = [
-  { key: 'no', label: 'No', align: 'text-center', class: 'w-11' },
-  { key: 'queueNumber', label: 'No Antrian', sortable: true, class: 'w-22 whitespace-nowrap' },
-  { key: 'admissionAt', label: 'Waktu Admisi', sortable: true, class: 'w-34 whitespace-nowrap' },
-  { key: 'orderAt', label: 'Waktu Order', sortable: true, class: 'w-34 whitespace-nowrap' },
-  { key: 'patientName', label: 'Nama', sortable: true, class: 'min-w-44' },
-  { key: 'clinic', label: 'Klinik', sortable: true, class: 'w-32' },
-  { key: 'doctor', label: 'Dokter Pengirim', sortable: true, class: 'w-36' },
-  { key: 'dispensingStatus', label: 'Penyerahan Obat', sortable: true, class: 'w-32 whitespace-nowrap' },
-  { key: 'prescriptionStatus', label: 'Status', sortable: true, class: 'w-30 whitespace-nowrap' },
+  { key: 'no', label: 'No', align: 'text-center', colClass: 'w-10', thClass: 'px-1.5' },
+  { key: 'queueNumber', label: 'No Antrian', sortable: true, colClass: 'w-20', thClass: 'px-2' },
+  { key: 'admissionAt', label: 'Waktu Admisi', sortable: true, colClass: 'w-24', thClass: 'px-2' },
+  { key: 'orderAt', label: 'Waktu Order', sortable: true, colClass: 'w-24', thClass: 'px-2' },
+  { key: 'patientName', label: 'Nama', sortable: true, colClass: 'w-auto', thClass: 'px-2.5' },
+  { key: 'clinic', label: 'Klinik', sortable: true, colClass: 'w-24', thClass: 'px-2' },
+  { key: 'doctor', label: 'Dokter Pengirim', sortable: true, colClass: 'w-27', thClass: 'px-2' },
+  {
+    key: 'dispensingStatus',
+    label: 'Penyerahan Obat',
+    sortable: true,
+    colClass: 'w-24',
+    thClass: 'px-2',
+  },
+  {
+    key: 'prescriptionStatus',
+    label: 'Status',
+    sortable: true,
+    colClass: 'w-36',
+    thClass: 'px-2 whitespace-nowrap',
+  },
   {
     key: 'actions',
     label: 'Aksi',
     align: 'text-center',
-    class: 'sticky right-0 z-10 w-22 border-l border-line bg-canvas',
+    colClass: 'w-16 sm:w-29',
+    thClass: 'sticky right-0 z-20 border-l border-line bg-canvas px-2 whitespace-nowrap',
   },
 ]
 
@@ -169,12 +184,12 @@ function closeMenu({ restoreFocus = false } = {}) {
   }
 }
 
-function computeMenuCoords(triggerEl, actionCount = 4) {
+function computeMenuCoords(triggerEl, menuSize = {}) {
   const rect = triggerEl?.getBoundingClientRect?.()
   if (!rect) return { top: '0px', left: '0px' }
 
-  const menuWidth = 216
-  const menuHeight = actionCount <= 3 ? 148 : 188
+  const menuWidth = menuSize.width > 0 ? menuSize.width : 216
+  const menuHeight = menuSize.height > 0 ? menuSize.height : 188
   const viewportWidth = window.innerWidth || 1280
   const viewportHeight = window.innerHeight || 768
 
@@ -201,11 +216,22 @@ function toggleMenu(event, row) {
     return
   }
 
+  const triggerEl = event.currentTarget
   const actions = getPharmacyRowActions(row)
   activeMenuOrderId.value = row.id
-  menuCoords.value = computeMenuCoords(event.currentTarget, actions.length)
+  menuCoords.value = computeMenuCoords(triggerEl, {
+    width: 216,
+    height: actions.length <= 3 ? 148 : 188,
+  })
 
   nextTick(() => {
+    const renderedRect = menuRef.value?.getBoundingClientRect?.()
+    if (renderedRect && (renderedRect.width > 0 || renderedRect.height > 0)) {
+      menuCoords.value = computeMenuCoords(triggerEl, {
+        width: renderedRect.width,
+        height: renderedRect.height,
+      })
+    }
     const firstItem = menuRef.value?.querySelector('[role="menuitem"]')
     firstItem?.focus()
   })
@@ -311,7 +337,7 @@ const emptyStateConfig = computed(() => {
 
 <template>
   <section ref="listSectionRef" tabindex="-1" class="min-w-0 rounded-xl border border-line bg-surface outline-none">
-    <header class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-line px-4 py-4 sm:px-5">
+    <header class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 border-b border-line px-4 py-3 sm:px-5">
       <div class="flex min-w-0 flex-wrap items-center gap-2.5">
         <h2 class="m-0 text-base font-bold text-fg">{{ panelTitle }}</h2>
         <span
@@ -323,13 +349,13 @@ const emptyStateConfig = computed(() => {
       </div>
 
       <label for="pharmacy-records-perpage" class="flex shrink-0 items-center gap-2 text-sm text-fg-muted">
-        <span class="w-20">
+        <span class="w-24">
           <select
             id="pharmacy-records-perpage"
             :value="meta.perPage"
             aria-label="Jumlah data per halaman"
             :disabled="loading"
-            :class="fieldControlClass()"
+            :class="[fieldControlClass(), 'h-10 min-w-24']"
             @change="emit('update:perPage', Number($event.target.value))"
           >
             <option v-for="opt in PHARMACY_PER_PAGE_OPTIONS" :key="opt" :value="opt">
@@ -337,7 +363,7 @@ const emptyStateConfig = computed(() => {
             </option>
           </select>
         </span>
-        <span>per halaman</span>
+        <span class="whitespace-nowrap">per halaman</span>
       </label>
     </header>
 
@@ -351,7 +377,7 @@ const emptyStateConfig = computed(() => {
       @reset="emit('reset')"
     />
 
-    <div v-if="error" class="px-4 py-5 sm:px-5">
+    <div v-if="error" class="px-4 py-4 sm:px-5">
       <BaseAlert tone="danger">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <span>{{ error }}</span>
@@ -369,10 +395,13 @@ const emptyStateConfig = computed(() => {
       aria-label="Daftar antrean resep pasien farmasi"
       tabindex="0"
     >
-      <table class="w-full min-w-[64rem] table-fixed border-separate border-spacing-0 text-sm">
+      <table class="w-full min-w-[65.5rem] table-fixed border-separate border-spacing-0 text-sm">
         <caption class="sr-only">
           Tabel {{ panelTitle }} Farmasi Pasien
         </caption>
+        <colgroup>
+          <col v-for="col in TABLE_COLUMNS" :key="col.key" :class="col.colClass" />
+        </colgroup>
         <thead class="bg-canvas">
           <tr>
             <th
@@ -380,13 +409,13 @@ const emptyStateConfig = computed(() => {
               :key="col.key"
               scope="col"
               :aria-sort="sortState(col.key)"
-              class="border-b border-line px-2.5 py-3 text-xs font-semibold text-fg-muted"
-              :class="[col.align || 'text-left', col.class]"
+              class="border-b border-line py-2.5 text-xs leading-tight font-semibold text-fg-muted"
+              :class="[col.align || 'text-left', col.thClass]"
             >
               <button
                 v-if="col.sortable"
                 type="button"
-                class="inline-flex cursor-pointer items-center gap-1 rounded border-0 bg-transparent p-0 text-left font-sans text-xs font-semibold text-fg-muted hover:text-primary-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                class="inline-flex cursor-pointer items-center gap-1 rounded border-0 bg-transparent p-0 text-left font-sans text-xs leading-tight font-semibold text-fg-muted hover:text-primary-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 @click="emit('sort', col.key)"
               >
                 <span>{{ col.label }}</span>
@@ -400,7 +429,7 @@ const emptyStateConfig = computed(() => {
         <tbody :aria-busy="loading || undefined">
           <template v-if="loading">
             <tr v-for="n in 5" :key="`pharmacy-skeleton-${n}`">
-              <td v-for="col in TABLE_COLUMNS" :key="col.key" class="border-b border-line px-2.5 py-3.5">
+              <td v-for="col in TABLE_COLUMNS" :key="col.key" class="border-b border-line px-2 py-3">
                 <div class="h-4 animate-pulse rounded bg-line" />
               </td>
             </tr>
@@ -411,56 +440,62 @@ const emptyStateConfig = computed(() => {
               v-for="(row, index) in orders"
               :key="row.id"
               class="group transition-colors hover:bg-canvas"
+              :class="{ 'bg-canvas': activeMenuOrder?.id === row.id }"
             >
-              <td class="border-b border-line px-2.5 py-3 text-center text-xs text-fg-muted tabular-nums">
+              <td class="border-b border-line px-1.5 py-2.5 text-center align-top text-xs text-fg-muted tabular-nums">
                 {{ (meta.page - 1) * meta.perPage + index + 1 }}
               </td>
 
-              <td class="border-b border-line px-2.5 py-3 font-mono text-sm font-bold text-primary tabular-nums">
+              <td class="border-b border-line px-2 py-2.5 align-top font-mono text-sm font-bold text-primary tabular-nums">
                 {{ row.queueNumber ? row.queueNumber : '—' }}
               </td>
 
-              <td class="border-b border-line px-2.5 py-3 whitespace-nowrap">
-                <div class="text-xs font-medium text-fg">
-                  {{ formatIndonesianDateLong(row.admissionDate) }}
+              <td class="border-b border-line px-2 py-2.5 align-top whitespace-nowrap">
+                <div class="text-xs leading-tight font-medium text-fg">
+                  {{ formatIndonesianDateShort(row.admissionDate) }}
                 </div>
-                <div class="mt-0.5 font-mono text-xs text-fg-muted tabular-nums">
+                <div class="mt-0.5 font-mono text-xs leading-tight text-fg-muted tabular-nums">
                   {{ formatTimeHMS(row.admissionTime) }}
                 </div>
               </td>
 
-              <td class="border-b border-line px-2.5 py-3 whitespace-nowrap">
-                <div class="text-xs font-medium text-fg">
-                  {{ formatIndonesianDateLong(row.orderDate) }}
+              <td class="border-b border-line px-2 py-2.5 align-top whitespace-nowrap">
+                <div class="text-xs leading-tight font-medium text-fg">
+                  {{ formatIndonesianDateShort(row.orderDate) }}
                 </div>
-                <div class="mt-0.5 font-mono text-xs text-fg-muted tabular-nums">
+                <div class="mt-0.5 font-mono text-xs leading-tight text-fg-muted tabular-nums">
                   {{ formatTimeHMS(row.orderTime) }}
                 </div>
               </td>
 
-              <td class="border-b border-line px-2.5 py-3 align-top">
-                <div class="font-semibold text-fg wrap-break-word">{{ row.patientName }}</div>
-                <div class="mt-1 text-xs leading-relaxed text-fg-muted wrap-break-word">
-                  <span>No. RM {{ row.medicalRecordNumber }}</span>
-                  <span> · {{ row.gender || '—' }}</span>
-                  <span> · {{ formatBirthDateDMY(row.birthDate) }}</span>
-                  <span> · {{ row.guarantor || '—' }}</span>
+              <td class="border-b border-line px-2.5 py-2.5 align-top">
+                <div class="font-semibold leading-snug text-fg wrap-break-word">{{ row.patientName }}</div>
+                <div class="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-xs leading-snug text-fg-muted">
+                  <span class="whitespace-nowrap">
+                    No. RM {{ row.medicalRecordNumber || '—' }}<span aria-hidden="true" class="ml-1.5">·</span>
+                  </span>
+                  <span class="whitespace-nowrap">
+                    {{ row.gender || '—' }} · {{ formatBirthDateDMY(row.birthDate) }}
+                  </span>
+                </div>
+                <div class="mt-0.5 text-xs leading-snug text-fg-muted wrap-break-word">
+                  {{ row.guarantor || '—' }}
                 </div>
               </td>
 
-              <td class="border-b border-line px-2.5 py-3 text-xs text-fg wrap-break-word">
+              <td class="border-b border-line px-2 py-2.5 align-top text-xs leading-snug text-fg wrap-break-word">
                 {{ row.clinic || '—' }}
               </td>
 
-              <td class="border-b border-line px-2.5 py-3 text-xs text-fg wrap-break-word">
+              <td class="border-b border-line px-2 py-2.5 align-top text-xs leading-snug text-fg wrap-break-word">
                 {{ row.doctor || '—' }}
               </td>
 
-              <td class="border-b border-line px-2.5 py-3 text-xs font-medium text-fg whitespace-nowrap">
+              <td class="border-b border-line px-2 py-2.5 align-top text-xs leading-snug font-medium text-fg wrap-break-word">
                 {{ row.dispensingStatus || 'Belum diserahkan' }}
               </td>
 
-              <td class="border-b border-line px-2.5 py-3 whitespace-nowrap">
+              <td class="border-b border-line px-2 py-2.5 align-top whitespace-nowrap">
                 <span
                   class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
                   :class="getPharmacyBadgeClass(getPharmacyStatusTone(row.prescriptionStatus))"
@@ -469,20 +504,24 @@ const emptyStateConfig = computed(() => {
                 </span>
               </td>
 
-              <td class="sticky right-0 z-10 border-b border-l border-line bg-surface px-2 py-3 text-center group-hover:bg-canvas">
+              <td
+                class="sticky right-0 z-10 border-b border-l border-line px-2 py-2.5 text-center align-top transition-colors group-hover:bg-canvas"
+                :class="activeMenuOrder?.id === row.id ? 'bg-canvas' : 'bg-surface'"
+              >
                 <BaseButton
                   :ref="(el) => setTriggerRef(row.id, el)"
                   size="sm"
                   variant="secondary"
                   class="btn-pharmacy-actions"
-                  :aria-label="`Menu aksi resep ${row.patientName} (${row.id})`"
+                  :title="`Aksi resep ${row.id}`"
+                  :aria-label="`Aksi resep ${row.id} (${row.patientName})`"
                   aria-haspopup="menu"
                   :aria-expanded="activeMenuOrder?.id === row.id ? 'true' : 'false'"
                   @click.stop="toggleMenu($event, row)"
                 >
-                  <MoreVertical class="size-3.5" aria-hidden="true" />
-                  <span>Aksi</span>
-                  <ChevronDown class="size-3" aria-hidden="true" />
+                  <MoreVertical class="size-3.5 shrink-0" aria-hidden="true" />
+                  <span class="hidden sm:inline">Aksi</span>
+                  <ChevronDown class="hidden size-3 shrink-0 sm:inline" aria-hidden="true" />
                 </BaseButton>
               </td>
             </tr>
@@ -504,7 +543,7 @@ const emptyStateConfig = computed(() => {
       </template>
     </BaseEmptyState>
 
-    <div v-if="meta.total > 0 && !error" class="px-4 py-3 sm:px-5">
+    <div v-if="meta.total > 0 && !error" class="border-t border-line px-4 py-2.5 sm:px-5">
       <BasePagination
         :page="meta.page"
         :last-page="meta.lastPage"
