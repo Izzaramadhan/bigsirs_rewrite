@@ -9,6 +9,14 @@ import PharmacyActionPreviewModal from './components/PharmacyActionPreviewModal.
 import PharmacyDispenseModal from './components/PharmacyDispenseModal.vue'
 import PharmacyListCard from './components/PharmacyListCard.vue'
 
+const props = defineProps({
+  mode: {
+    type: String,
+    default: 'api',
+    validator: (value) => ['api', 'mock'].includes(value),
+  },
+})
+
 const router = useRouter()
 const toast = useToast()
 
@@ -19,11 +27,13 @@ const {
   draftFilters,
   sort,
   clinicOptions,
+  isSimulationMode,
   isTodayPeriodApplied,
   panelTitle,
   hasSearchCriteria,
   paginatedOrders,
   meta,
+  loadPolyclinics,
   loadOrders,
   updateDraftFilter,
   applyFilters,
@@ -32,16 +42,28 @@ const {
   setPage,
   setPerPage,
   retry,
-} = usePharmacy()
+} = usePharmacy({ mode: props.mode })
+
+const ACTION_LABELS = {
+  examine: 'Lakukan Pemeriksaan',
+  detail: 'Detail Pemeriksaan',
+  call_queue: 'Panggil Antrian Pasien',
+  dispense: 'Penyerahan Obat',
+  cancel_complete: 'Batal Selesai Farmasi',
+}
 
 const selectedOrder = ref(null)
 const previewActionType = ref('')
+const previewActionLabel = ref('')
 const isPreviewModalOpen = ref(false)
 const isDispenseModalOpen = ref(false)
 const lastTriggerElement = ref(null)
 const listCardRef = ref(null)
 
 onMounted(() => {
+  if (!isSimulationMode.value) {
+    loadPolyclinics()
+  }
   loadOrders()
 })
 
@@ -50,6 +72,17 @@ function handleUpdateFilter({ key, value }) {
 }
 
 function handleSelectAction({ actionType, order, triggerEl }) {
+  const isApiOrder = order?.source === 'api' || !isSimulationMode.value
+  if (isApiOrder) {
+    selectedOrder.value = order
+    lastTriggerElement.value = triggerEl || document.activeElement || null
+    isDispenseModalOpen.value = false
+    previewActionType.value = 'unlinked'
+    previewActionLabel.value = ACTION_LABELS[actionType] || ''
+    isPreviewModalOpen.value = true
+    return
+  }
+
   if (actionType === 'examine' || actionType === 'detail') {
     router.push({
       name: 'clinical.pharmacy-examination',
@@ -65,12 +98,14 @@ function handleSelectAction({ actionType, order, triggerEl }) {
   if (actionType === 'dispense') {
     isPreviewModalOpen.value = false
     previewActionType.value = ''
+    previewActionLabel.value = ''
     isDispenseModalOpen.value = true
     return
   }
 
   isDispenseModalOpen.value = false
   previewActionType.value = actionType
+  previewActionLabel.value = ACTION_LABELS[actionType] || ''
   isPreviewModalOpen.value = true
 }
 
@@ -89,6 +124,7 @@ function restoreTriggerFocus() {
 function closePreviewModal() {
   isPreviewModalOpen.value = false
   previewActionType.value = ''
+  previewActionLabel.value = ''
   restoreTriggerFocus()
 }
 
@@ -112,7 +148,11 @@ function handleRefreshDispensedOrder(latestOrder) {
   <div class="flex min-w-0 flex-col gap-5">
     <BasePageHeader
       title="Farmasi Pasien (Resep)"
-      description="Antrean resep pasien rawat jalan tahap awal (pratinjau berbasis data simulasi)."
+      :description="
+        isSimulationMode
+          ? 'Antrean resep pasien rawat jalan tahap awal (pratinjau berbasis data simulasi).'
+          : 'Antrean resep pasien rawat jalan untuk verifikasi, penyiapan, dan penyerahan obat farmasi.'
+      "
       :breadcrumbs="['Pelayanan Klinis', 'Farmasi Pasien (Resep)']"
     />
 
@@ -126,6 +166,7 @@ function handleRefreshDispensedOrder(latestOrder) {
       :date-range-error="dateRangeError"
       :has-search-criteria="hasSearchCriteria"
       :is-today-period="isTodayPeriodApplied"
+      :show-simulation-badge="isSimulationMode"
       :sort-key="sort.key"
       :sort-direction="sort.direction"
       :loading="loading"
@@ -143,6 +184,7 @@ function handleRefreshDispensedOrder(latestOrder) {
     <PharmacyActionPreviewModal
       :open="isPreviewModalOpen"
       :action-type="previewActionType"
+      :action-label="previewActionLabel"
       :order="selectedOrder"
       @close="closePreviewModal"
     />

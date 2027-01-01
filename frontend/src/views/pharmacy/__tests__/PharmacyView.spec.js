@@ -17,6 +17,7 @@ describe('PharmacyView (Farmasi Pasien - Resep)', () => {
   function mountView() {
     const wrapper = mount(PharmacyView, {
       attachTo: document.body,
+      props: { mode: 'mock' },
       global: {
         plugins: [activePinia, router],
       },

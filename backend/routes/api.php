@@ -115,10 +115,12 @@ use App\Http\Controllers\Api\V1\MasterData\WardController;
 use App\Http\Controllers\Api\V1\MasterData\WardOptionsController;
 use App\Http\Controllers\Api\V1\MasterData\WarehouseController;
 use App\Http\Controllers\Api\V1\MasterData\WarehouseOptionsController;
+use App\Http\Controllers\Api\V1\Pharmacy\PharmacyController;
 use App\Http\Controllers\Api\V1\Registration\PatientController;
 use App\Models\Admission\Admission;
 use App\Models\Billing\Billing;
 use App\Models\Examination\ClinicalExamination;
+use App\Models\Examination\PrescriptionOrder;
 use App\Models\Logistics\GoodsIssue;
 use App\Models\Logistics\Invoice;
 use App\Models\Logistics\StockLog;
@@ -296,6 +298,12 @@ Route::prefix('v1')->name('v1.')->group(function () {
             });
         });
 
+        Route::middleware('menu:'.PrescriptionOrder::MENU_LINK)->group(function () {
+            Route::prefix('pharmacies')->name('pharmacies.')->group(function () {
+                Route::get('/', [PharmacyController::class, 'index'])->name('index');
+            });
+        });
+
         Route::middleware('menu:'.Billing::MENU_LINK)->group(function () {
             Route::prefix('billings')->name('billings.')->where(['visit' => '[0-9]+', 'detail' => '[0-9]+', 'payment' => '[0-9]+'])->group(function () {
                 Route::get('/', [BillingController::class, 'index'])->name('index');
@@ -438,7 +446,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
             ->middleware('menu:'.implode(',', [Doctor::MENU_LINK, Specialization::MENU_LINK, ClinicalExamination::MENU_LINK]));
 
         Route::get('lookups/polyclinics', PolyclinicOptionsController::class)->name('lookups.polyclinics')
-            ->middleware('menu:'.implode(',', [Polyclinic::MENU_LINK, DoctorSchedule::MENU_LINK, 'masterdata/tindakan/', Admission::MENU_LINK, ClinicalExamination::MENU_LINK, Billing::MENU_LINK]));
+            ->middleware('menu:'.implode(',', [Polyclinic::MENU_LINK, DoctorSchedule::MENU_LINK, 'masterdata/tindakan/', Admission::MENU_LINK, ClinicalExamination::MENU_LINK, PrescriptionOrder::MENU_LINK, Billing::MENU_LINK]));
 
         Route::middleware('menu:'.DoctorSchedule::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['doctor_schedule' => '[0-9]+'])->group(function () {

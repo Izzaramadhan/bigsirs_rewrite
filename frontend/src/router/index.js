@@ -79,13 +79,13 @@ const router = createRouter({
       path: '/farmasi',
       name: 'clinical.pharmacy',
       component: () => import('../views/pharmacy/PharmacyView.vue'),
-      meta: { requiresAuth: true }
+      meta: { requiresAuth: true, access: ['farmasi/'] }
     },
     {
       path: '/farmasi/:orderId/pemeriksaan',
       name: 'clinical.pharmacy-examination',
       component: () => import('../views/pharmacy/PharmacyExaminationView.vue'),
-      meta: { requiresAuth: true }
+      meta: { requiresAuth: true, access: ['farmasi/'] }
     },
     {
       path: '/billing',

@@ -488,6 +488,7 @@ describe('AppSidebar.vue', () => {
       user: { id: 1, nama: 'Admin' },
       menus: [
         { link: 'pemeriksaan/' },
+        { link: 'farmasi/' },
         { link: 'billing/' },
       ],
     };
@@ -514,6 +515,18 @@ describe('AppSidebar.vue', () => {
     expect(pharmacyLink.attributes('href')).toBe('/farmasi');
     expect(pharmacyLink.classes()).toContain('nav-link--active');
     expect(pharmacyLink.classes()).not.toContain('nav-link--disabled');
+
+    // Tanpa menu farmasi/, item Farmasi tersembunyi dari sidebar
+    authStore.session = {
+      user: { id: 2, nama: 'Perawat' },
+      menus: [
+        { link: 'pemeriksaan/' },
+        { link: 'billing/' },
+      ],
+    };
+    await flushPromises();
+    const namesWithoutFarmasi = wrapper.find('.nav-list').findAll('.nav-link').map((el) => el.text().trim());
+    expect(namesWithoutFarmasi).not.toContain('Farmasi');
   });
 });
 

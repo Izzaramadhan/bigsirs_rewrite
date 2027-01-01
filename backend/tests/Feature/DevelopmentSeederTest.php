@@ -6,6 +6,7 @@ use App\Models\Admission\Queue;
 use App\Models\Admission\Visit;
 use App\Models\Billing\Billing;
 use App\Models\Examination\ClinicalExamination;
+use App\Models\Examination\PrescriptionOrder;
 use App\Models\Logistics\GoodsIssue;
 use App\Models\Logistics\Invoice;
 use App\Models\Logistics\StockLog;
@@ -80,7 +81,7 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
     $this->seed(DevelopmentSeeder::class);
 
     expect(User::query()->count())->toBe(1)
-        ->and(GroupMenu::query()->count())->toBe(55)
+        ->and(GroupMenu::query()->count())->toBe(56)
         ->and(Polyclinic::query()->count())->toBe(4)
         ->and(Province::query()->count())->toBe(1)
         ->and(Regency::query()->count())->toBe(2)
@@ -154,6 +155,7 @@ it('membuat akun demo dengan izin master data dan aman dijalankan ulang', functi
         ->assertOk()->assertJsonFragment(['link' => Patient::MENU_LINK])
         ->assertJsonFragment(['link' => Admission::MENU_LINK])
         ->assertJsonFragment(['link' => ClinicalExamination::MENU_LINK])
+        ->assertJsonFragment(['link' => PrescriptionOrder::MENU_LINK])
         ->assertJsonFragment(['link' => Billing::MENU_LINK])
         ->assertJsonFragment(['link' => Polyclinic::MENU_LINK])
         ->assertJsonFragment(['link' => Regency::MENU_LINK])

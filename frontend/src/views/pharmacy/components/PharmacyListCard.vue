@@ -63,6 +63,10 @@ const props = defineProps({
     type: Boolean,
     default: true,
   },
+  showSimulationBadge: {
+    type: Boolean,
+    default: false,
+  },
   sortKey: {
     type: String,
     default: 'orderAt',
@@ -311,6 +315,7 @@ const emptyStateConfig = computed(() => {
       <div class="flex min-w-0 flex-wrap items-center gap-2.5">
         <h2 class="m-0 text-base font-bold text-fg">{{ panelTitle }}</h2>
         <span
+          v-if="showSimulationBadge"
           class="inline-flex items-center rounded-full border border-line bg-canvas px-2.5 py-0.5 text-xs font-medium text-fg-muted"
         >
           Data simulasi

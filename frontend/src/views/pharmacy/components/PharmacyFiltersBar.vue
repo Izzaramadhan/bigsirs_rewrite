@@ -1,4 +1,5 @@
 <script setup>
+import { computed } from 'vue'
 import { RotateCcw, Search } from 'lucide-vue-next'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
@@ -6,7 +7,7 @@ import BaseSearchInput from '@/components/ui/BaseSearchInput.vue'
 import { fieldControlClass } from '@/components/ui/fieldControlClass'
 import { PHARMACY_STATUS_OPTIONS } from '@/composables/pharmacy/pharmacy.helpers'
 
-defineProps({
+const props = defineProps({
   filters: {
     type: Object,
     required: true,
@@ -26,6 +27,21 @@ defineProps({
 })
 
 const emit = defineEmits(['update-filter', 'search', 'reset'])
+
+const normalizedClinics = computed(() =>
+  (Array.isArray(props.clinics) ? props.clinics : []).map((clinic) => {
+    if (clinic && typeof clinic === 'object') {
+      const value =
+        clinic.id !== undefined && clinic.id !== null
+          ? String(clinic.id)
+          : String(clinic.name ?? '')
+      const label = String(clinic.name ?? clinic.nama ?? value)
+      return { value, label }
+    }
+    const text = String(clinic ?? '')
+    return { value: text, label: text }
+  }),
+)
 </script>
 
 <template>
@@ -119,8 +135,8 @@ const emit = defineEmits(['update-filter', 'search', 'reset'])
           @change="emit('update-filter', { key: 'polyclinic', value: $event.target.value })"
         >
           <option value="Semua Klinik">Semua Klinik</option>
-          <option v-for="clinic in clinics" :key="clinic" :value="clinic">
-            {{ clinic }}
+          <option v-for="clinic in normalizedClinics" :key="clinic.value" :value="clinic.value">
+            {{ clinic.label }}
           </option>
         </select>
       </div>

@@ -7,6 +7,7 @@ use App\Models\Admission\Visit;
 use App\Models\Concerns\HasDeletedMarker;
 use App\Models\Concerns\TracksEditor;
 use App\Models\Contracts\MarksDeletedRows;
+use App\Models\MasterData\Doctor;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Table;
@@ -44,6 +45,8 @@ final class PrescriptionOrder extends Model implements MarksDeletedRows
 {
     use HasDeletedMarker, TracksEditor;
 
+    public const string MENU_LINK = 'farmasi/';
+
     /** @var array<string, mixed> */
     protected $attributes = [
         'status_resep' => 'order',
@@ -73,6 +76,12 @@ final class PrescriptionOrder extends Model implements MarksDeletedRows
     public function visit(): BelongsTo
     {
         return $this->belongsTo(Visit::class, 'id_visit');
+    }
+
+    /** @return BelongsTo<Doctor, $this> */
+    public function senderDoctor(): BelongsTo
+    {
+        return $this->belongsTo(Doctor::class, 'dokter_pengirim');
     }
 
     /** @return HasMany<PrescriptionOrderItem, $this> */

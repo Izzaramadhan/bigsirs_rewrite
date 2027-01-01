@@ -19,6 +19,10 @@ const props = defineProps({
     type: String,
     default: '',
   },
+  actionLabel: {
+    type: String,
+    default: '',
+  },
   order: {
     type: Object,
     default: null,
@@ -40,16 +44,34 @@ const ACTION_CONFIG = {
     notice:
       'Aksi Batal Selesai Farmasi masih berupa simulasi tahap awal. Sistem tidak mengubah status klinis/resep, tidak membatalkan transaksi, dan tidak membuka atau mengubah status Billing.',
   },
+  unlinked: {
+    title: 'Aksi Belum Terhubung ke Server',
+    description: 'Aksi untuk order dari database utama sedang menunggu implementasi backend.',
+    notice:
+      'Aksi ini belum terhubung ke server. Data order di database utama, status antrean, stok gudang, maupun tagihan Billing tidak diubah.',
+  },
 }
 
-const config = computed(
-  () =>
+const config = computed(() => {
+  if (props.actionType === 'unlinked') {
+    const labelText = String(props.actionLabel ?? '').trim()
+    return {
+      title: ACTION_CONFIG.unlinked.title,
+      description: ACTION_CONFIG.unlinked.description,
+      notice: labelText
+        ? `Aksi "${labelText}" belum terhubung ke server. Data order di database utama, status antrean, stok gudang, maupun tagihan Billing tidak diubah.`
+        : ACTION_CONFIG.unlinked.notice,
+    }
+  }
+
+  return (
     ACTION_CONFIG[props.actionType] || {
       title: 'Pratinjau Aksi Farmasi',
       description: 'Dialog pratinjau simulasi.',
       notice: 'Aksi ini masih berupa simulasi tahap awal dan belum mengubah data transaksi.',
-    },
-)
+    }
+  )
+})
 </script>
 
 <template>
@@ -74,7 +96,7 @@ const config = computed(
           <dt class="text-fg-muted">Nama Pasien</dt>
           <dd class="font-semibold text-fg">{{ order.patientName }}</dd>
         </div>
-        <div class="flex justify-between gap-2">
+        <div v-if="order.source !== 'api' || order.nik" class="flex justify-between gap-2">
           <dt class="text-fg-muted">NIK</dt>
           <dd class="font-mono text-xs text-fg">{{ order.nik || '—' }}</dd>
         </div>

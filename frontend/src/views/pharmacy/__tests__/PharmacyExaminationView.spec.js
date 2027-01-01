@@ -39,6 +39,7 @@ describe('PharmacyExaminationView (Lakukan Pemeriksaan Resep)', () => {
     await router.isReady()
     const wrapper = mount(PharmacyView, {
       attachTo: document.body,
+      props: { mode: 'mock' },
       global: {
         plugins: [activePinia, router],
       },

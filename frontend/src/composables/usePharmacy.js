@@ -1,71 +1,108 @@
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, getCurrentScope, onScopeDispose, reactive, ref, watch } from 'vue'
 import {
+  buildPharmacyListParams,
+  classifyPharmacyApiError,
   filterPharmacyOrders,
+  normalizePharmacyListItem,
+  normalizePharmacyPolyclinicOptions,
   PHARMACY_PER_PAGE_OPTIONS,
   sortPharmacyOrders,
   todayIsoDate,
 } from '@/composables/pharmacy/pharmacy.helpers'
+import { isAbortOrCancelError } from '@/composables/registration/patient.helpers'
 import {
   ensurePharmacyOrdersLoaded,
   getSharedPharmacyListState,
   getSharedPharmacyOrdersRef,
   persistSharedPharmacyListState,
 } from '@/composables/pharmacy/pharmacy.store'
+import { pharmacyService } from '@/services/pharmacy/pharmacy.service'
+import lookupService from '@/services/lookup.service'
 
 /**
  * Composable manajemen daftar antrean resep Farmasi Pasien (`/farmasi`).
- * Menggunakan store simulasi bersama + sessionStorage agar perubahan pada
- * halaman Lakukan Pemeriksaan langsung tercermin di daftar dan Detail Pemeriksaan.
+ * Mode default (`api`) membaca daftar antrean resep dari backend Laravel dan
+ * opsi poliklinik dari `/lookups/polyclinics`. Mode `mock` hanya dipakai untuk
+ * simulasi UI tahap awal / unit test tertentu.
  *
  * @param {object} [options]
+ * @param {'api'|'mock'} [options.mode]
  * @param {() => Array<Record<string, any>>|Promise<Array<Record<string, any>>>} [options.loader]
  * @param {Date} [options.referenceDate]
  */
 export function usePharmacy(options = {}) {
   const referenceDate = options.referenceDate instanceof Date ? options.referenceDate : new Date()
   const today = todayIsoDate(referenceDate)
-  const useCustomMode = typeof options.loader === 'function' || options.referenceDate instanceof Date
+  const isMockMode =
+    options.mode === 'mock' ||
+    (options.mode !== 'api' &&
+      (typeof options.loader === 'function' || options.referenceDate instanceof Date))
+  const useSharedMockStore =
+    isMockMode && typeof options.loader !== 'function' && !(options.referenceDate instanceof Date)
 
   const localOrders = ref([])
-  const orders = useCustomMode ? localOrders : getSharedPharmacyOrdersRef()
+  const orders = useSharedMockStore ? getSharedPharmacyOrdersRef() : localOrders
   const loading = ref(false)
   const error = ref('')
   const dateRangeError = ref('')
+  const polyclinicOptions = ref([])
 
-  const sharedListState = useCustomMode ? null : getSharedPharmacyListState(referenceDate)
+  const sharedListState = useSharedMockStore ? getSharedPharmacyListState(referenceDate) : null
 
-  const draftFilters = useCustomMode
-    ? reactive({
+  const draftFilters = useSharedMockStore
+    ? reactive(sharedListState.draftFilters)
+    : reactive({
         search: '',
         startDate: today,
         endDate: today,
         status: 'Semua Status',
         polyclinic: 'Semua Klinik',
       })
-    : reactive(sharedListState.draftFilters)
 
-  const appliedFilters = useCustomMode
-    ? reactive({
+  const appliedFilters = useSharedMockStore
+    ? reactive(sharedListState.appliedFilters)
+    : reactive({
         search: '',
         startDate: today,
         endDate: today,
         status: 'Semua Status',
         polyclinic: 'Semua Klinik',
       })
-    : reactive(sharedListState.appliedFilters)
 
-  const sort = useCustomMode
-    ? reactive({
+  const sort = useSharedMockStore
+    ? reactive(sharedListState.sort)
+    : reactive({
         key: 'orderAt',
         direction: 'desc',
       })
-    : reactive(sharedListState.sort)
 
-  const page = ref(useCustomMode ? 1 : sharedListState.page)
-  const perPage = ref(useCustomMode ? PHARMACY_PER_PAGE_OPTIONS[0] : sharedListState.perPage)
+  const page = ref(useSharedMockStore ? sharedListState.page : 1)
+  const perPage = ref(useSharedMockStore ? sharedListState.perPage : PHARMACY_PER_PAGE_OPTIONS[0])
+
+  const serverMeta = reactive({
+    page: 1,
+    perPage: PHARMACY_PER_PAGE_OPTIONS[0],
+    lastPage: 1,
+    total: 0,
+    from: 0,
+    to: 0,
+  })
+
+  let activeAbortController = null
+  let listRequestSeq = 0
+  let polyclinicRequestSeq = 0
+
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      if (activeAbortController) {
+        activeAbortController.abort()
+        activeAbortController = null
+      }
+    })
+  }
 
   const syncListState = () => {
-    if (useCustomMode || !sharedListState) return
+    if (!useSharedMockStore || !sharedListState) return
     Object.assign(sharedListState.draftFilters, draftFilters)
     Object.assign(sharedListState.appliedFilters, appliedFilters)
     Object.assign(sharedListState.sort, sort)
@@ -74,37 +111,148 @@ export function usePharmacy(options = {}) {
     persistSharedPharmacyListState()
   }
 
-  const loadOrders = async () => {
-    loading.value = true
-    error.value = ''
+  const loadPolyclinics = async () => {
+    if (isMockMode) {
+      return clinicOptions.value
+    }
+
+    const seq = ++polyclinicRequestSeq
     try {
-      const result =
-        typeof options.loader === 'function'
-          ? await Promise.resolve(options.loader())
-          : ensurePharmacyOrdersLoaded(referenceDate)
-      if (!Array.isArray(result)) {
-        throw new Error('Format data simulasi farmasi tidak valid.')
+      const response = await lookupService.getPolyclinics({ is_active: true, per_page: 100 })
+      if (seq !== polyclinicRequestSeq) {
+        return polyclinicOptions.value
       }
-      orders.value = result
-      return { ok: true, data: orders.value }
-    } catch (err) {
-      orders.value = []
-      error.value = err?.message || 'Gagal memuat data resep farmasi simulasi.'
-      return { ok: false, error: error.value }
-    } finally {
-      loading.value = false
+      polyclinicOptions.value = normalizePharmacyPolyclinicOptions(response)
+      return polyclinicOptions.value
+    } catch {
+      if (seq !== polyclinicRequestSeq) {
+        return polyclinicOptions.value
+      }
+      polyclinicOptions.value = []
+      return []
     }
   }
 
-  const clinicOptions = computed(() =>
-    Array.from(
+  const loadOrders = async () => {
+    if (isMockMode) {
+      loading.value = true
+      error.value = ''
+      try {
+        const result =
+          typeof options.loader === 'function'
+            ? await Promise.resolve(options.loader())
+            : ensurePharmacyOrdersLoaded(referenceDate)
+        if (!Array.isArray(result)) {
+          throw new Error('Format data simulasi farmasi tidak valid.')
+        }
+        orders.value = result
+        return { ok: true, data: orders.value }
+      } catch (err) {
+        orders.value = []
+        error.value = err?.message || 'Gagal memuat data resep farmasi simulasi.'
+        return { ok: false, error: error.value }
+      } finally {
+        loading.value = false
+      }
+    }
+
+    if (activeAbortController) {
+      activeAbortController.abort()
+    }
+    const controller = new AbortController()
+    activeAbortController = controller
+    const seq = ++listRequestSeq
+
+    loading.value = true
+    error.value = ''
+
+    try {
+      const params = buildPharmacyListParams({
+        page: page.value,
+        perPage: perPage.value,
+        sort,
+        filters: appliedFilters,
+      })
+      const response = await pharmacyService.list(params, { signal: controller.signal })
+      if (seq !== listRequestSeq) {
+        return { ok: false, stale: true }
+      }
+
+      const rawRows = Array.isArray(response?.data) ? response.data : []
+      orders.value = rawRows.map(normalizePharmacyListItem)
+
+      const rawMeta = response?.meta ?? {}
+      const totalCount = Number(rawMeta.total ?? orders.value.length) || 0
+      const resolvedPerPage = Number(rawMeta.per_page ?? perPage.value) || perPage.value
+      const resolvedLastPage = Math.max(
+        1,
+        Number(rawMeta.last_page ?? Math.ceil(totalCount / resolvedPerPage)) || 1,
+      )
+      const resolvedPage = Math.min(
+        Math.max(1, Number(rawMeta.current_page ?? page.value) || 1),
+        resolvedLastPage,
+      )
+      const resolvedFrom =
+        totalCount === 0
+          ? 0
+          : Number(rawMeta.from ?? (resolvedPage - 1) * resolvedPerPage + 1)
+      const resolvedTo =
+        totalCount === 0
+          ? 0
+          : Number(rawMeta.to ?? Math.min(resolvedPage * resolvedPerPage, totalCount))
+
+      page.value = resolvedPage
+      perPage.value = resolvedPerPage
+      serverMeta.page = resolvedPage
+      serverMeta.perPage = resolvedPerPage
+      serverMeta.lastPage = resolvedLastPage
+      serverMeta.total = totalCount
+      serverMeta.from = resolvedFrom
+      serverMeta.to = resolvedTo
+
+      return { ok: true, data: orders.value, meta: { ...serverMeta } }
+    } catch (err) {
+      if (isAbortOrCancelError(err) || seq !== listRequestSeq) {
+        return { ok: false, cancelled: true }
+      }
+
+      orders.value = []
+      serverMeta.total = 0
+      serverMeta.lastPage = 1
+      serverMeta.from = 0
+      serverMeta.to = 0
+
+      const classified = classifyPharmacyApiError(err)
+      error.value = classified.message
+      if (classified.dateRangeError) {
+        dateRangeError.value = classified.dateRangeError
+      }
+      return { ok: false, error: classified.message }
+    } finally {
+      if (seq === listRequestSeq) {
+        loading.value = false
+      }
+      if (activeAbortController === controller) {
+        activeAbortController = null
+      }
+    }
+  }
+
+  const clinicOptions = computed(() => {
+    if (!isMockMode) {
+      return polyclinicOptions.value
+    }
+
+    return Array.from(
       new Set(
         orders.value
           .map((item) => String(item.clinic ?? '').trim())
           .filter(Boolean),
       ),
-    ).sort((a, b) => a.localeCompare(b, 'id')),
-  )
+    ).sort((a, b) => a.localeCompare(b, 'id'))
+  })
+
+  const isSimulationMode = computed(() => isMockMode)
 
   const isTodayPeriodApplied = computed(
     () => appliedFilters.startDate === today && appliedFilters.endDate === today,
@@ -121,17 +269,22 @@ export function usePharmacy(options = {}) {
       appliedFilters.polyclinic !== 'Semua Klinik',
   )
 
-  const filteredOrders = computed(() => filterPharmacyOrders(orders.value, appliedFilters))
-
-  const sortedOrders = computed(() =>
-    sortPharmacyOrders(filteredOrders.value, sort.key, sort.direction),
+  const filteredOrders = computed(() =>
+    isMockMode ? filterPharmacyOrders(orders.value, appliedFilters) : orders.value,
   )
 
-  const total = computed(() => sortedOrders.value.length)
+  const sortedOrders = computed(() =>
+    isMockMode ? sortPharmacyOrders(filteredOrders.value, sort.key, sort.direction) : orders.value,
+  )
 
-  const lastPage = computed(() => Math.max(1, Math.ceil(total.value / perPage.value)))
+  const total = computed(() => (isMockMode ? sortedOrders.value.length : serverMeta.total))
+
+  const lastPage = computed(() =>
+    isMockMode ? Math.max(1, Math.ceil(total.value / perPage.value)) : serverMeta.lastPage,
+  )
 
   watch(lastPage, (nextLastPage) => {
+    if (!isMockMode) return
     if (page.value > nextLastPage) {
       page.value = nextLastPage
       syncListState()
@@ -139,12 +292,26 @@ export function usePharmacy(options = {}) {
   })
 
   const paginatedOrders = computed(() => {
+    if (!isMockMode) {
+      return orders.value
+    }
     const safePage = Math.min(Math.max(1, page.value), lastPage.value)
     const start = (safePage - 1) * perPage.value
     return sortedOrders.value.slice(start, start + perPage.value)
   })
 
   const meta = computed(() => {
+    if (!isMockMode) {
+      return {
+        page: serverMeta.page,
+        perPage: serverMeta.perPage,
+        lastPage: serverMeta.lastPage,
+        total: serverMeta.total,
+        from: serverMeta.from,
+        to: serverMeta.to,
+      }
+    }
+
     const totalCount = total.value
     const safePage = Math.min(Math.max(1, page.value), lastPage.value)
     const from = totalCount === 0 ? 0 : (safePage - 1) * perPage.value + 1
@@ -195,6 +362,10 @@ export function usePharmacy(options = {}) {
     page.value = 1
     syncListState()
 
+    if (!isMockMode) {
+      return loadOrders()
+    }
+
     return { ok: true, total: total.value }
   }
 
@@ -209,8 +380,15 @@ export function usePharmacy(options = {}) {
     }
     Object.assign(draftFilters, defaults)
     Object.assign(appliedFilters, defaults)
+    sort.key = 'orderAt'
+    sort.direction = 'desc'
     page.value = 1
     syncListState()
+
+    if (!isMockMode) {
+      return loadOrders()
+    }
+
     return { ok: true, total: total.value }
   }
 
@@ -224,6 +402,10 @@ export function usePharmacy(options = {}) {
     }
     page.value = 1
     syncListState()
+
+    if (!isMockMode) {
+      return loadOrders()
+    }
   }
 
   const setPage = (nextPage) => {
@@ -232,6 +414,10 @@ export function usePharmacy(options = {}) {
     if (parsed < 1 || parsed > lastPage.value) return
     page.value = parsed
     syncListState()
+
+    if (!isMockMode) {
+      return loadOrders()
+    }
   }
 
   const setPerPage = (nextPerPage) => {
@@ -240,9 +426,18 @@ export function usePharmacy(options = {}) {
     perPage.value = parsed
     page.value = 1
     syncListState()
+
+    if (!isMockMode) {
+      return loadOrders()
+    }
   }
 
-  const retry = () => loadOrders()
+  const retry = () => {
+    if (!isMockMode && polyclinicOptions.value.length === 0) {
+      loadPolyclinics()
+    }
+    return loadOrders()
+  }
 
   return {
     today,
@@ -256,6 +451,7 @@ export function usePharmacy(options = {}) {
     page,
     perPage,
     clinicOptions,
+    isSimulationMode,
     isTodayPeriodApplied,
     panelTitle,
     hasSearchCriteria,
@@ -263,6 +459,7 @@ export function usePharmacy(options = {}) {
     sortedOrders,
     paginatedOrders,
     meta,
+    loadPolyclinics,
     loadOrders,
     updateDraftFilter,
     applyFilters,

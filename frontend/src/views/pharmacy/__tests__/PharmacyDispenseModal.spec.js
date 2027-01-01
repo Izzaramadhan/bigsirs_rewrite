@@ -28,6 +28,7 @@ describe('PharmacyDispenseModal & Alur Penyerahan Obat (/farmasi)', () => {
   function mountPharmacyView() {
     const wrapper = mount(PharmacyView, {
       attachTo: document.body,
+      props: { mode: 'mock' },
       global: {
         plugins: [activePinia, router],
       },

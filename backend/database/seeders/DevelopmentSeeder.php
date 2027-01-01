@@ -31,6 +31,7 @@ final class DevelopmentSeeder extends Seeder
         RegistrationDevelopmentSeeder::class,
         AdmissionDevelopmentSeeder::class,
         ExaminationDevelopmentSeeder::class,
+        PharmacyDevelopmentSeeder::class,
         BillingDevelopmentSeeder::class,
     ];
 

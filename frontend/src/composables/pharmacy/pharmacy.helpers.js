@@ -1,22 +1,260 @@
+import { normalizeApiError } from '@/utils/http-error'
+
 export const PHARMACY_PER_PAGE_OPTIONS = [10, 25, 50, 100]
 
 export const PHARMACY_STATUS = {
+  ORDER: 'Order',
   PROSES: 'Proses',
   MENUNGGU_BAYAR: 'Menunggu Bayar',
   SELESAI: 'Selesai',
+  TIDAK_DIKETAHUI: 'Status belum diketahui',
 }
 
 export const DISPENSING_STATUS = {
   BELUM_DISERAHKAN: 'Belum diserahkan',
   SUDAH_DISERAHKAN: 'Sudah diserahkan',
+  BELUM_DIKETAHUI: 'Belum diketahui',
 }
 
 export const PHARMACY_STATUS_OPTIONS = [
   'Semua Status',
+  PHARMACY_STATUS.ORDER,
   PHARMACY_STATUS.PROSES,
   PHARMACY_STATUS.MENUNGGU_BAYAR,
   PHARMACY_STATUS.SELESAI,
 ]
+
+const STATUS_TO_API_CODE = {
+  [PHARMACY_STATUS.ORDER]: 'order',
+  [PHARMACY_STATUS.PROSES]: 'proses',
+  [PHARMACY_STATUS.MENUNGGU_BAYAR]: 'menunggu_bayar',
+  [PHARMACY_STATUS.SELESAI]: 'selesai',
+}
+
+const SORT_KEY_TO_API = {
+  queueNumber: 'queue_number',
+  admissionAt: 'admission_at',
+  orderAt: 'order_at',
+  patientName: 'patient_name',
+  clinic: 'clinic',
+  doctor: 'doctor',
+  dispensingStatus: 'dispensing_status',
+  prescriptionStatus: 'status',
+}
+
+/**
+ * Mengubah kode `status_resep` dari database menjadi label UI di satu tempat.
+ * `order` dipetakan tersendiri sebagai `Order` (tidak disamakan dengan `Proses`).
+ *
+ * @param {string|null|undefined} rawCode
+ * @param {string|null|undefined} [fallbackLabel]
+ * @returns {string}
+ */
+export function mapPharmacyStatusFromApi(rawCode, fallbackLabel = '') {
+  const code = String(rawCode ?? '').trim().toLowerCase()
+  if (code === 'order') return PHARMACY_STATUS.ORDER
+  if (code === 'proses') return PHARMACY_STATUS.PROSES
+  if (code === 'menunggu_bayar' || code === 'menunggu bayar') return PHARMACY_STATUS.MENUNGGU_BAYAR
+  if (code === 'selesai') return PHARMACY_STATUS.SELESAI
+
+  const fallback = String(fallbackLabel ?? '').trim()
+  if (
+    fallback === PHARMACY_STATUS.ORDER ||
+    fallback === PHARMACY_STATUS.PROSES ||
+    fallback === PHARMACY_STATUS.MENUNGGU_BAYAR ||
+    fallback === PHARMACY_STATUS.SELESAI
+  ) {
+    return fallback
+  }
+
+  return PHARMACY_STATUS.TIDAK_DIKETAHUI
+}
+
+/**
+ * Mengubah kode `penyerahan_obat` (`Belum`/`Sudah`) menjadi label UI konsisten.
+ *
+ * @param {string|null|undefined} rawCode
+ * @param {string|null|undefined} [fallbackLabel]
+ * @returns {string}
+ */
+export function mapDispensingStatusFromApi(rawCode, fallbackLabel = '') {
+  const code = String(rawCode ?? '').trim().toLowerCase()
+  if (code === 'belum' || code === 'belum diserahkan') return DISPENSING_STATUS.BELUM_DISERAHKAN
+  if (code === 'sudah' || code === 'sudah diserahkan') return DISPENSING_STATUS.SUDAH_DISERAHKAN
+
+  const fallback = String(fallbackLabel ?? '').trim()
+  if (
+    fallback === DISPENSING_STATUS.BELUM_DISERAHKAN ||
+    fallback === DISPENSING_STATUS.SUDAH_DISERAHKAN
+  ) {
+    return fallback
+  }
+
+  return DISPENSING_STATUS.BELUM_DIKETAHUI
+}
+
+/**
+ * Adapter baris API `GET /api/v1/pharmacies` menuju kontrak tampilan 10 kolom daftar Farmasi.
+ * Data pasien asli dipisahkan tegas dari sumber mock (ditandai `source: 'api'`).
+ *
+ * @param {Record<string, any>} raw
+ * @returns {Record<string, any>}
+ */
+export function normalizePharmacyListItem(raw) {
+  const item = raw && typeof raw === 'object' ? raw : {}
+  const admissionAt = String(item.admission_at ?? '').trim()
+  const orderAt = String(item.order_at ?? '').trim()
+
+  return {
+    id: String(item.id ?? item.order_id ?? ''),
+    orderId: item.order_id !== undefined && item.order_id !== null ? Number(item.order_id) : null,
+    visitId: item.visit_id !== undefined && item.visit_id !== null ? Number(item.visit_id) : null,
+    admissionId: item.admission_id !== undefined && item.admission_id !== null ? Number(item.admission_id) : null,
+    source: 'api',
+    queueNumber:
+      item.queue_number !== null && item.queue_number !== undefined ? String(item.queue_number) : '',
+    admissionDate: String(item.admission_date ?? admissionAt.slice(0, 10) ?? ''),
+    admissionTime: String(item.admission_time ?? (admissionAt.length >= 19 ? admissionAt.slice(11, 19) : '')),
+    orderDate: String(item.order_date ?? orderAt.slice(0, 10) ?? ''),
+    orderTime: String(item.order_time ?? (orderAt.length >= 19 ? orderAt.slice(11, 19) : '')),
+    patientName: String(item.patient_name ?? '').trim() || '—',
+    medicalRecordNumber:
+      item.medical_record_number !== null && item.medical_record_number !== undefined
+        ? String(item.medical_record_number)
+        : '',
+    gender: String(item.gender ?? '').trim(),
+    birthDate: String(item.birth_date ?? '').slice(0, 10),
+    guarantor: String(item.guarantor ?? '').trim(),
+    polyclinicId:
+      item.polyclinic_id !== null && item.polyclinic_id !== undefined ? Number(item.polyclinic_id) : null,
+    clinic: String(item.polyclinic ?? '').trim(),
+    doctor: String(item.doctor ?? '').trim(),
+    dispensingStatusCode: item.dispensing_status_code ?? null,
+    dispensingStatus: mapDispensingStatusFromApi(item.dispensing_status_code, item.dispensing_status),
+    statusCode: item.status_code ?? null,
+    prescriptionStatus: mapPharmacyStatusFromApi(item.status_code, item.status),
+  }
+}
+
+/**
+ * Mengubah hasil `/lookups/polyclinics` menjadi daftar `{ id, name }` terurut untuk dropdown filter.
+ *
+ * @param {any} payload
+ * @returns {Array<{ id: number, name: string }>}
+ */
+export function normalizePharmacyPolyclinicOptions(payload) {
+  const rows = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.data)
+      ? payload.data
+      : []
+
+  const seen = new Set()
+  const list = []
+
+  for (const row of rows) {
+    const id = Number(row?.id ?? 0)
+    const name = String(row?.name ?? row?.nama ?? '').trim()
+    if (!Number.isFinite(id) || id <= 0 || !name || seen.has(id)) continue
+    seen.add(id)
+    list.push({ id, name })
+  }
+
+  return list.sort((a, b) => a.name.localeCompare(b.name, 'id'))
+}
+
+/**
+ * Menyusun parameter query API `GET /api/v1/pharmacies` sesuai konvensi backend.
+ * Tidak mengirim teks "Semua Klinik" maupun "Semua Status".
+ */
+export function buildPharmacyListParams({
+  page = 1,
+  perPage = 10,
+  sort = { key: 'orderAt', direction: 'desc' },
+  filters = {},
+} = {}) {
+  const params = {
+    page: Number(page) || 1,
+    per_page: Number(perPage) || 10,
+    sort: SORT_KEY_TO_API[sort?.key] || 'order_at',
+    direction: sort?.direction === 'asc' ? 'asc' : 'desc',
+  }
+
+  const cleanSearch = String(filters.search ?? '').trim()
+  if (cleanSearch) {
+    params.search = cleanSearch
+  }
+
+  if (filters.startDate) {
+    params.date_from = String(filters.startDate).slice(0, 10)
+  }
+  if (filters.endDate) {
+    params.date_to = String(filters.endDate).slice(0, 10)
+  }
+
+  const rawStatus = String(filters.status ?? '').trim()
+  if (rawStatus && rawStatus !== 'Semua Status' && rawStatus !== 'all') {
+    params.status = STATUS_TO_API_CODE[rawStatus] || rawStatus.toLowerCase()
+  }
+
+  const rawPolyclinic = String(filters.polyclinic ?? '').trim()
+  if (
+    rawPolyclinic &&
+    rawPolyclinic !== 'Semua Klinik' &&
+    rawPolyclinic !== 'Semua Poliklinik' &&
+    rawPolyclinic !== 'all'
+  ) {
+    if (/^\d+$/.test(rawPolyclinic)) {
+      params.polyclinic_id = Number(rawPolyclinic)
+    }
+  }
+
+  return params
+}
+
+/**
+ * Mengklasifikasikan error API Farmasi (jaringan, 401, 403, 422, 500) menjadi pesan Indonesia.
+ *
+ * @param {any} error
+ * @param {string} [fallbackMessage]
+ * @returns {{ message: string, dateRangeError: string }}
+ */
+export function classifyPharmacyApiError(error, fallbackMessage = 'Gagal memuat daftar resep farmasi dari server.') {
+  const status = error?.response?.status
+  if (!error?.response) {
+    return {
+      message: 'Koneksi ke server backend gagal. Periksa jaringan lalu coba lagi.',
+      dateRangeError: '',
+    }
+  }
+  if (status === 401) {
+    return {
+      message: error.response?.data?.message || 'Sesi Anda telah berakhir. Silakan login kembali.',
+      dateRangeError: '',
+    }
+  }
+  if (status === 403) {
+    return {
+      message: error.response?.data?.message || 'Anda tidak memiliki hak akses untuk membuka modul Farmasi.',
+      dateRangeError: '',
+    }
+  }
+
+  const normalized = normalizeApiError(error, fallbackMessage)
+  if (normalized.isValidation) {
+    const dateErr = normalized.fieldErrors?.date_to || normalized.fieldErrors?.date_from || ''
+    const firstErr = Object.values(normalized.fieldErrors || {})[0]
+    return {
+      message: firstErr || normalized.message || 'Parameter pencarian tidak valid.',
+      dateRangeError: dateErr,
+    }
+  }
+
+  return {
+    message: normalized.message || error?.message || fallbackMessage,
+    dateRangeError: '',
+  }
+}
 
 export const PHARMACY_USAGE_RULES = [
   'Sebelum Makan',
@@ -409,13 +647,14 @@ export function getPharmacyStatusTone(status) {
   if (status === PHARMACY_STATUS.SELESAI) return 'success'
   if (status === PHARMACY_STATUS.PROSES) return 'primary'
   if (status === PHARMACY_STATUS.MENUNGGU_BAYAR) return 'warning'
+  if (status === PHARMACY_STATUS.ORDER) return 'info'
   return 'neutral'
 }
 
 /**
  * Kelas CSS badge berbasis token BigSIRS (`tokens.css`) yang kontras dan mudah dibedakan.
  *
- * @param {'success'|'warning'|'primary'|'neutral'} tone
+ * @param {'success'|'warning'|'primary'|'info'|'neutral'} tone
  * @returns {string}
  */
 export function getPharmacyBadgeClass(tone) {
@@ -426,6 +665,8 @@ export function getPharmacyBadgeClass(tone) {
       return 'border border-warning/30 bg-warning-subtle text-warning-strong'
     case 'primary':
       return 'border border-primary/25 bg-primary-subtle text-primary-strong'
+    case 'info':
+      return 'border border-line-strong bg-surface text-primary'
     default:
       return 'border border-line bg-canvas text-fg-muted'
   }
