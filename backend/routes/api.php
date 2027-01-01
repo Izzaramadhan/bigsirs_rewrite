@@ -299,8 +299,12 @@ Route::prefix('v1')->name('v1.')->group(function () {
         });
 
         Route::middleware('menu:'.PrescriptionOrder::MENU_LINK)->group(function () {
-            Route::prefix('pharmacies')->name('pharmacies.')->group(function () {
+            Route::prefix('pharmacies')->name('pharmacies.')->where(['order' => '[0-9]+'])->group(function () {
                 Route::get('/', [PharmacyController::class, 'index'])->name('index');
+                Route::get('{order}/examination', [PharmacyController::class, 'showExamination'])->name('examination.show');
+                Route::put('{order}/examination', [PharmacyController::class, 'updateExamination'])->name('examination.update');
+                Route::post('{order}/complete', [PharmacyController::class, 'complete'])->name('examination.complete');
+                Route::get('{order}/history', [PharmacyController::class, 'history'])->name('history.index');
             });
         });
 
@@ -440,7 +444,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
         });
 
         Route::get('lookups/doctors', DoctorOptionsController::class)->name('lookups.doctors')
-            ->middleware('menu:'.implode(',', [Doctor::MENU_LINK, DoctorSchedule::MENU_LINK, Admission::MENU_LINK, ClinicalExamination::MENU_LINK]));
+            ->middleware('menu:'.implode(',', [Doctor::MENU_LINK, DoctorSchedule::MENU_LINK, Admission::MENU_LINK, ClinicalExamination::MENU_LINK, PrescriptionOrder::MENU_LINK]));
 
         Route::get('lookups/specializations', SpecializationOptionsController::class)->name('lookups.specializations')
             ->middleware('menu:'.implode(',', [Doctor::MENU_LINK, Specialization::MENU_LINK, ClinicalExamination::MENU_LINK]));
@@ -463,7 +467,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
         });
 
         Route::get('lookups/employees', EmployeeOptionsController::class)->name('lookups.employees')
-            ->middleware('menu:'.implode(',', [Employee::MENU_LINK, ProcedureUserMapping::MENU_LINK, GoodsIssue::MENU_LINK, GoodsIssue::POS_SALE_MENU_LINK, ClinicalExamination::MENU_LINK]));
+            ->middleware('menu:'.implode(',', [Employee::MENU_LINK, ProcedureUserMapping::MENU_LINK, GoodsIssue::MENU_LINK, GoodsIssue::POS_SALE_MENU_LINK, ClinicalExamination::MENU_LINK, PrescriptionOrder::MENU_LINK]));
 
         Route::get('lookups/positions', PositionOptionsController::class)->name('lookups.positions')
             ->middleware('menu:'.implode(',', [Employee::MENU_LINK, Position::MENU_LINK]));
@@ -666,7 +670,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('lookups/medicine-units', MedicineUnitOptionsController::class)
             ->name('lookups.medicine-units')
-            ->middleware('menu:'.implode(',', [MedicineUnit::MENU_LINK, 'masterdata/obat/']));
+            ->middleware('menu:'.implode(',', [MedicineUnit::MENU_LINK, 'masterdata/obat/', PrescriptionOrder::MENU_LINK]));
 
         Route::middleware('menu:'.Medicine::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['medicine' => '[0-9]+', 'generic_medicine' => '[0-9]+'])->group(function () {
@@ -684,7 +688,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('lookups/medicines', MedicineOptionsController::class)
             ->name('lookups.medicines')
-            ->middleware('menu:'.implode(',', [Medicine::MENU_LINK, MedicinePackage::MENU_LINK, Invoice::MENU_LINK, ClinicalExamination::MENU_LINK]));
+            ->middleware('menu:'.implode(',', [Medicine::MENU_LINK, MedicinePackage::MENU_LINK, Invoice::MENU_LINK, ClinicalExamination::MENU_LINK, PrescriptionOrder::MENU_LINK]));
 
         Route::middleware('menu:'.MedicineRoute::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['medicine_route' => '[0-9]+'])->group(function () {
@@ -720,7 +724,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('lookups/warehouses', WarehouseOptionsController::class)
             ->name('lookups.warehouses')
-            ->middleware('menu:'.implode(',', [Warehouse::MENU_LINK, Polyclinic::MENU_LINK, Invoice::MENU_LINK, StockMutation::MENU_LINK, StockLog::OPNAME_MENU_LINK, GoodsIssue::MENU_LINK, GoodsIssue::POS_SALE_MENU_LINK, ClinicalExamination::MENU_LINK]));
+            ->middleware('menu:'.implode(',', [Warehouse::MENU_LINK, Polyclinic::MENU_LINK, Invoice::MENU_LINK, StockMutation::MENU_LINK, StockLog::OPNAME_MENU_LINK, GoodsIssue::MENU_LINK, GoodsIssue::POS_SALE_MENU_LINK, ClinicalExamination::MENU_LINK, PrescriptionOrder::MENU_LINK]));
 
         Route::middleware('menu:'.MedicationSigna::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['medication_signa' => '[0-9]+'])->group(function () {
@@ -732,7 +736,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('lookups/medication-signas', MedicationSignaOptionsController::class)
             ->name('lookups.medication-signas')
-            ->middleware('menu:'.implode(',', [MedicationSigna::MENU_LINK, ClinicalExamination::MENU_LINK]));
+            ->middleware('menu:'.implode(',', [MedicationSigna::MENU_LINK, ClinicalExamination::MENU_LINK, PrescriptionOrder::MENU_LINK]));
 
         Route::middleware('menu:'.MedicinePackage::MENU_LINK)->group(function () {
             Route::prefix('master-data')->name('master-data.')->where(['medicine_package' => '[0-9]+'])->group(function () {
@@ -861,7 +865,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         Route::get('logistics/warehouse-stocks', WarehouseStockController::class)
             ->name('logistics.warehouse-stocks')
-            ->middleware('menu:'.implode(',', [StockMutation::MENU_LINK, GoodsIssue::MENU_LINK, GoodsIssue::POS_SALE_MENU_LINK, ClinicalExamination::MENU_LINK]));
+            ->middleware('menu:'.implode(',', [StockMutation::MENU_LINK, GoodsIssue::MENU_LINK, GoodsIssue::POS_SALE_MENU_LINK, ClinicalExamination::MENU_LINK, PrescriptionOrder::MENU_LINK]));
 
         Route::middleware('menu:'.StockMutation::MENU_LINK)->group(function () {
             Route::prefix('logistics')->name('logistics.')->where(['mutation' => '[0-9]+'])->group(function () {

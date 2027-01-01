@@ -72,6 +72,14 @@ function handleUpdateFilter({ key, value }) {
 }
 
 function handleSelectAction({ actionType, order, triggerEl }) {
+  if (actionType === 'examine' || actionType === 'detail') {
+    router.push({
+      name: 'clinical.pharmacy-examination',
+      params: { orderId: String(order.id) },
+    })
+    return
+  }
+
   const isApiOrder = order?.source === 'api' || !isSimulationMode.value
   if (isApiOrder) {
     selectedOrder.value = order
@@ -80,14 +88,6 @@ function handleSelectAction({ actionType, order, triggerEl }) {
     previewActionType.value = 'unlinked'
     previewActionLabel.value = ACTION_LABELS[actionType] || ''
     isPreviewModalOpen.value = true
-    return
-  }
-
-  if (actionType === 'examine' || actionType === 'detail') {
-    router.push({
-      name: 'clinical.pharmacy-examination',
-      params: { orderId: String(order.id) },
-    })
     return
   }
 

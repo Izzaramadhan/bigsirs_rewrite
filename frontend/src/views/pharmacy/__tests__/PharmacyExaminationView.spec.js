@@ -25,6 +25,7 @@ describe('PharmacyExaminationView (Lakukan Pemeriksaan Resep)', () => {
     await router.isReady()
     const wrapper = mount(PharmacyExaminationView, {
       attachTo: document.body,
+      props: { mode: 'mock' },
       global: {
         plugins: [activePinia, router],
       },
@@ -498,8 +499,8 @@ describe('PharmacyExaminationView (Lakukan Pemeriksaan Resep)', () => {
     wrapper07.unmount()
 
     // 3. Guard composable menolak semua mutasi pada order Selesai
-    const examGuard = usePharmacyExamination()
-    examGuard.loadOrder('RX-2026-0014')
+    const examGuard = usePharmacyExamination({ mode: 'mock' })
+    await examGuard.loadOrder('RX-2026-0014')
     const snapshotBefore = JSON.stringify(findPharmacyOrderById('RX-2026-0014'))
     examGuard.setDoctorById('DOC-002')
     examGuard.updateItemQuantity('RXI-14-1', 99)

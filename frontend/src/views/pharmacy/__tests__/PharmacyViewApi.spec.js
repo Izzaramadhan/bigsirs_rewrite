@@ -426,7 +426,7 @@ describe('PharmacyView Integrasi API (/api/v1/pharmacies)', () => {
     expect(wrapper.text()).not.toContain('Siti Nurhaliza')
   })
 
-  it('mengisolasi aksi baris API sebagai belum terhubung ke server tanpa menyentuh store simulasi maupun navigasi pemeriksaan', async () => {
+  it('menghubungkan examine dan detail baris API ke rute pemeriksaan sambil tetap mengisolasi aksi yang belum terhubung ke server', async () => {
     const pushSpy = vi.spyOn(router, 'push')
     const wrapper = mountApiView()
     await flushPromises()
@@ -446,21 +446,19 @@ describe('PharmacyView Integrasi API (/api/v1/pharmacies)', () => {
       'Penyerahan Obat',
     ])
 
-    // Klik "Lakukan Pemeriksaan" pada order API -> buka modal unlinked, tidak pindah route & tidak menulis sessionStorage
+    // Klik "Lakukan Pemeriksaan" pada order API -> navigasi ke halaman pemeriksaan dengan order.id asli
     menuItems[0].click()
     await flushPromises()
 
-    expect(pushSpy).not.toHaveBeenCalled()
+    expect(pushSpy).toHaveBeenCalledWith({
+      name: 'clinical.pharmacy-examination',
+      params: { orderId: '9001' },
+    })
     expect(setItemSpy).not.toHaveBeenCalled()
-    expect(document.body.textContent).toContain('Aksi Belum Terhubung ke Server')
-    expect(document.body.textContent).toContain('Aksi "Lakukan Pemeriksaan" belum terhubung ke server')
-    expect(document.body.textContent).toContain('Pasien Uji Backend')
-    expect(document.body.textContent).toContain('9001')
 
-    document.body.querySelector('.btn-close-action-preview').click()
-    await flushPromises()
+    pushSpy.mockClear()
 
-    // Order Selesai menampilkan tepat 4 aksi dan juga terisolasi saat diklik
+    // Order Selesai menampilkan tepat 4 aksi: Detail Pemeriksaan -> rute pemeriksaan, Penyerahan Obat -> unlinked modal
     await wrapper.findAll('.btn-pharmacy-actions')[1].trigger('click')
     await flushPromises()
     const completedMenuItems = Array.from(
@@ -473,7 +471,16 @@ describe('PharmacyView Integrasi API (/api/v1/pharmacies)', () => {
       'Batal Selesai Farmasi',
     ])
 
-    completedMenuItems[2].click()
+    completedMenuItems[0].click()
+    await flushPromises()
+    expect(pushSpy).toHaveBeenCalledWith({
+      name: 'clinical.pharmacy-examination',
+      params: { orderId: '9002' },
+    })
+
+    await wrapper.findAll('.btn-pharmacy-actions')[1].trigger('click')
+    await flushPromises()
+    document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')[2].click()
     await flushPromises()
     expect(document.body.textContent).toContain('Aksi "Penyerahan Obat" belum terhubung ke server')
     expect(document.body.querySelector('.pharmacy-dispense-modal-form')).toBeNull()

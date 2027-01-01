@@ -256,6 +256,361 @@ export function classifyPharmacyApiError(error, fallbackMessage = 'Gagal memuat 
   }
 }
 
+/**
+ * Mengubah payload `PharmacyExaminationResource` dari server ke bentuk data halaman pemeriksaan.
+ * Mempertahankan ID asli order, detail, racikan, stok, dan petugas.
+ *
+ * @param {any} payload
+ * @returns {Record<string, any>}
+ */
+export function normalizePharmacyExaminationData(payload) {
+  const raw = payload?.data && typeof payload.data === 'object' ? payload.data : payload || {}
+  const patient = raw.patient && typeof raw.patient === 'object' ? raw.patient : {}
+  const allergy = raw.allergy && typeof raw.allergy === 'object' ? raw.allergy : {}
+  const header = raw.header && typeof raw.header === 'object' ? raw.header : {}
+
+  const prescriptions = (Array.isArray(raw.items) ? raw.items : []).map((it, idx) => ({
+    id: it.id !== undefined && it.id !== null ? it.id : `API-ITM-${idx + 1}`,
+    serverId: it.id !== undefined && it.id !== null ? Number(it.id) : null,
+    stockLogId: it.stock_log_id !== undefined && it.stock_log_id !== null ? Number(it.stock_log_id) : null,
+    medicineId: it.medicine_id !== undefined && it.medicine_id !== null ? Number(it.medicine_id) : null,
+    code: String(it.code ?? ''),
+    medicineName: String(it.medicine_name ?? 'Obat Resep'),
+    strength: String(it.strength ?? ''),
+    unitId: it.unit_id !== undefined && it.unit_id !== null ? Number(it.unit_id) : null,
+    unit: String(it.unit ?? 'Tablet'),
+    warehouseId: it.warehouse_id !== undefined && it.warehouse_id !== null ? String(it.warehouse_id) : '',
+    warehouseName: String(it.warehouse_name ?? 'Gudang Utama'),
+    availableStock: it.available_stock !== undefined && it.available_stock !== null ? Number(it.available_stock) : null,
+    doctorQty: it.doctor_qty !== undefined && it.doctor_qty !== null ? Number(it.doctor_qty) : 0,
+    pharmacyQty: it.pharmacy_qty !== undefined && it.pharmacy_qty !== null ? Number(it.pharmacy_qty) : 0,
+    qty: it.qty !== undefined && it.qty !== null ? Number(it.qty) : 0,
+    price: it.price === null || it.price === undefined || it.price === '' ? null : Number(it.price),
+    subtotal: it.subtotal === null || it.subtotal === undefined || it.subtotal === '' ? null : Number(it.subtotal),
+    signa: String(it.signa ?? ''),
+    usageRule: String(it.usage_rule ?? ''),
+    notes: String(it.notes ?? ''),
+    orderDate: String(it.order_date ?? header.order_date ?? ''),
+    type: String(it.type ?? 'satuan'),
+    isBpjs: Boolean(it.is_bpjs),
+    isChronic: Boolean(it.is_chronic),
+    isCancelled: Boolean(it.is_cancelled),
+    hasIntegration: Boolean(it.has_integration),
+    canDelete: it.can_delete !== false,
+  }))
+
+  const compounds = (Array.isArray(raw.compounds) ? raw.compounds : []).map((cmp, cIdx) => ({
+    id: cmp.id !== undefined && cmp.id !== null ? cmp.id : `API-RCK-${cIdx + 1}`,
+    serverId: cmp.id !== undefined && cmp.id !== null ? Number(cmp.id) : null,
+    name: String(cmp.name ?? ''),
+    doctorQty: cmp.doctor_qty !== undefined && cmp.doctor_qty !== null ? Number(cmp.doctor_qty) : 0,
+    pharmacyQty: cmp.pharmacy_qty !== undefined && cmp.pharmacy_qty !== null ? Number(cmp.pharmacy_qty) : 0,
+    qty: cmp.qty !== undefined && cmp.qty !== null ? Number(cmp.qty) : 1,
+    signa: String(cmp.signa ?? ''),
+    usageRule: String(cmp.usage_rule ?? ''),
+    notes: String(cmp.notes ?? ''),
+    totalPrice:
+      cmp.total_price === null || cmp.total_price === undefined || cmp.total_price === ''
+        ? null
+        : Number(cmp.total_price),
+    warehouseId: cmp.warehouse_id !== undefined && cmp.warehouse_id !== null ? String(cmp.warehouse_id) : '',
+    warehouseName: String(cmp.warehouse_name ?? 'Gudang Utama'),
+    canDelete: cmp.can_delete !== false,
+    ingredients: (Array.isArray(cmp.ingredients) ? cmp.ingredients : []).map((ing, iIdx) => ({
+      id: ing.id !== undefined && ing.id !== null ? ing.id : `API-ING-${cIdx + 1}-${iIdx + 1}`,
+      serverId: ing.id !== undefined && ing.id !== null ? Number(ing.id) : null,
+      stockLogId: ing.stock_log_id !== undefined && ing.stock_log_id !== null ? Number(ing.stock_log_id) : null,
+      medicineId: ing.medicine_id !== undefined && ing.medicine_id !== null ? Number(ing.medicine_id) : null,
+      code: String(ing.code ?? ''),
+      name: String(ing.name ?? 'Obat Racikan'),
+      unitId: ing.unit_id !== undefined && ing.unit_id !== null ? Number(ing.unit_id) : null,
+      unit: String(ing.unit ?? 'Unit'),
+      warehouseId: ing.warehouse_id !== undefined && ing.warehouse_id !== null ? String(ing.warehouse_id) : '',
+      warehouseName: String(ing.warehouse_name ?? 'Gudang Utama'),
+      availableStock: ing.available_stock !== undefined && ing.available_stock !== null ? Number(ing.available_stock) : null,
+      doctorQty: ing.doctor_qty !== undefined && ing.doctor_qty !== null ? Number(ing.doctor_qty) : 0,
+      pharmacyQty: ing.pharmacy_qty !== undefined && ing.pharmacy_qty !== null ? Number(ing.pharmacy_qty) : 0,
+      qty: ing.qty !== undefined && ing.qty !== null ? Number(ing.qty) : 0,
+      price: ing.price === null || ing.price === undefined || ing.price === '' ? null : Number(ing.price),
+      subtotal: ing.subtotal === null || ing.subtotal === undefined || ing.subtotal === '' ? null : Number(ing.subtotal),
+      notes: String(ing.notes ?? ''),
+    })),
+  }))
+
+  return {
+    id: String(raw.id ?? raw.order_id ?? ''),
+    orderId: raw.order_id !== undefined && raw.order_id !== null ? Number(raw.order_id) : null,
+    visitId: raw.visit_id !== undefined && raw.visit_id !== null ? Number(raw.visit_id) : null,
+    admissionId: raw.admission_id !== undefined && raw.admission_id !== null ? Number(raw.admission_id) : null,
+    version: raw.version !== undefined && raw.version !== null ? Number(raw.version) : 1,
+    source: 'api',
+    statusCode: raw.status_code ?? null,
+    prescriptionStatus: mapPharmacyStatusFromApi(raw.status_code, raw.status),
+    dispensingStatusCode: raw.dispensing_status_code ?? null,
+    dispensingStatus: mapDispensingStatusFromApi(raw.dispensing_status_code, raw.dispensing_status),
+    canEdit: Boolean(raw.can_edit),
+    canWrite: Boolean(raw.can_write),
+    canComplete: Boolean(raw.can_complete),
+    canEditDoctor: Boolean(raw.can_edit_doctor),
+    isReadOnly: Boolean(raw.is_read_only),
+    editBlockReason: String(raw.edit_block_reason ?? ''),
+    billingLocked: Boolean(raw.billing_locked),
+    hasIntegration: Boolean(raw.has_integration),
+    medicalRecordNumber: String(patient.medical_record_number ?? ''),
+    patientName: String(patient.name ?? ''),
+    gender: String(patient.gender ?? ''),
+    birthPlace: String(patient.birth_place ?? ''),
+    birthDate: String(patient.birth_date ?? ''),
+    address: String(patient.address ?? ''),
+    guarantor: String(patient.guarantor ?? ''),
+    memberNumber: String(patient.member_number ?? ''),
+    sepNumber: String(patient.sep_number ?? ''),
+    allergyStatus: String(allergy.status ?? 'unknown'),
+    allergyText: String(allergy.text ?? ''),
+    clinic: String(header.clinic ?? ''),
+    orderDate: String(header.order_date ?? ''),
+    orderTime: String(header.order_time ?? ''),
+    doctorId: header.doctor_id !== undefined && header.doctor_id !== null ? String(header.doctor_id) : '',
+    doctor: String(header.doctor ?? ''),
+    pharmacistId: header.pharmacist_id !== undefined && header.pharmacist_id !== null ? String(header.pharmacist_id) : '',
+    pharmacistName: String(header.pharmacist_name ?? ''),
+    assistantPharmacistId:
+      header.assistant_pharmacist_id !== undefined && header.assistant_pharmacist_id !== null
+        ? String(header.assistant_pharmacist_id)
+        : '',
+    assistantPharmacistName: String(header.assistant_pharmacist_name ?? ''),
+    totalCalculable: raw.total_calculable !== false,
+    totalAmount: raw.grand_total !== undefined && raw.grand_total !== null ? Number(raw.grand_total) : null,
+    usageRuleOptions:
+      Array.isArray(raw.usage_rule_options) && raw.usage_rule_options.length > 0
+        ? raw.usage_rule_options
+        : PHARMACY_USAGE_RULES,
+    prescriptions,
+    compounds,
+  }
+}
+
+/**
+ * Mengubah entri riwayat resep dari server menjadi bentuk UI baca saja.
+ *
+ * @param {Record<string, any>} raw
+ * @returns {Record<string, any>}
+ */
+export function normalizePharmacyHistoryEntry(raw) {
+  const item = raw && typeof raw === 'object' ? raw : {}
+  return {
+    id: String(item.id ?? item.order_id ?? ''),
+    date: String(item.date ?? ''),
+    clinic: String(item.clinic ?? ''),
+    doctor: String(item.doctor ?? ''),
+    status: mapPharmacyStatusFromApi(item.status_code, item.status),
+    items: (Array.isArray(item.items) ? item.items : []).map((row) => ({
+      name: String(row.name ?? 'Obat Resep'),
+      qty: Number(row.qty ?? 0),
+      unit: String(row.unit ?? 'Unit'),
+      signa: String(row.signa ?? ''),
+      usageRule: String(row.usage_rule ?? ''),
+    })),
+  }
+}
+
+/**
+ * Mengubah baris `WarehouseStockResource` menjadi opsi katalog obat/stok untuk Form Pemeriksaan Farmasi.
+ *
+ * @param {Record<string, any>} raw
+ * @returns {Record<string, any>}
+ */
+export function normalizeWarehouseStockOption(raw) {
+  const item = raw && typeof raw === 'object' ? raw : {}
+  const price =
+    item.pos_sale_unit_price !== undefined && item.pos_sale_unit_price !== null
+      ? Number(item.pos_sale_unit_price)
+      : item.selling_price !== undefined && item.selling_price !== null
+        ? Number(item.selling_price)
+        : 0
+
+  return {
+    id: String(item.id ?? ''),
+    stockLogId: Number(item.id ?? 0),
+    medicineId: item.medicine_id !== undefined && item.medicine_id !== null ? Number(item.medicine_id) : null,
+    code: String(item.medicine_code ?? ''),
+    name: String(item.medicine_name ?? 'Obat'),
+    unit: String(item.unit ?? 'Tablet'),
+    warehouseId: item.warehouse_id !== undefined && item.warehouse_id !== null ? String(item.warehouse_id) : '',
+    warehouseName: String(item.warehouse_name ?? ''),
+    batchNumber: String(item.batch_number ?? ''),
+    expiredDate: item.expired_date ? String(item.expired_date) : '',
+    stock: Number(item.available_stock ?? 0),
+    price: Number.isFinite(price) && price >= 0 ? Math.round(price) : 0,
+    isBpjs: false,
+  }
+}
+
+/**
+ * Menyusun payload permintaan `PUT /examination` dan `POST /complete` hanya dengan ID & input petugas
+ * (tidak pernah mengirim harga, subtotal, atau total hitung browser).
+ */
+export function buildPharmacyExaminationApiPayload({ draft, version = 1, idempotencyKey = '' } = {}) {
+  const items = (Array.isArray(draft?.items) ? draft.items : []).map((it) => ({
+    id: it.serverId !== undefined && it.serverId !== null ? Number(it.serverId) : /^\d+$/.test(String(it.id ?? '')) ? Number(it.id) : null,
+    stock_log_id: Number(it.stockLogId ?? it.stock_log_id ?? 0),
+    unit_id: it.unitId !== undefined && it.unitId !== null && Number(it.unitId) > 0 ? Number(it.unitId) : null,
+    qty: Math.max(0, Math.floor(Number(it.qty ?? 0) || 0)),
+    signa: String(it.signa ?? '').trim(),
+    usage_rule: String(it.usageRule ?? '').trim(),
+    notes: String(it.notes ?? '').trim(),
+    is_chronic: Boolean(it.isChronic),
+  }))
+
+  const compounds = (Array.isArray(draft?.compounds) ? draft.compounds : []).map((cmp) => ({
+    id: cmp.serverId !== undefined && cmp.serverId !== null ? Number(cmp.serverId) : /^\d+$/.test(String(cmp.id ?? '')) ? Number(cmp.id) : null,
+    name: String(cmp.name ?? '').trim(),
+    qty: Math.max(0, Math.floor(Number(cmp.qty ?? 0) || 0)),
+    signa: String(cmp.signa ?? '').trim(),
+    usage_rule: String(cmp.usageRule ?? '').trim(),
+    notes: String(cmp.notes ?? '').trim(),
+    ingredients: (Array.isArray(cmp.ingredients) ? cmp.ingredients : []).map((ing) => ({
+      id: ing.serverId !== undefined && ing.serverId !== null ? Number(ing.serverId) : /^\d+$/.test(String(ing.id ?? '')) ? Number(ing.id) : null,
+      stock_log_id: Number(ing.stockLogId ?? ing.stock_log_id ?? 0),
+      qty: Math.max(0, Math.floor(Number(ing.qty ?? 0) || 0)),
+      notes: String(ing.notes ?? '').trim(),
+    })),
+  }))
+
+  return {
+    expected_version: Number(version) || 1,
+    idempotency_key: String(idempotencyKey ?? '').trim() || null,
+    doctor_id: draft?.doctorId && /^\d+$/.test(String(draft.doctorId)) ? Number(draft.doctorId) : null,
+    pharmacist_id: draft?.pharmacistId && /^\d+$/.test(String(draft.pharmacistId)) ? Number(draft.pharmacistId) : null,
+    assistant_pharmacist_id:
+      draft?.assistantPharmacistId && /^\d+$/.test(String(draft.assistantPharmacistId))
+        ? Number(draft.assistantPharmacistId)
+        : null,
+    items,
+    compounds,
+  }
+}
+
+/**
+ * Mengklasifikasikan error simpan/selesai pemeriksaan API (401, 403, 404, 409 konflik, 422 per-baris, 500).
+ */
+export function classifyPharmacyMutationError(error, draft = null) {
+  const status = error?.response?.status ?? null
+  if (!error?.response) {
+    return {
+      status: null,
+      isConflict: false,
+      currentVersion: null,
+      message: 'Koneksi ke server backend gagal. Periksa jaringan lalu coba lagi.',
+      headerErrors: {},
+      itemRowErrors: {},
+      compoundErrors: {},
+      ingredientErrors: {},
+    }
+  }
+
+  if (status === 401) {
+    return {
+      status,
+      isConflict: false,
+      currentVersion: null,
+      message: error.response?.data?.message || 'Sesi Anda telah berakhir. Silakan login kembali.',
+      headerErrors: {},
+      itemRowErrors: {},
+      compoundErrors: {},
+      ingredientErrors: {},
+    }
+  }
+
+  if (status === 403) {
+    return {
+      status,
+      isConflict: false,
+      currentVersion: null,
+      message: error.response?.data?.message || 'Anda tidak memiliki hak akses untuk mengubah atau menyelesaikan pemeriksaan Farmasi.',
+      headerErrors: {},
+      itemRowErrors: {},
+      compoundErrors: {},
+      ingredientErrors: {},
+    }
+  }
+
+  if (status === 404) {
+    return {
+      status,
+      isConflict: false,
+      currentVersion: null,
+      message: error.response?.data?.message || 'Order resep tidak ditemukan di server.',
+      headerErrors: {},
+      itemRowErrors: {},
+      compoundErrors: {},
+      ingredientErrors: {},
+    }
+  }
+
+  if (status === 409) {
+    return {
+      status,
+      isConflict: true,
+      currentVersion: error.response?.data?.current_version ?? null,
+      message:
+        error.response?.data?.message ||
+        'Data pemeriksaan telah diperbarui oleh petugas lain. Muat ulang data terbaru sebelum menyimpan.',
+      headerErrors: {},
+      itemRowErrors: {},
+      compoundErrors: {},
+      ingredientErrors: {},
+    }
+  }
+
+  const normalized = normalizeApiError(error, 'Gagal menyimpan data pemeriksaan resep ke server.')
+  const headerErrors = {}
+  const itemRowErrors = {}
+  const compoundErrors = {}
+  const ingredientErrors = {}
+  let firstDetailError = ''
+
+  for (const [key, msg] of Object.entries(normalized.fieldErrors || {})) {
+    if (!firstDetailError) firstDetailError = msg
+    if (key === 'doctor_id') headerErrors.doctorId = msg
+    else if (key === 'pharmacist_id') headerErrors.pharmacistId = msg
+    else if (key === 'assistant_pharmacist_id') headerErrors.assistantPharmacistId = msg
+    else if (/^items\.(\d+)(?:\.|$)/.test(key)) {
+      const idx = Number(key.match(/^items\.(\d+)/)[1])
+      const target = draft?.items?.[idx]
+      const mapKey = target ? String(target.id) : String(idx)
+      if (!itemRowErrors[mapKey]) itemRowErrors[mapKey] = msg
+    } else if (/^compounds\.(\d+)\.ingredients\.(\d+)(?:\.|$)/.test(key)) {
+      const match = key.match(/^compounds\.(\d+)\.ingredients\.(\d+)/)
+      const cIdx = Number(match[1])
+      const iIdx = Number(match[2])
+      const cmp = draft?.compounds?.[cIdx]
+      const ing = cmp?.ingredients?.[iIdx]
+      if (ing && !ingredientErrors[String(ing.id)]) {
+        ingredientErrors[String(ing.id)] = msg
+      } else if (cmp && !compoundErrors[String(cmp.id)]) {
+        compoundErrors[String(cmp.id)] = msg
+      }
+    } else if (/^compounds\.(\d+)(?:\.|$)/.test(key)) {
+      const cIdx = Number(key.match(/^compounds\.(\d+)/)[1])
+      const cmp = draft?.compounds?.[cIdx]
+      const mapKey = cmp ? String(cmp.id) : String(cIdx)
+      if (!compoundErrors[mapKey]) compoundErrors[mapKey] = msg
+    }
+  }
+
+  return {
+    status,
+    isConflict: false,
+    currentVersion: null,
+    message: firstDetailError || normalized.message,
+    headerErrors,
+    itemRowErrors,
+    compoundErrors,
+    ingredientErrors,
+  }
+}
+
 export const PHARMACY_USAGE_RULES = [
   'Sebelum Makan',
   'Sesudah Makan',

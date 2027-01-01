@@ -211,6 +211,7 @@ describe('PharmacyDispenseModal & Alur Penyerahan Obat (/farmasi)', () => {
     await router.isReady()
     const detailWrapper = mount(PharmacyExaminationView, {
       attachTo: document.body,
+      props: { mode: 'mock' },
       global: { plugins: [activePinia, router] },
     })
     mountedWrappers.push(detailWrapper)

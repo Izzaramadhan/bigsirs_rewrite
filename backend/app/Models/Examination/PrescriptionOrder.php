@@ -8,6 +8,8 @@ use App\Models\Concerns\HasDeletedMarker;
 use App\Models\Concerns\TracksEditor;
 use App\Models\Contracts\MarksDeletedRows;
 use App\Models\MasterData\Doctor;
+use App\Models\MasterData\Employee;
+use App\Models\Pharmacy\PharmacyExaminationState;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Table;
@@ -15,6 +17,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * Header resep obat per kunjungan (`trx_resep`). Memakai ZeroDate untuk baris aktif.
@@ -81,7 +84,25 @@ final class PrescriptionOrder extends Model implements MarksDeletedRows
     /** @return BelongsTo<Doctor, $this> */
     public function senderDoctor(): BelongsTo
     {
-        return $this->belongsTo(Doctor::class, 'dokter_pengirim');
+        return $this->belongsTo(Doctor::class, 'dokter_pengirim')->withDeleted();
+    }
+
+    /** @return BelongsTo<Employee, $this> */
+    public function pharmacistEmployee(): BelongsTo
+    {
+        return $this->belongsTo(Employee::class, 'apoteker')->withArchived()->withDeleted();
+    }
+
+    /** @return BelongsTo<Employee, $this> */
+    public function assistantPharmacistEmployee(): BelongsTo
+    {
+        return $this->belongsTo(Employee::class, 'asisten_apoteker')->withArchived()->withDeleted();
+    }
+
+    /** @return HasOne<PharmacyExaminationState, $this> */
+    public function examinationState(): HasOne
+    {
+        return $this->hasOne(PharmacyExaminationState::class, 'id_resep');
     }
 
     /** @return HasMany<PrescriptionOrderItem, $this> */

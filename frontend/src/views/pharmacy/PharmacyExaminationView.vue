@@ -45,6 +45,14 @@ import { formatRupiah } from '@/utils/billingFormatters'
 import PharmacyDocumentPreviewModal from './components/PharmacyDocumentPreviewModal.vue'
 import PharmacySearchableSelect from './components/PharmacySearchableSelect.vue'
 
+const props = defineProps({
+  mode: {
+    type: String,
+    default: 'api',
+    validator: (value) => ['api', 'mock'].includes(value),
+  },
+})
+
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
@@ -53,12 +61,17 @@ const {
   loading,
   notFound,
   loadError,
+  lookupsError,
   saving,
   saveError,
+  conflictError,
   sourceOrder,
   draft,
   fieldErrors,
+  rowErrors,
+  isSimulationMode,
   isReadOnly,
+  canEditDoctor,
   isDirty,
   warehouses,
   staff,
@@ -69,23 +82,32 @@ const {
   searchUnit,
   pendingMedicineStockId,
   pendingMedicine,
+  catalogLoading,
   filteredCatalogMedicines,
   availableUnitsForSearch,
   selectedItemIds,
   allItemsSelected,
   someItemsSelected,
   groupedItems,
+  historyItems,
+  historyLoading,
+  historyError,
+  historyLoaded,
+  historyMeta,
+  loadHistory,
   racikanForm,
   editingCompoundId,
   selectedCompound,
   racikanSearchQuery,
   racikanWarehouseId,
+  racikanCatalogLoading,
   filteredRacikanMedicines,
   racikanComputedPrice,
   grandTotal,
   isTotalCalculable,
   totalActiveCount,
   loadOrder,
+  reloadLatestOrder,
   setDoctorById,
   setPharmacistById,
   setAssistantPharmacistById,
@@ -107,7 +129,7 @@ const {
   saveDraft,
   prepareComplete,
   confirmComplete,
-} = usePharmacyExamination()
+} = usePharmacyExamination({ mode: props.mode })
 
 const orderIdParam = computed(() => String(route.params.orderId || '').trim())
 const isHistoryOpen = ref(false)
@@ -172,7 +194,7 @@ onBeforeRouteLeave((to) => {
 })
 
 const doctorOptions = computed(() => {
-  const base = staff.doctors.map((doc) => ({
+  const base = staff.value.doctors.map((doc) => ({
     id: doc.id,
     name: doc.name,
     sublabel: doc.specialization,
@@ -182,7 +204,7 @@ const doctorOptions = computed(() => {
     base.unshift({
       id: draft.doctorId || '__historical_doctor__',
       name: draft.doctor,
-      sublabel: 'Data historis order',
+      sublabel: isSimulationMode.value ? 'Data historis order' : 'Dokter pengirim order',
     })
   }
   return base
@@ -194,7 +216,7 @@ const doctorSelectValue = computed(() => {
 })
 
 const pharmacistOptions = computed(() => {
-  const base = staff.pharmacists.map((p) => ({
+  const base = staff.value.pharmacists.map((p) => ({
     id: p.id,
     name: p.name,
     sublabel: p.license,
@@ -216,7 +238,7 @@ const pharmacistSelectValue = computed(() => {
 })
 
 const assistantPharmacistOptions = computed(() => {
-  const base = staff.assistantPharmacists.map((a) => ({
+  const base = staff.value.assistantPharmacists.map((a) => ({
     id: a.id,
     name: a.name,
     sublabel: a.license,
@@ -292,9 +314,21 @@ const visibleRacikanResults = computed(() => {
 })
 
 function mergedRowSignaOptions(currentSigna) {
+  const base = Array.isArray(signaOptions.value) ? signaOptions.value : []
   const value = String(currentSigna || '').trim()
-  if (!value || signaOptions.includes(value)) return signaOptions
-  return [value, ...signaOptions]
+  if (!value || base.includes(value)) return base
+  return [value, ...base]
+}
+
+function toggleHistoryPanel() {
+  if (isHistoryOpen.value) {
+    isHistoryOpen.value = false
+    return
+  }
+  isHistoryOpen.value = true
+  if (!historyLoaded.value) {
+    loadHistory(1)
+  }
 }
 
 function handlePickCatalogMedicine(medicine) {
@@ -384,7 +418,7 @@ function cancelLeaveDialog() {
 async function handleSaveDraft() {
   const res = await saveDraft()
   if (res.ok) {
-    toast.success('Draf resep tersimpan di simulasi.')
+    toast.success(isSimulationMode.value ? 'Draf resep tersimpan di simulasi.' : 'Draf pemeriksaan resep tersimpan.')
     return
   }
   if (res.validationError || res.error) {
@@ -413,7 +447,11 @@ async function handleConfirmComplete() {
     return
   }
   allowLeaveOnce.value = true
-  toast.success('Pemeriksaan resep diselesaikan di simulasi.')
+  toast.success(
+    isSimulationMode.value
+      ? 'Pemeriksaan resep diselesaikan di simulasi.'
+      : 'Pemeriksaan resep berhasil diselesaikan.',
+  )
   await router.push({ name: 'clinical.pharmacy' })
 }
 </script>
@@ -424,13 +462,17 @@ async function handleConfirmComplete() {
       :title="isReadOnly ? 'Detail Pemeriksaan' : 'Farmasi Pasien (Resep)'"
       :description="
         isReadOnly
-          ? 'Rincian pemeriksaan resep pasien rawat jalan berstatus selesai (mode baca saja).'
-          : 'Pemeriksaan resep pasien rawat jalan (mode simulasi lokal).'
+          ? 'Rincian pemeriksaan resep pasien rawat jalan dalam mode baca saja.'
+          : isSimulationMode
+            ? 'Pemeriksaan resep pasien rawat jalan (mode simulasi lokal).'
+            : 'Verifikasi dan penyiapan resep pasien rawat jalan oleh unit Farmasi.'
       "
       :breadcrumbs="
-        isReadOnly
-          ? ['Home', 'Data Farmasi Pasien', 'List Resep Pasien']
-          : ['Dashboard', 'Farmasi', 'List Resep Pasien']
+        isSimulationMode
+          ? isReadOnly
+            ? ['Home', 'Data Farmasi Pasien', 'List Resep Pasien']
+            : ['Dashboard', 'Farmasi', 'List Resep Pasien']
+          : ['Pelayanan Klinis', 'Farmasi Pasien (Resep)', isReadOnly ? 'Detail Pemeriksaan' : 'Lakukan Pemeriksaan']
       "
     >
       <template #actions>
@@ -445,7 +487,10 @@ async function handleConfirmComplete() {
           >
             {{ sourceOrder.prescriptionStatus }}
           </span>
-          <span class="rounded-full border border-primary/25 bg-primary-subtle px-3 py-1 text-xs font-medium text-primary-strong">
+          <span
+            v-if="isSimulationMode"
+            class="rounded-full border border-primary/25 bg-primary-subtle px-3 py-1 text-xs font-medium text-primary-strong"
+          >
             Data simulasi
           </span>
           <span
@@ -468,24 +513,52 @@ async function handleConfirmComplete() {
     <div v-else-if="notFound || loadError" class="rounded-xl border border-line bg-surface p-8 shadow-sm">
       <BaseEmptyState
         :icon="FileText"
-        title="Order resep tidak ditemukan"
+        :title="notFound ? 'Order resep tidak ditemukan' : 'Gagal memuat pemeriksaan resep'"
         :description="
           loadError ||
-          `Data order dengan ID '${orderIdParam}' tidak ditemukan di daftar resep simulasi.`
+          `Data order dengan ID '${orderIdParam}' tidak ditemukan.`
         "
       >
         <template #action>
-          <BaseButton variant="primary" class="btn-back-to-pharmacy" @click="router.push({ name: 'clinical.pharmacy' })">
-            <ArrowLeft class="size-4" aria-hidden="true" />
-            <span>Kembali ke Farmasi</span>
-          </BaseButton>
+          <div class="flex flex-wrap items-center justify-center gap-2">
+            <BaseButton
+              v-if="loadError && !notFound"
+              variant="secondary"
+              class="btn-retry-load-exam"
+              @click="loadOrder(orderIdParam)"
+            >
+              Coba Lagi
+            </BaseButton>
+            <BaseButton variant="primary" class="btn-back-to-pharmacy" @click="router.push({ name: 'clinical.pharmacy' })">
+              <ArrowLeft class="size-4" aria-hidden="true" />
+              <span>Kembali ke Farmasi</span>
+            </BaseButton>
+          </div>
         </template>
       </BaseEmptyState>
     </div>
 
     <template v-else-if="sourceOrder">
       <BaseAlert v-if="isReadOnly" tone="info">
-        Order resep ini berstatus <strong>{{ PHARMACY_STATUS.SELESAI }}</strong>. Seluruh formulir ditampilkan dalam mode baca-saja dan perubahan dinonaktifkan.
+        <template v-if="sourceOrder.editBlockReason">
+          {{ sourceOrder.editBlockReason }}
+        </template>
+        <template v-else>
+          Order resep ini berstatus <strong>{{ PHARMACY_STATUS.SELESAI }}</strong>. Seluruh formulir ditampilkan dalam mode baca-saja dan perubahan dinonaktifkan.
+        </template>
+      </BaseAlert>
+
+      <BaseAlert v-if="conflictError" tone="warning">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <span>{{ conflictError }}</span>
+          <BaseButton size="sm" variant="secondary" class="btn-reload-latest-exam" @click="reloadLatestOrder">
+            Muat Ulang Data Terbaru
+          </BaseButton>
+        </div>
+      </BaseAlert>
+
+      <BaseAlert v-if="lookupsError" tone="warning">
+        {{ lookupsError }}
       </BaseAlert>
 
       <BaseAlert v-if="saveError || fieldErrors.form" tone="danger">
@@ -566,7 +639,7 @@ async function handleConfirmComplete() {
             size="sm"
             class="btn-toggle-history"
             :aria-expanded="isHistoryOpen"
-            @click="isHistoryOpen = !isHistoryOpen"
+            @click="toggleHistoryPanel"
           >
             <History class="size-4" aria-hidden="true" />
             <span>{{ isHistoryOpen ? 'Sembunyikan Riwayat' : 'Tampilkan Riwayat' }}</span>
@@ -585,8 +658,21 @@ async function handleConfirmComplete() {
             <span class="text-xs text-fg-muted">Tidak dihitung ke total order aktif</span>
           </div>
 
+          <div v-if="historyLoading" class="py-4 text-center text-sm text-fg-muted">
+            Memuat riwayat resep pasien...
+          </div>
+
+          <BaseAlert v-else-if="historyError" tone="danger">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span>{{ historyError }}</span>
+              <BaseButton size="sm" variant="secondary" @click="loadHistory(historyMeta.page)">
+                Coba Lagi
+              </BaseButton>
+            </div>
+          </BaseAlert>
+
           <div
-            v-if="!sourceOrder.history || sourceOrder.history.length === 0"
+            v-else-if="historyItems.length === 0"
             class="rounded-lg border border-dashed border-line bg-canvas/50 px-4 py-6 text-center text-sm text-fg-muted"
           >
             Pasien belum memiliki riwayat resep sebelumnya.
@@ -594,7 +680,7 @@ async function handleConfirmComplete() {
 
           <div v-else class="space-y-4">
             <article
-              v-for="entry in sourceOrder.history"
+              v-for="entry in historyItems"
               :key="entry.id"
               class="rounded-lg border border-line bg-canvas/40 p-4"
             >
@@ -616,6 +702,31 @@ async function handleConfirmComplete() {
                 </li>
               </ul>
             </article>
+
+            <div
+              v-if="historyMeta.lastPage > 1"
+              class="flex items-center justify-between border-t border-line pt-3 text-xs text-fg-muted"
+            >
+              <span>Halaman {{ historyMeta.page }} dari {{ historyMeta.lastPage }} ({{ historyMeta.total }} riwayat)</span>
+              <div class="flex gap-2">
+                <BaseButton
+                  size="sm"
+                  variant="secondary"
+                  :disabled="historyMeta.page <= 1 || historyLoading"
+                  @click="loadHistory(historyMeta.page - 1)"
+                >
+                  Sebelumnya
+                </BaseButton>
+                <BaseButton
+                  size="sm"
+                  variant="secondary"
+                  :disabled="historyMeta.page >= historyMeta.lastPage || historyLoading"
+                  @click="loadHistory(historyMeta.page + 1)"
+                >
+                  Berikutnya
+                </BaseButton>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -643,9 +754,9 @@ async function handleConfirmComplete() {
                 :model-value="doctorSelectValue"
                 :options="doctorOptions"
                 label="Dokter Pengirim"
-                :placeholder="isReadOnly ? '—' : 'Pilih dokter pengirim...'"
+                :placeholder="isReadOnly || !canEditDoctor ? '—' : 'Pilih dokter pengirim...'"
                 search-placeholder="Cari nama dokter..."
-                :disabled="isReadOnly"
+                :disabled="isReadOnly || !canEditDoctor"
                 :invalid="Boolean(fieldErrors.doctorId)"
                 wrap-label
                 @update:model-value="setDoctorById"
@@ -691,7 +802,7 @@ async function handleConfirmComplete() {
               />
             </BaseField>
 
-            <BaseField label="Asisten Apoteker" for-id="exam-assistant-select">
+            <BaseField label="Asisten Apoteker" for-id="exam-assistant-select" :error="fieldErrors.assistantPharmacistId">
               <PharmacySearchableSelect
                 id="exam-assistant-select"
                 :model-value="assistantSelectValue"
@@ -701,6 +812,7 @@ async function handleConfirmComplete() {
                 search-placeholder="Cari asisten apoteker..."
                 clearable
                 :disabled="isReadOnly"
+                :invalid="Boolean(fieldErrors.assistantPharmacistId)"
                 wrap-label
                 @update:model-value="setAssistantPharmacistById"
               />
@@ -753,7 +865,7 @@ async function handleConfirmComplete() {
                       <span class="font-mono text-xs text-fg-muted">({{ med.code }})</span>
                     </div>
                     <div class="text-xs text-fg-muted">
-                      {{ med.warehouseName }} · Stok simulasi: {{ med.stock }} {{ med.unit }}
+                      {{ med.warehouseName }} · {{ isSimulationMode ? 'Stok simulasi' : 'Stok' }}: {{ med.stock }} {{ med.unit }}
                     </div>
                   </div>
                   <span class="shrink-0 font-mono text-xs font-semibold text-fg">
@@ -804,7 +916,11 @@ async function handleConfirmComplete() {
               </span>
             </div>
             <div v-else class="text-xs text-fg-muted">
-              Pilih obat dari hasil pencarian, lalu klik tombol Tambah untuk memasukkan ke resep.
+              {{
+                catalogLoading
+                  ? 'Memuat daftar stok obat...'
+                  : 'Pilih obat dari hasil pencarian, lalu klik tombol Tambah untuk memasukkan ke resep.'
+              }}
             </div>
 
             <BaseButton
@@ -882,7 +998,17 @@ async function handleConfirmComplete() {
                     <div class="mt-0.5 text-xs text-fg-muted">
                       <template v-if="item.strength">{{ item.strength }} · </template>
                       {{ item.unit }} · {{ item.warehouseName || 'Gudang Utama' }}
+                      <template v-if="!isSimulationMode && item.doctorQty > 0">
+                        · Permintaan dokter: {{ item.doctorQty }}
+                      </template>
                     </div>
+                    <p
+                      v-if="rowErrors.items[String(item.id)]"
+                      role="alert"
+                      class="mt-1 text-xs font-medium text-danger-strong"
+                    >
+                      {{ rowErrors.items[String(item.id)] }}
+                    </p>
                     <div class="mt-1 flex flex-wrap gap-1">
                       <span
                         v-if="item.isBpjs"
@@ -972,7 +1098,7 @@ async function handleConfirmComplete() {
                     />
                   </td>
                   <td class="px-3 py-2.5 text-center">
-                    <span v-if="isReadOnly" class="text-xs text-fg-muted">—</span>
+                    <span v-if="isReadOnly || item.canDelete === false" class="text-xs text-fg-muted">—</span>
                     <BaseButton
                       v-else
                       variant="ghost-danger"
@@ -1218,7 +1344,13 @@ async function handleConfirmComplete() {
                   @update:model-value="isRacikanCatalogVisible = true"
                 />
                 <div
-                  v-if="visibleRacikanResults.length > 0"
+                  v-if="isRacikanCatalogVisible && racikanCatalogLoading && visibleRacikanResults.length === 0"
+                  class="absolute top-full left-0 z-30 mt-1 w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-xs text-fg-muted shadow-lg"
+                >
+                  Memuat daftar stok bahan racikan...
+                </div>
+                <div
+                  v-else-if="visibleRacikanResults.length > 0"
                   role="listbox"
                   aria-label="Hasil pencarian bahan racikan"
                   class="absolute top-full left-0 z-30 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-line-strong bg-surface p-1 shadow-lg"
@@ -1319,6 +1451,13 @@ async function handleConfirmComplete() {
                       <div class="text-xs text-fg-muted">
                         {{ ing.warehouseName }} · {{ formatRupiah(ing.price) }}/{{ ing.unit }}
                       </div>
+                      <p
+                        v-if="rowErrors.ingredients[String(ing.id)]"
+                        role="alert"
+                        class="mt-1 text-xs font-medium text-danger-strong"
+                      >
+                        {{ rowErrors.ingredients[String(ing.id)] }}
+                      </p>
                     </td>
                     <td class="px-3 py-2">
                       <input
@@ -1406,7 +1545,7 @@ async function handleConfirmComplete() {
                     Edit
                   </BaseButton>
                   <BaseButton
-                    v-if="!isReadOnly"
+                    v-if="!isReadOnly && cmp.canDelete !== false"
                     variant="ghost-danger"
                     size="icon"
                     class="btn-delete-compound"
@@ -1417,6 +1556,14 @@ async function handleConfirmComplete() {
                   </BaseButton>
                 </div>
               </div>
+
+              <p
+                v-if="rowErrors.compounds[String(cmp.id)]"
+                role="alert"
+                class="mt-2 text-xs font-medium text-danger-strong"
+              >
+                {{ rowErrors.compounds[String(cmp.id)] }}
+              </p>
 
               <div
                 v-if="expandedCompoundIds.includes(cmp.id)"
@@ -1453,8 +1600,11 @@ async function handleConfirmComplete() {
           <template v-else>
             <p class="font-semibold">*) Pastikan sebelum menyimpan data.</p>
             <p class="mt-1">
-              Periksa kesesuaian nama obat, signa, jumlah, komposisi racikan, serta apoteker penanggung jawab.
-              Simpan hanya memperbarui draf simulasi lokal; Selesai menandai pemeriksaan selesai di simulasi tanpa mengubah stok atau tagihan.
+              {{
+                isSimulationMode
+                  ? 'Periksa kesesuaian nama obat, signa, jumlah, komposisi racikan, serta apoteker penanggung jawab. Simpan hanya memperbarui draf simulasi lokal; Selesai menandai pemeriksaan selesai di simulasi tanpa mengubah stok atau tagihan.'
+                  : 'Periksa kesesuaian nama obat, signa, jumlah, komposisi racikan, serta apoteker penanggung jawab. Klik Simpan untuk menyimpan draf pemeriksaan, atau Selesai untuk menyelesaikan pemeriksaan resep.'
+              }}
             </p>
           </template>
         </div>
@@ -1588,7 +1738,9 @@ async function handleConfirmComplete() {
       title="Selesaikan Pemeriksaan Resep"
       :message="
         completeConfirmSummary
-          ? `Tandai pemeriksaan order ${completeConfirmSummary.orderId} (${completeConfirmSummary.itemCount} item, total ${formatRupiah(completeConfirmSummary.grandTotal)}) sebagai Selesai? Status penyerahan obat dan Billing tidak berubah.`
+          ? isSimulationMode
+            ? `Tandai pemeriksaan order ${completeConfirmSummary.orderId} (${completeConfirmSummary.itemCount} item, total ${formatRupiah(completeConfirmSummary.grandTotal)}) sebagai Selesai? Status penyerahan obat dan Billing tidak berubah.`
+            : `Selesaikan pemeriksaan order ${completeConfirmSummary.orderId} (${completeConfirmSummary.itemCount} item, total ${formatRupiah(completeConfirmSummary.grandTotal)})? Setelah selesai, resep hanya dapat dibuka dalam mode baca saja dan status penyerahan obat tetap terpisah.`
           : ''
       "
       confirm-text="Ya, Selesaikan"

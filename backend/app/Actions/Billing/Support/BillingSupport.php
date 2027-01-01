@@ -416,7 +416,13 @@ final class BillingSupport
                     }
 
                     $compound = $detail->compound;
-                    $packQty = max(1, (int) ($compound->jml_item ?? $detail->jml_item));
+                    $hasDetailPharmacyCheck = (string) ($detail->cek_farmasi ?? '0') === '1'
+                        && (int) ($detail->jml_item_farmasi ?? 0) > 0;
+                    $packQty = max(1, (int) (
+                        $hasDetailPharmacyCheck
+                            ? $detail->jml_item_farmasi
+                            : (($compound->jml_item ?? 0) > 0 ? $compound->jml_item : ($detail->jml_item > 0 ? $detail->jml_item : ($detail->jml_item_farmasi ?? 1)))
+                    ));
                     $unitPrice = null;
                     $qty = 1;
                     $name = (string) ($compound->name ?? 'Racikan Obat');
@@ -493,7 +499,12 @@ final class BillingSupport
                     continue;
                 }
 
-                $qty = max(1, (int) ($detail->jml_item > 0 ? $detail->jml_item : ($detail->jml_item_farmasi ?? 1)));
+                $hasDetailPharmacyQty = (string) $detail->cek_farmasi === '1'
+                    && $detail->jml_item_farmasi !== null
+                    && (int) $detail->jml_item_farmasi > 0;
+                $qty = max(1, (int) ($hasDetailPharmacyQty
+                    ? $detail->jml_item_farmasi
+                    : ($detail->jml_item > 0 ? $detail->jml_item : ($detail->jml_item_farmasi ?? 1))));
                 $rawPrice = $detail->stockLog?->harga_jual;
                 if (($rawPrice === null || $rawPrice <= 0) && $medicine?->harga_jual !== null && $medicine->harga_jual >= 0) {
                     $rawPrice = (float) $medicine->harga_jual;
