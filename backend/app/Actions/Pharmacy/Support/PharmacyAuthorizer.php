@@ -115,6 +115,12 @@ final class PharmacyAuthorizer
             || preg_match('/\btenaga\s+teknis\s+kefarmasian\b/i', $name) === 1;
     }
 
+    public static function isDispensingStaffPosition(?Position $position): bool
+    {
+        return self::isPharmacistPosition($position)
+            || self::isAssistantPharmacistPosition($position);
+    }
+
     private function isAuthorizedPharmacyPosition(string $positionName, string $positionCode): bool
     {
         if (in_array($positionCode, self::PHARMACY_POSITION_CODES, true)) {

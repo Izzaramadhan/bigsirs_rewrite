@@ -5,9 +5,15 @@ import { flushPromises, mount } from '@vue/test-utils'
 vi.mock('@/services/pharmacy/pharmacy.service', () => ({
   pharmacyService: {
     list: vi.fn(),
+    getDispensing: vi.fn(),
+    dispenseOrder: vi.fn(),
+    getDispensingStaff: vi.fn(),
   },
   default: {
     list: vi.fn(),
+    getDispensing: vi.fn(),
+    dispenseOrder: vi.fn(),
+    getDispensingStaff: vi.fn(),
   },
 }))
 
@@ -480,10 +486,99 @@ describe('PharmacyView Integrasi API (/api/v1/pharmacies)', () => {
 
     await wrapper.findAll('.btn-pharmacy-actions')[1].trigger('click')
     await flushPromises()
+    document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')[1].click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('Aksi "Panggil Antrian Pasien" belum terhubung ke server')
+    expect(setItemSpy).not.toHaveBeenCalled()
+    document.body.querySelector('.btn-close-action-preview')?.click()
+    await flushPromises()
+
+    // Penyerahan Obat terhubung langsung ke API (GET /dispensing, lookup petugas, POST /dispense, refresh)
+    pharmacyService.getDispensing.mockResolvedValueOnce({
+      data: {
+        id: '9001',
+        order_id: 9001,
+        visit_id: 7001,
+        version: 2,
+        status_code: 'selesai',
+        status: 'Selesai',
+        dispensing_status_code: 'Belum',
+        dispensing_status: 'Belum diserahkan',
+        dispensing_staff_id: null,
+        dispensing_staff_name: null,
+        dispensed_at: null,
+        can_dispense: true,
+        can_write: true,
+        blocked_reason: null,
+        medical_record_number: '00-01-42',
+        patient_name: 'Pasien Uji Backend',
+      },
+    })
+    pharmacyService.getDispensingStaff.mockResolvedValueOnce({
+      data: [
+        {
+          id: 42,
+          code: 'APT-01',
+          name: 'apt. Rina Wulandari, S.Farm.',
+          profession: 'Apoteker',
+          position: { id: 3, code: 'JBT-APT', name: 'Apoteker' },
+        },
+      ],
+    })
+    pharmacyService.dispenseOrder.mockResolvedValueOnce({
+      data: {
+        id: '9001',
+        order_id: 9001,
+        visit_id: 7001,
+        version: 3,
+        status_code: 'selesai',
+        status: 'Selesai',
+        dispensing_status_code: 'Sudah',
+        dispensing_status: 'Sudah diserahkan',
+        dispensing_staff_id: 42,
+        dispensing_staff_name: 'apt. Rina Wulandari, S.Farm.',
+        dispensed_at: '2026-12-31 10:15:00',
+        can_dispense: false,
+        can_write: true,
+        blocked_reason: 'Penyerahan obat sudah tercatat.',
+        medical_record_number: '00-01-42',
+        patient_name: 'Pasien Uji Backend',
+      },
+    })
+    pharmacyService.list.mockResolvedValueOnce({
+      data: [
+        makeApiRow({
+          status_code: 'selesai',
+          status: 'Selesai',
+          dispensing_status_code: 'Sudah',
+          dispensing_status: 'Sudah diserahkan',
+        }),
+      ],
+      meta: { current_page: 1, per_page: 10, last_page: 1, total: 1, from: 1, to: 1 },
+    })
+
+    await wrapper.findAll('.btn-pharmacy-actions')[0].trigger('click')
+    await flushPromises()
     document.body.querySelectorAll('.pharmacy-action-menu-portal [role="menuitem"]')[2].click()
     await flushPromises()
-    expect(document.body.textContent).toContain('Aksi "Penyerahan Obat" belum terhubung ke server')
-    expect(document.body.querySelector('.pharmacy-dispense-modal-form')).toBeNull()
+
+    expect(pharmacyService.getDispensing).toHaveBeenCalledWith('9001', expect.anything())
+    expect(pharmacyService.getDispensingStaff).toHaveBeenCalledWith({ per_page: 100 }, expect.anything())
+    expect(document.body.textContent).not.toContain('Data simulasi')
+
+    document.body.querySelector('#dispense-staff-select').click()
+    await flushPromises()
+    document.body.querySelector('[aria-label="Daftar Petugas"] [role="option"]').click()
+    await flushPromises()
+    document.body.querySelector('.btn-save-dispense').click()
+    await flushPromises()
+
+    expect(pharmacyService.dispenseOrder).toHaveBeenCalledWith('9001', {
+      staff_id: 42,
+      idempotency_key: expect.stringMatching(/^dispense-/),
+      expected_version: 2,
+    })
+    expect(wrapper.find('tbody tr').text()).toContain('Sudah diserahkan')
     expect(setItemSpy).not.toHaveBeenCalled()
   })
 })

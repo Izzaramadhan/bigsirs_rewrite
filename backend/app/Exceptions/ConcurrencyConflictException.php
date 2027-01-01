@@ -10,18 +10,25 @@ use RuntimeException;
  */
 final class ConcurrencyConflictException extends RuntimeException
 {
+    /** @param array<string, mixed>|null $data */
     public function __construct(
         string $message,
         public readonly ?int $currentVersion = null,
+        public readonly ?array $data = null,
     ) {
         parent::__construct($message);
     }
 
     public function render(): JsonResponse
     {
-        return response()->json([
+        $body = [
             'message' => $this->getMessage(),
             'current_version' => $this->currentVersion,
-        ], 409);
+        ];
+        if ($this->data !== null) {
+            $body['data'] = $this->data;
+        }
+
+        return response()->json($body, 409);
     }
 }

@@ -51,6 +51,9 @@ final class PharmacyOrderFinder
             'assistantPharmacistEmployee:id,id_mpi,nip,id_jabatan,status',
             'assistantPharmacistEmployee.person:id,nama',
             'assistantPharmacistEmployee.position:id,kode,jabatan',
+            'dispensingStaffEmployee:id,id_mpi,nip,id_jabatan,status',
+            'dispensingStaffEmployee.person:id,nama',
+            'dispensingStaffEmployee.position:id,kode,jabatan',
             'visit:id,id_admisi,id_poliklinik,id_dokter,cek_farmasi,cek_billing,cek_lunas_visit,status_dilayani,status,deleted_at',
             'visit.polyclinic:id,kode,nama,jenis,status',
             'visit.queue:id,id_admisi,id_visit,no_antrian,status',
@@ -176,6 +179,73 @@ final class PharmacyOrderFinder
             'edit_block_reason' => $blockReason,
             'billing_locked' => $billingLocked,
             'has_integration' => $hasIntegration,
+        ];
+    }
+
+    /**
+     * Evaluasi kelayakan penyerahan obat (`POST /dispense`) secara terpisah dari izin edit pemeriksaan
+     * (resep berstatus Selesai tidak dapat diedit itemnya, namun memenuhi syarat untuk diserahkan).
+     *
+     * @return array{
+     *     status_code: string,
+     *     dispensing_status_code: string,
+     *     already_dispensed: bool,
+     *     can_dispense: bool,
+     *     can_write: bool,
+     *     has_deliverable_items: bool,
+     *     blocked_reason: string|null
+     * }
+     */
+    public function evaluateDispensingAccess(PrescriptionOrder $order, ?User $actor): array
+    {
+        $rawStatus = strtolower(trim((string) ($order->status_resep ?? '')));
+        $rawDispensing = strtolower(trim((string) ($order->penyerahan_obat ?? '')));
+        $canWriteRole = $this->authorizer->canWrite($actor);
+
+        $isKnownStatus = in_array($rawStatus, ['order', 'proses', 'menunggu_bayar', 'selesai'], true);
+        $isCompleted = $rawStatus === 'selesai';
+        $isAlreadyDispensed = $rawDispensing === 'sudah';
+        $isPendingDispensing = $rawDispensing === 'belum';
+
+        $activeDetails = $order->relationLoaded('details')
+            ? $order->details->where('status', 1)
+            : $order->details()->where('status', 1)->get();
+
+        $hasDeliverableItems = $activeDetails->contains(static function (PrescriptionOrderItem $detail): bool {
+            if ($detail->approve !== null && (int) $detail->approve === 0) {
+                return false;
+            }
+            $effectiveQty = (string) ($detail->cek_farmasi ?? '0') === '1'
+                ? (int) ($detail->jml_item_farmasi ?? 0)
+                : (int) ($detail->jml_item ?? 0);
+
+            return $effectiveQty > 0;
+        });
+
+        $blockedReason = null;
+        if ($isAlreadyDispensed) {
+            $blockedReason = 'Penyerahan obat sudah tercatat.';
+        } elseif (! $isPendingDispensing) {
+            $blockedReason = 'Status penyerahan obat pada data ini tidak dikenal sehingga penyerahan dinonaktifkan.';
+        } elseif (! $isKnownStatus) {
+            $blockedReason = 'Status resep tidak dikenal sehingga penyerahan obat tidak dapat dilakukan.';
+        } elseif (! $isCompleted) {
+            $statusLabel = PharmacyStatus::prescriptionLabel($rawStatus);
+            $blockedReason = "Penyerahan obat hanya dapat dilakukan apabila status resep sudah Selesai (status saat ini: {$statusLabel}).";
+        } elseif (! $hasDeliverableItems) {
+            $blockedReason = 'Resep tidak memiliki item obat aktif untuk diserahkan.';
+        } elseif (! $canWriteRole) {
+            $blockedReason = 'Akun Anda hanya memiliki akses baca dan tidak berwenang mencatat penyerahan obat.';
+        }
+
+        return [
+            'status_code' => $rawStatus,
+            'dispensing_status_code' => $rawDispensing,
+            'already_dispensed' => $isAlreadyDispensed,
+            'can_dispense' => $blockedReason === null,
+            'can_write' => $canWriteRole,
+            'has_deliverable_items' => $hasDeliverableItems,
+            'blocked_reason' => $blockedReason,
         ];
     }
 

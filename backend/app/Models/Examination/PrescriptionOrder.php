@@ -99,6 +99,12 @@ final class PrescriptionOrder extends Model implements MarksDeletedRows
         return $this->belongsTo(Employee::class, 'asisten_apoteker')->withArchived()->withDeleted();
     }
 
+    /** @return BelongsTo<Employee, $this> */
+    public function dispensingStaffEmployee(): BelongsTo
+    {
+        return $this->belongsTo(Employee::class, 'petugas_penyerahan_obat')->withArchived()->withDeleted();
+    }
+
     /** @return HasOne<PharmacyExaminationState, $this> */
     public function examinationState(): HasOne
     {

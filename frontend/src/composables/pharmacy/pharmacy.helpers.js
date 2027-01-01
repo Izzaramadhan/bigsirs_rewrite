@@ -1152,3 +1152,182 @@ export function sortPharmacyOrders(orders, sortKey = 'orderAt', sortDirection = 
     return String(a.id).localeCompare(String(b.id)) * dir
   })
 }
+
+/**
+ * Mengubah payload `PharmacyDispensingResource` menjadi struktur konsisten untuk modal Penyerahan Obat.
+ * Mempertahankan nilai historis (`dispensedAt = null` -> tampil `'—'`, bukan waktu buka modal).
+ *
+ * @param {any} payload
+ * @param {Record<string, any>|null} [fallbackOrder]
+ * @returns {Record<string, any>|null}
+ */
+export function normalizePharmacyDispensingDetail(payload, fallbackOrder = null) {
+  const raw = payload?.data && typeof payload.data === 'object' ? payload.data : payload
+  if (!raw || typeof raw !== 'object') {
+    return fallbackOrder ? { ...fallbackOrder } : null
+  }
+
+  const orderId = raw.order_id ?? raw.id ?? fallbackOrder?.orderId ?? fallbackOrder?.id
+  const patientName =
+    raw.patient_name !== undefined && raw.patient_name !== null && String(raw.patient_name).trim() !== ''
+      ? String(raw.patient_name)
+      : String(fallbackOrder?.patientName ?? '')
+  const mrn =
+    raw.medical_record_number !== undefined && raw.medical_record_number !== null
+      ? String(raw.medical_record_number)
+      : String(fallbackOrder?.medicalRecordNumber ?? '')
+
+  return {
+    ...fallbackOrder,
+    id: String(orderId ?? ''),
+    orderId: orderId !== undefined && orderId !== null && /^\d+$/.test(String(orderId)) ? Number(orderId) : null,
+    visitId: raw.visit_id !== undefined && raw.visit_id !== null ? Number(raw.visit_id) : fallbackOrder?.visitId ?? null,
+    version: raw.version !== undefined && raw.version !== null ? Number(raw.version) : 1,
+    source: 'api',
+    patientName,
+    medicalRecordNumber: mrn,
+    statusCode: raw.status_code ?? fallbackOrder?.statusCode ?? null,
+    prescriptionStatus: mapPharmacyStatusFromApi(raw.status_code, raw.status ?? fallbackOrder?.prescriptionStatus),
+    dispensingStatusCode: raw.dispensing_status_code ?? fallbackOrder?.dispensingStatusCode ?? null,
+    dispensingStatus: mapDispensingStatusFromApi(
+      raw.dispensing_status_code,
+      raw.dispensing_status ?? fallbackOrder?.dispensingStatus,
+    ),
+    dispensingStaffId:
+      raw.dispensing_staff_id !== undefined && raw.dispensing_staff_id !== null
+        ? String(raw.dispensing_staff_id)
+        : '',
+    dispensingStaffName:
+      raw.dispensing_staff_name !== undefined && raw.dispensing_staff_name !== null
+        ? String(raw.dispensing_staff_name)
+        : '',
+    dispensedAt: raw.dispensed_at ? String(raw.dispensed_at) : null,
+    canDispense: raw.can_dispense === true,
+    canWrite: raw.can_write !== false,
+    blockedReason: raw.blocked_reason ? String(raw.blocked_reason) : '',
+  }
+}
+
+/**
+ * Mengubah respons lookup petugas penyerahan obat (`EmployeeOptionResource`) menjadi opsi dropdown.
+ *
+ * @param {any} payload
+ * @returns {Array<{ id: string, employeeId: number, name: string, role: string, code: string }>}
+ */
+export function normalizeDispensingStaffOptions(payload) {
+  const rows = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.data)
+      ? payload.data
+      : []
+
+  const seen = new Set()
+  const list = []
+
+  for (const row of rows) {
+    const id = Number(row?.id ?? 0)
+    const name = String(row?.name ?? row?.nama ?? '').trim()
+    if (!Number.isFinite(id) || id <= 0 || !name || seen.has(id)) continue
+    seen.add(id)
+    list.push({
+      id: String(id),
+      employeeId: id,
+      name,
+      role: String(row?.position?.name ?? row?.profession ?? '').trim(),
+      code: String(row?.code ?? '').trim(),
+    })
+  }
+
+  return list
+}
+
+/**
+ * Mengklasifikasikan error API Penyerahan Obat (`GET /dispensing` & `POST /dispense`).
+ * Membedakan kegagalan jaringan/timeout, 401, 403, 404, 409 konflik/sudah diserahkan, dan 422.
+ *
+ * @param {any} error
+ * @param {Record<string, any>|null} [fallbackOrder]
+ */
+export function classifyPharmacyDispensingError(error, fallbackOrder = null) {
+  const status = error?.response?.status ?? null
+  if (!error?.response) {
+    return {
+      status: null,
+      isNetworkError: true,
+      isConflict: false,
+      alreadyDispensed: false,
+      latestOrder: null,
+      fieldError: '',
+      message:
+        'Permintaan ke server gagal atau melebihi batas waktu. Periksa status terbaru sebelum mengirim ulang agar tidak tercatat ganda.',
+    }
+  }
+
+  if (status === 401) {
+    return {
+      status,
+      isNetworkError: false,
+      isConflict: false,
+      alreadyDispensed: false,
+      latestOrder: null,
+      fieldError: '',
+      message: error.response?.data?.message || 'Sesi Anda telah berakhir. Silakan login kembali.',
+    }
+  }
+
+  if (status === 403) {
+    return {
+      status,
+      isNetworkError: false,
+      isConflict: false,
+      alreadyDispensed: false,
+      latestOrder: null,
+      fieldError: '',
+      message: error.response?.data?.message || 'Anda tidak memiliki hak akses untuk mencatat penyerahan obat.',
+    }
+  }
+
+  if (status === 404) {
+    return {
+      status,
+      isNetworkError: false,
+      isConflict: false,
+      alreadyDispensed: false,
+      latestOrder: null,
+      fieldError: '',
+      message: error.response?.data?.message || 'Order resep tidak ditemukan atau sudah tidak aktif.',
+    }
+  }
+
+  if (status === 409) {
+    const rawLatest = error.response?.data?.data ?? null
+    const latestOrder = rawLatest ? normalizePharmacyDispensingDetail(rawLatest, fallbackOrder) : null
+    const alreadyDispensed =
+      latestOrder?.dispensingStatus === DISPENSING_STATUS.SUDAH_DISERAHKAN
+
+    return {
+      status,
+      isNetworkError: false,
+      isConflict: true,
+      alreadyDispensed,
+      latestOrder,
+      fieldError: '',
+      message:
+        error.response?.data?.message ||
+        'Data penyerahan obat telah diperbarui oleh petugas lain. Data terbaru telah dimuat.',
+    }
+  }
+
+  const normalized = normalizeApiError(error, 'Gagal menyimpan penyerahan obat ke server.')
+  const staffFieldErr = normalized.fieldErrors?.staff_id || ''
+
+  return {
+    status,
+    isNetworkError: false,
+    isConflict: false,
+    alreadyDispensed: false,
+    latestOrder: null,
+    fieldError: staffFieldErr,
+    message: staffFieldErr || normalized.message,
+  }
+}

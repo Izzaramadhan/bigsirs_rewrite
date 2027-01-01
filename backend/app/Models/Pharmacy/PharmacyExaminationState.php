@@ -21,6 +21,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int|null $last_saved_by
  * @property CarbonInterface|null $completed_at
  * @property int|null $completed_by
+ * @property CarbonInterface|null $dispensed_at
+ * @property int|null $dispensed_by
  * @property CarbonInterface|null $created_at
  * @property CarbonInterface|null $updated_at
  */
@@ -32,6 +34,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'last_saved_by',
     'completed_at',
     'completed_by',
+    'dispensed_at',
+    'dispensed_by',
     'created_at',
     'updated_at',
 ])]
@@ -52,6 +56,8 @@ final class PharmacyExaminationState extends Model
             'last_saved_by' => 'integer',
             'completed_at' => 'datetime',
             'completed_by' => 'integer',
+            'dispensed_at' => 'datetime',
+            'dispensed_by' => 'integer',
             'created_at' => 'datetime',
             'updated_at' => 'datetime',
         ];
@@ -73,5 +79,11 @@ final class PharmacyExaminationState extends Model
     public function completedByUser(): BelongsTo
     {
         return $this->belongsTo(User::class, 'completed_by');
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function dispensedByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'dispensed_by');
     }
 }

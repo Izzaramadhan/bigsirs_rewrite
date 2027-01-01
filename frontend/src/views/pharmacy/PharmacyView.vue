@@ -1,10 +1,17 @@
 <script setup>
-import { nextTick, onMounted, ref } from 'vue'
+import { nextTick, onMounted, onScopeDispose, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import BasePageHeader from '@/components/ui/BasePageHeader.vue'
 import { useToast } from '@/composables/core/useToast'
+import { isAbortOrCancelError } from '@/composables/registration/patient.helpers'
+import {
+  classifyPharmacyDispensingError,
+  normalizeDispensingStaffOptions,
+  normalizePharmacyDispensingDetail,
+} from '@/composables/pharmacy/pharmacy.helpers'
 import { findPharmacyOrderById } from '@/composables/pharmacy/pharmacy.store'
 import { usePharmacy } from '@/composables/usePharmacy'
+import { pharmacyService } from '@/services/pharmacy/pharmacy.service'
 import PharmacyActionPreviewModal from './components/PharmacyActionPreviewModal.vue'
 import PharmacyDispenseModal from './components/PharmacyDispenseModal.vue'
 import PharmacyListCard from './components/PharmacyListCard.vue'
@@ -35,6 +42,7 @@ const {
   meta,
   loadPolyclinics,
   loadOrders,
+  patchOrderDispensingFromServer,
   updateDraftFilter,
   applyFilters,
   resetFilters,
@@ -53,12 +61,25 @@ const ACTION_LABELS = {
 }
 
 const selectedOrder = ref(null)
+const dispenseStaffList = ref([])
+const dispenseLoading = ref(false)
+const dispenseLoadError = ref('')
 const previewActionType = ref('')
 const previewActionLabel = ref('')
 const isPreviewModalOpen = ref(false)
 const isDispenseModalOpen = ref(false)
 const lastTriggerElement = ref(null)
 const listCardRef = ref(null)
+
+let dispenseRequestSeq = 0
+let dispenseAbortController = null
+
+onScopeDispose(() => {
+  if (dispenseAbortController) {
+    dispenseAbortController.abort()
+    dispenseAbortController = null
+  }
+})
 
 onMounted(() => {
   if (!isSimulationMode.value) {
@@ -71,6 +92,96 @@ function handleUpdateFilter({ key, value }) {
   updateDraftFilter(key, value)
 }
 
+async function fetchDispensingContext(order) {
+  if (!order) return
+
+  if (dispenseAbortController) {
+    dispenseAbortController.abort()
+  }
+  const controller = new AbortController()
+  dispenseAbortController = controller
+  const seq = ++dispenseRequestSeq
+
+  dispenseLoading.value = true
+  dispenseLoadError.value = ''
+
+  try {
+    const [detailRes, staffRes] = await Promise.all([
+      pharmacyService.getDispensing(order.id, { signal: controller.signal }),
+      pharmacyService.getDispensingStaff({ per_page: 100 }, { signal: controller.signal }),
+    ])
+
+    if (seq !== dispenseRequestSeq || !isDispenseModalOpen.value) {
+      return
+    }
+
+    selectedOrder.value = normalizePharmacyDispensingDetail(detailRes, order)
+    dispenseStaffList.value = normalizeDispensingStaffOptions(staffRes)
+    dispenseLoadError.value = ''
+  } catch (err) {
+    if (isAbortOrCancelError(err) || seq !== dispenseRequestSeq) {
+      return
+    }
+    dispenseStaffList.value = []
+    dispenseLoadError.value = classifyPharmacyDispensingError(err, order).message
+  } finally {
+    if (seq === dispenseRequestSeq) {
+      dispenseLoading.value = false
+    }
+    if (dispenseAbortController === controller) {
+      dispenseAbortController = null
+    }
+  }
+}
+
+async function saveDispenseViaApi(orderId, staffId, meta = {}) {
+  try {
+    const res = await pharmacyService.dispenseOrder(orderId, {
+      staff_id: Number(staffId),
+      idempotency_key: meta.idempotencyKey || null,
+      expected_version: meta.expectedVersion ?? selectedOrder.value?.version ?? null,
+    })
+
+    return {
+      ok: true,
+      order: normalizePharmacyDispensingDetail(res, selectedOrder.value),
+    }
+  } catch (err) {
+    const classified = classifyPharmacyDispensingError(err, selectedOrder.value)
+
+    if (classified.isConflict) {
+      let latestOrder = classified.latestOrder
+      if (!latestOrder) {
+        try {
+          const freshRes = await pharmacyService.getDispensing(orderId)
+          latestOrder = normalizePharmacyDispensingDetail(freshRes, selectedOrder.value)
+        } catch {
+          latestOrder = null
+        }
+      }
+
+      if (latestOrder) {
+        patchOrderDispensingFromServer(latestOrder)
+      }
+
+      return {
+        ok: false,
+        conflict: true,
+        alreadyDispensed: latestOrder?.dispensingStatus === 'Sudah diserahkan' || classified.alreadyDispensed,
+        latestOrder,
+        error: classified.message,
+      }
+    }
+
+    return {
+      ok: false,
+      isNetworkError: classified.isNetworkError,
+      fieldError: classified.fieldError,
+      error: classified.message,
+    }
+  }
+}
+
 function handleSelectAction({ actionType, order, triggerEl }) {
   if (actionType === 'examine' || actionType === 'detail') {
     router.push({
@@ -81,6 +192,29 @@ function handleSelectAction({ actionType, order, triggerEl }) {
   }
 
   const isApiOrder = order?.source === 'api' || !isSimulationMode.value
+
+  if (actionType === 'dispense') {
+    lastTriggerElement.value = triggerEl || document.activeElement || null
+    isPreviewModalOpen.value = false
+    previewActionType.value = ''
+    previewActionLabel.value = ''
+
+    if (isApiOrder) {
+      selectedOrder.value = { ...order }
+      dispenseStaffList.value = []
+      isDispenseModalOpen.value = true
+      fetchDispensingContext(order)
+      return
+    }
+
+    const latestOrder = findPharmacyOrderById(order.id) || order
+    selectedOrder.value = latestOrder
+    dispenseLoading.value = false
+    dispenseLoadError.value = ''
+    isDispenseModalOpen.value = true
+    return
+  }
+
   if (isApiOrder) {
     selectedOrder.value = order
     lastTriggerElement.value = triggerEl || document.activeElement || null
@@ -94,15 +228,6 @@ function handleSelectAction({ actionType, order, triggerEl }) {
   const latestOrder = findPharmacyOrderById(order.id) || order
   selectedOrder.value = latestOrder
   lastTriggerElement.value = triggerEl || document.activeElement || null
-
-  if (actionType === 'dispense') {
-    isPreviewModalOpen.value = false
-    previewActionType.value = ''
-    previewActionLabel.value = ''
-    isDispenseModalOpen.value = true
-    return
-  }
-
   isDispenseModalOpen.value = false
   previewActionType.value = actionType
   previewActionLabel.value = ACTION_LABELS[actionType] || ''
@@ -129,18 +254,47 @@ function closePreviewModal() {
 }
 
 function closeDispenseModal() {
+  dispenseRequestSeq++
+  if (dispenseAbortController) {
+    dispenseAbortController.abort()
+    dispenseAbortController = null
+  }
+  dispenseLoading.value = false
+  dispenseLoadError.value = ''
   isDispenseModalOpen.value = false
   restoreTriggerFocus()
 }
 
-function handleDispenseSaved() {
+async function handleDispenseSaved(savedOrder) {
+  const isApiOrder = savedOrder?.source === 'api' || !isSimulationMode.value
   isDispenseModalOpen.value = false
+
+  if (isApiOrder) {
+    patchOrderDispensingFromServer(savedOrder)
+    toast.success('Penyerahan obat berhasil dicatat.')
+    const listResult = await loadOrders({ preserveRowsOnError: true })
+    if (listResult && listResult.ok === false && !listResult.cancelled) {
+      toast.error(
+        'Penyerahan obat berhasil dicatat, namun daftar gagal diperbarui. Silakan muat ulang antrean.',
+        'Peringatan Muat Ulang',
+      )
+    }
+    restoreTriggerFocus()
+    return
+  }
+
   toast.success('Penyerahan obat tersimpan di simulasi.')
   restoreTriggerFocus()
 }
 
 function handleRefreshDispensedOrder(latestOrder) {
   selectedOrder.value = latestOrder
+}
+
+function handleRetryOrCheckLatestDispense() {
+  if (selectedOrder.value) {
+    fetchDispensingContext(selectedOrder.value)
+  }
 }
 </script>
 
@@ -187,10 +341,17 @@ function handleRefreshDispensedOrder(latestOrder) {
 
     <PharmacyDispenseModal
       :open="isDispenseModalOpen"
+      :mode="isSimulationMode ? 'mock' : 'api'"
       :order="selectedOrder"
+      :staff-list="isSimulationMode ? undefined : dispenseStaffList"
+      :loading="dispenseLoading"
+      :load-error="dispenseLoadError"
+      :save-handler="isSimulationMode ? undefined : saveDispenseViaApi"
       @close="closeDispenseModal"
       @saved="handleDispenseSaved"
       @refresh-order="handleRefreshDispensedOrder"
+      @retry-load="handleRetryOrCheckLatestDispense"
+      @check-latest="handleRetryOrCheckLatestDispense"
     />
   </div>
 </template>

@@ -22,6 +22,18 @@ export const pharmacyService = {
   getHistory(orderId, params = {}, config = {}) {
     return http.get(`${API_URL}/${encodeURIComponent(orderId)}/history`, { params, ...config }).then((res) => res.data)
   },
+
+  getDispensing(orderId, config = {}) {
+    return http.get(`${API_URL}/${encodeURIComponent(orderId)}/dispensing`, config).then((res) => res.data)
+  },
+
+  dispenseOrder(orderId, payload, config = {}) {
+    return http.post(`${API_URL}/${encodeURIComponent(orderId)}/dispense`, payload, config).then((res) => res.data)
+  },
+
+  getDispensingStaff(params = {}, config = {}) {
+    return http.get(`${API_URL}/lookups/dispensing-staff`, { params, ...config }).then((res) => res.data)
+  },
 }
 
 export default pharmacyService

@@ -133,7 +133,7 @@ export function usePharmacy(options = {}) {
     }
   }
 
-  const loadOrders = async () => {
+  const loadOrders = async ({ preserveRowsOnError = false } = {}) => {
     if (isMockMode) {
       loading.value = true
       error.value = ''
@@ -216,16 +216,20 @@ export function usePharmacy(options = {}) {
         return { ok: false, cancelled: true }
       }
 
-      orders.value = []
-      serverMeta.total = 0
-      serverMeta.lastPage = 1
-      serverMeta.from = 0
-      serverMeta.to = 0
+      if (!preserveRowsOnError) {
+        orders.value = []
+        serverMeta.total = 0
+        serverMeta.lastPage = 1
+        serverMeta.from = 0
+        serverMeta.to = 0
+      }
 
       const classified = classifyPharmacyApiError(err)
-      error.value = classified.message
-      if (classified.dateRangeError) {
-        dateRangeError.value = classified.dateRangeError
+      if (!preserveRowsOnError) {
+        error.value = classified.message
+        if (classified.dateRangeError) {
+          dateRangeError.value = classified.dateRangeError
+        }
       }
       return { ok: false, error: classified.message }
     } finally {
@@ -439,6 +443,22 @@ export function usePharmacy(options = {}) {
     return loadOrders()
   }
 
+  const patchOrderDispensingFromServer = (dispensingDetail) => {
+    if (!dispensingDetail?.id) return
+    const targetId = String(dispensingDetail.id)
+    const idx = orders.value.findIndex((item) => String(item?.id ?? '') === targetId)
+    if (idx === -1) return
+
+    const current = orders.value[idx]
+    orders.value.splice(idx, 1, {
+      ...current,
+      dispensingStatusCode: dispensingDetail.dispensingStatusCode ?? current.dispensingStatusCode,
+      dispensingStatus: dispensingDetail.dispensingStatus ?? current.dispensingStatus,
+      prescriptionStatus: dispensingDetail.prescriptionStatus ?? current.prescriptionStatus,
+      statusCode: dispensingDetail.statusCode ?? current.statusCode,
+    })
+  }
+
   return {
     today,
     orders,
@@ -461,6 +481,7 @@ export function usePharmacy(options = {}) {
     meta,
     loadPolyclinics,
     loadOrders,
+    patchOrderDispensingFromServer,
     updateDraftFilter,
     applyFilters,
     resetFilters,

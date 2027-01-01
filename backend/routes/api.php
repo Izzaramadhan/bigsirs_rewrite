@@ -299,12 +299,18 @@ Route::prefix('v1')->name('v1.')->group(function () {
         });
 
         Route::middleware('menu:'.PrescriptionOrder::MENU_LINK)->group(function () {
-            Route::prefix('pharmacies')->name('pharmacies.')->where(['order' => '[0-9]+'])->group(function () {
-                Route::get('/', [PharmacyController::class, 'index'])->name('index');
-                Route::get('{order}/examination', [PharmacyController::class, 'showExamination'])->name('examination.show');
-                Route::put('{order}/examination', [PharmacyController::class, 'updateExamination'])->name('examination.update');
-                Route::post('{order}/complete', [PharmacyController::class, 'complete'])->name('examination.complete');
-                Route::get('{order}/history', [PharmacyController::class, 'history'])->name('history.index');
+            Route::prefix('pharmacies')->name('pharmacies.')->group(function () {
+                Route::get('lookups/dispensing-staff', [PharmacyController::class, 'dispensingStaff'])->name('lookups.dispensing-staff');
+
+                Route::where(['order' => '[0-9]+'])->group(function () {
+                    Route::get('/', [PharmacyController::class, 'index'])->name('index');
+                    Route::get('{order}/examination', [PharmacyController::class, 'showExamination'])->name('examination.show');
+                    Route::put('{order}/examination', [PharmacyController::class, 'updateExamination'])->name('examination.update');
+                    Route::post('{order}/complete', [PharmacyController::class, 'complete'])->name('examination.complete');
+                    Route::get('{order}/dispensing', [PharmacyController::class, 'showDispensing'])->name('dispensing.show');
+                    Route::post('{order}/dispense', [PharmacyController::class, 'dispense'])->name('dispense');
+                    Route::get('{order}/history', [PharmacyController::class, 'history'])->name('history.index');
+                });
             });
         });
 
